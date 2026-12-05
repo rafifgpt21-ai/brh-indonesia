@@ -13,7 +13,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "db:generate": "prisma generate"
+    "db:generate": "prisma generate",
+    "r2:upload-placeholders": "node scripts/upload-placeholders-r2.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1183.0",

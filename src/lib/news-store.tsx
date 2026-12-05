@@ -98,6 +98,13 @@ const SERVER_SNAPSHOT: PersistedState = {
 let clientState: PersistedState | null = null;
 const listeners = new Set<() => void>();
 
+function normalizeCoverImage(src: string): string {
+  if (src.startsWith("/images/news/")) {
+    return `/api/media/placeholders/${src.slice("/images/news/".length)}`;
+  }
+  return src;
+}
+
 function readFromStorage(): PersistedState {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
@@ -116,7 +123,13 @@ function readFromStorage(): PersistedState {
         ? parsed.activeAccountId
         : parsed.accounts[0].id;
     return {
-      articles: parsed.articles,
+      articles: parsed.articles.map((item) => ({
+        ...item,
+        coverImage:
+          typeof item.coverImage === "string"
+            ? normalizeCoverImage(item.coverImage)
+            : "/api/media/placeholders/jakarta-transit.jpg",
+      })),
       accounts: parsed.accounts,
       notes: Array.isArray(parsed.notes) ? parsed.notes : SEED_NOTES,
       activeAccountId,
@@ -273,7 +286,7 @@ export function NewsroomProvider({ children }: { children: React.ReactNode }) {
         status: nextStatus,
         isLead: resolvedIsLead,
         isBreaking: resolvedIsBreaking,
-        coverImage: input.coverImage || "/images/news/jakarta-transit.jpg",
+        coverImage: input.coverImage || "/api/media/placeholders/jakarta-transit.jpg",
         coverCaption: input.coverCaption.trim() || title,
         coverCredit: input.coverCredit.trim() || "BRH Indonesia",
         tags: input.tags.filter(Boolean).slice(0, 6),

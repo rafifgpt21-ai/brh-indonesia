@@ -22,6 +22,11 @@
 
 # misc
 .DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/*
+!.vscode/extensions.json
+.idea/
 *.pem
 
 # debug

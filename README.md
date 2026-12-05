@@ -15,11 +15,17 @@ Buka http://localhost:3000. Prisma Client dibuat otomatis sebelum server pengemb
 
 ## Menghubungkan Turso dan R2
 
-Database website ini adalah `brh-indonesia` dengan URL `libsql://brh-indonesia-rafifgpt21.aws-ap-northeast-1.turso.io`. Konfigurasi koneksi pada mesin pengembangan disimpan di `.env.local` yang diabaikan Git. Untuk deployment, pasang `TURSO_DATABASE_URL` dan `TURSO_AUTH_TOKEN` pada environment server hosting.
+Konfigurasi koneksi database dan penyimpanan objek pada mesin pengembangan disimpan di `.env.local` (diabaikan Git). Untuk deployment, pasang seluruh variabel lingkungan di bawah pada server hosting.
 
-Schema awal di `prisma/migrations/20261204233402_init/migration.sql` sudah diterapkan ke database tersebut dan menyediakan tabel `EditorAccount`, `Article`, serta `EditorialNote`. Jangan jalankan ulang migrasi awal pada database yang sudah memiliki tabel ini.
+Schema awal di `prisma/migrations/20261204233402_init/migration.sql` menyediakan tabel `EditorAccount`, `Article`, serta `EditorialNote`. Jika database Turso sudah memiliki tabel tersebut, jangan jalankan ulang migrasi awal.
 
 Antarmuka newsroom saat ini masih memakai data contoh dan `localStorage` melalui `src/lib/news-store.tsx`. Konfigurasi Turso menyiapkan akses database dari server melalui `getPrisma()`; aksi antarmuka belum menyimpan data ke Turso.
+
+Gambar placeholder berita tidak ikut diunggah ke Git (diabaikan via `/public/images/news/` di `.gitignore`) dan disimpan di folder `placeholders/` pada bucket Cloudflare R2, lalu disajikan oleh route `/api/media/placeholders/[filename]` (dengan fallback lokal saat berkas contoh tersedia tanpa kredensial). Untuk menyinkronkan gambar placeholder lokal ke R2:
+
+```sh
+npm run r2:upload-placeholders
+```
 
 Untuk mesin baru yang belum memiliki konfigurasi, salin `.env.example` menjadi `.env.local` di root proyek, isi nilai di bawah, lalu mulai ulang server. Pertahankan `.env.local` yang sudah terisi pada mesin ini.
 
