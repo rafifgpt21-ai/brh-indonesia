@@ -1,281 +1,1076 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
-import { useNewsroom, type ArticleInput } from "@/lib/news-store";
+import {
+  ARTICLE_TEMPLATES,
+  createBlockId,
+  createEmptyBlock,
+  getArticleStats,
+  stripHtml,
+} from "@/lib/article-blocks";
+import { formatShortDateWib, slugify } from "@/lib/format";
+import {
+  compressImage,
+  formatFileSize,
+  type ImageCompressionResult,
+} from "@/lib/image-compression";
 import {
   FORMAT_LABELS,
-  NEWS_CATEGORIES,
   ROLE_LABELS,
   STATUS_LABELS,
   type Article,
+  type ArticleBlock,
+  type ArticleBlockType,
   type ArticleFormat,
   type ArticleStatus,
+  type ContactOption,
+  type EditorAccount,
+  type EditorialNote,
   type NewsCategory,
 } from "@/lib/news-types";
-import { MEDIA_PRESETS } from "@/lib/seed-data";
 import {
   canDeleteSpecificArticle,
   canEditArticle,
+  getAllowedCategories,
   getPermissions,
 } from "@/lib/permissions";
-import { estimateReadMinutes, formatShortDateWib } from "@/lib/format";
+import { MEDIA_PRESETS } from "@/lib/seed-data";
 import { ArticleContent } from "@/components/ArticleContent";
-import { NewsImage } from "@/components/NewsImage";
 import {
   IconAlertCircle,
+  IconArchive,
   IconArrowLeft,
   IconArrowUpRight,
+  IconCheck,
+  IconCheckCircle,
   IconClose,
   IconEye,
-  IconHeading,
+  IconFileText,
   IconImage,
-  IconList,
+  IconInfo,
+  IconLink,
   IconLock,
+  IconMessageCircle,
+  IconMonitor,
+  IconPanelRight,
+  IconPdf,
+  IconPlus,
   IconQuote,
+  IconRotateCcw,
   IconSend,
-  IconSliders,
+  IconSmartphone,
   IconTrash,
+  IconUpload,
+  IconVideo,
 } from "@/components/Icons";
+import { ArticleBlockCard } from "./ArticleBlockCard";
+import { usePublishProgress } from "./PublishProgressProvider";
+import { StudioImage } from "./StudioImage";
 
 interface ArticleComposerProps {
   article: Article | null;
+  currentUser: EditorAccount;
+  authors: EditorAccount[];
+  contacts: ContactOption[];
   onBack: () => void;
   onSaved: (saved: Article) => void;
-  onDeleted: () => void;
+  onDeleted: (articleId: string) => void;
 }
 
-function makeFormState(article: Article | null, activeAccountId: string): ArticleInput {
-  if (article) {
-    return {
-      id: article.id,
-      title: article.title,
-      summary: article.summary,
-      content: article.content,
-      category: article.category,
-      format: article.format,
-      status: article.status,
-      isLead: article.isLead,
-      isBreaking: article.isBreaking,
-      coverImage: article.coverImage,
-      coverCaption: article.coverCaption,
-      coverCredit: article.coverCredit,
-      tags: article.tags,
-      location: article.location,
-      authorId: article.authorId,
-    };
+interface AutosaveSnapshot {
+  title: string;
+  summary: string;
+  category: NewsCategory;
+  format: ArticleFormat;
+  location: string;
+  publishedAt: string;
+  tags: string[];
+  isLead: boolean;
+  isBreaking: boolean;
+  coverImage: string;
+  coverCaption: string;
+  coverCredit: string;
+  blocks: ArticleBlock[];
+  timestamp: number;
+}
+
+type MobileComposerMode = "write" | "meta" | "seo" | "preview";
+
+const ADD_BLOCK_OPTIONS: Array<{
+  type: ArticleBlockType;
+  label: string;
+  shortLabel: string;
+  hint: string;
+  icon: React.ReactNode;
+}> = [
+  { type: "text", label: "Teks / Paragraf", shortLabel: "Teks", hint: "Paragraf, subjudul, daftar", icon: <IconFileText size={15} /> },
+  { type: "image", label: "Foto Liputan", shortLabel: "Foto", hint: "Kompresi WebP otomatis", icon: <IconImage size={15} /> },
+  { type: "quote", label: "Kutipan", shortLabel: "Kutipan", hint: "Pernyataan narasumber", icon: <IconQuote size={15} /> },
+  { type: "callout", label: "Fakta Kunci", shortLabel: "Fakta", hint: "Poin penting & kronologi", icon: <IconInfo size={15} /> },
+  { type: "video", label: "Video Embed", shortLabel: "Video", hint: "YouTube / Shorts / Vimeo", icon: <IconVideo size={15} /> },
+  { type: "pdf", label: "Dokumen PDF", shortLabel: "PDF", hint: "Lampiran laporan", icon: <IconPdf size={15} /> },
+  { type: "link", label: "Tautan Sumber", shortLabel: "Tautan", hint: "Rujukan resmi", icon: <IconLink size={15} /> },
+  { type: "contact", label: "Kontak WhatsApp", shortLabel: "WhatsApp", hint: "Tombol hotline redaksi", icon: <IconMessageCircle size={15} /> },
+];
+
+function toDateInputValue(iso?: string | null): string {
+  const date = iso ? new Date(iso) : new Date();
+  if (Number.isNaN(date.getTime())) return new Date().toISOString().slice(0, 10);
+  const wib = new Date(date.getTime() + 7 * 60 * 60 * 1000);
+  return wib.toISOString().slice(0, 10);
+}
+
+const MOBILE_QUERY = "(max-width: 1023px)";
+
+function subscribeIsMobile(onStoreChange: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const mql = window.matchMedia(MOBILE_QUERY);
+  mql.addEventListener("change", onStoreChange);
+  return () => mql.removeEventListener("change", onStoreChange);
+}
+
+function getIsMobileSnapshot(): boolean {
+  if (typeof window === "undefined") return false;
+  return window.matchMedia(MOBILE_QUERY).matches;
+}
+
+function getIsMobileServerSnapshot(): boolean {
+  return false;
+}
+
+function useIsMobile(): boolean {
+  return useSyncExternalStore(
+    subscribeIsMobile,
+    getIsMobileSnapshot,
+    getIsMobileServerSnapshot,
+  );
+}
+
+function isBlocksPristine(blks: ArticleBlock[]): boolean {
+  if (blks.length === 0) return true;
+  if (blks.length === 1 && blks[0].type === "text") {
+    return stripHtml(blks[0].content).length === 0;
   }
-
-  return {
-    title: "",
-    summary: "",
-    content: "",
-    category: "Nasional",
-    format: "STANDARD",
-    status: "DRAFT",
-    isLead: false,
-    isBreaking: false,
-    coverImage: MEDIA_PRESETS[0].src,
-    coverCaption: MEDIA_PRESETS[0].caption,
-    coverCredit: MEDIA_PRESETS[0].credit,
-    tags: [],
-    location: "Jakarta",
-    authorId: activeAccountId,
-  };
+  return false;
 }
 
-function statusClassName(status: ArticleStatus): string {
+const QUICK_TEMPLATES = ARTICLE_TEMPLATES.filter((t) => t.id !== "blank");
+
+function statusTone(status: ArticleStatus): "published" | "review" | "archived" | "draft" {
   switch (status) {
     case "PUBLISHED":
-      return "status-published";
+      return "published";
     case "IN_REVIEW":
-      return "status-review";
+      return "review";
     case "ARCHIVED":
-      return "status-archived";
+      return "archived";
     default:
-      return "status-draft";
+      return "draft";
   }
+}
+
+function InlineBlockInserter({
+  atIndex,
+  onInsert,
+}: {
+  atIndex: number;
+  onInsert: (atIndex: number, type: ArticleBlockType) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  return (
+    <div className="rdx-inserter" data-open={open ? "true" : undefined} ref={ref}>
+      <div className="rdx-inserter-hit">
+        <span className="rdx-inserter-line" aria-hidden="true" />
+        <button
+          type="button"
+          className="rdx-inserter-btn"
+          onClick={() => setOpen((prev) => !prev)}
+          title="Sisipkan balok di sini"
+          aria-label="Sisipkan balok di sini"
+          aria-expanded={open}
+        >
+          <IconPlus size={12} />
+        </button>
+
+        {open && (
+          <div className="rdx-inserter-menu" role="menu">
+            {ADD_BLOCK_OPTIONS.map((opt) => (
+              <button
+                key={opt.type}
+                type="button"
+                role="menuitem"
+                className="rdx-inserter-opt"
+                onClick={() => {
+                  onInsert(atIndex, opt.type);
+                  setOpen(false);
+                }}
+              >
+                {opt.icon}
+                <span>{opt.shortLabel}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
 }
 
 export function ArticleComposer({
   article,
+  currentUser,
+  authors,
+  contacts,
   onBack,
   onSaved,
   onDeleted,
 }: ArticleComposerProps) {
-  const {
-    accounts,
-    activeAccount,
-    notes,
-    saveArticle,
-    deleteArticle,
-    addNote,
-    getAccountById,
-  } = useNewsroom();
+  const { isPublishing, startPublish } = usePublishProgress();
 
-  const [form, setForm] = useState<ArticleInput>(() =>
-    makeFormState(article, activeAccount.id),
+  const perms = getPermissions(currentUser);
+  const allowedCategories = useMemo(() => getAllowedCategories(currentUser), [currentUser]);
+  const editable = article ? canEditArticle(currentUser, article) : true;
+  const deletable = article ? canDeleteSpecificArticle(currentUser, article) : false;
+
+  const defaultCategory: NewsCategory = article
+    ? article.category
+    : allowedCategories[0] ?? "Nasional";
+
+  // Article fields
+  const [title, setTitle] = useState(article?.title ?? "");
+  const [summary, setSummary] = useState(article?.summary ?? "");
+  const [category, setCategory] = useState<NewsCategory>(defaultCategory);
+  const [format, setFormat] = useState<ArticleFormat>(article?.format ?? "STANDARD");
+  const [status, setStatus] = useState<ArticleStatus>(article?.status ?? "DRAFT");
+  const [location, setLocation] = useState(article?.location ?? "Jakarta");
+  const [publishedDate, setPublishedDate] = useState(() =>
+    toDateInputValue(article?.publishedAt ?? article?.createdAt),
   );
-  const [tagsText, setTagsText] = useState(() => (article ? article.tags.join(", ") : ""));
+  const [authorId, setAuthorId] = useState(article?.authorId ?? currentUser.id);
+  const [tags, setTags] = useState<string[]>(article?.tags ?? []);
+  const [tagDraft, setTagDraft] = useState("");
+  const [isLead, setIsLead] = useState(article?.isLead ?? false);
+  const [isBreaking, setIsBreaking] = useState(article?.isBreaking ?? false);
+  const [coverImage, setCoverImage] = useState(article?.coverImage ?? "");
+  const [coverCaption, setCoverCaption] = useState(article?.coverCaption ?? "");
+  const [coverCredit, setCoverCredit] = useState(article?.coverCredit ?? "BRH Indonesia");
+  const isMobile = useIsMobile();
+  const [blocks, setBlocks] = useState<ArticleBlock[]>(() => {
+    if (article && article.blocks.length > 0) {
+      return JSON.parse(JSON.stringify(article.blocks)) as ArticleBlock[];
+    }
+    return [createEmptyBlock("text")];
+  });
+
+  // Staged media
+  const [stagedFiles, setStagedFiles] = useState<Record<string, File>>({});
+  const [previews, setPreviews] = useState<Record<string, string>>({});
+  const [compressionInfo, setCompressionInfo] = useState<Record<string, ImageCompressionResult>>({});
+  const [compressingIds, setCompressingIds] = useState<Set<string>>(new Set());
+  const compressionTokensRef = useRef<Record<string, symbol>>({});
+
+  // Desktop & Dedicated Mobile UI states
   const [previewMode, setPreviewMode] = useState(false);
+  const [previewViewport, setPreviewViewport] = useState<"web" | "phone">("web");
+  const [inspectorTab, setInspectorTab] = useState<"meta" | "seo">("meta");
   const [inspectorVisible, setInspectorVisible] = useState(true);
-  const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
-  const [dirty, setDirty] = useState(false);
+  const [mobileMode, setMobileMode] = useState<MobileComposerMode>("write");
+  const [mobileSaveOpen, setMobileSaveOpen] = useState(false);
+  const [mobileAddOpen, setMobileAddOpen] = useState(false);
+  const [blockToDelete, setBlockToDelete] = useState<string | null>(null);
+  const [confirmDeleteArticle, setConfirmDeleteArticle] = useState(false);
+  const [showUnsavedModal, setShowUnsavedModal] = useState(false);
+  const [savingInline, setSavingInline] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
+
+  // Notes
+  const [notes, setNotes] = useState<EditorialNote[]>([]);
   const [noteInput, setNoteInput] = useState("");
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const bodyRef = useRef<HTMLTextAreaElement>(null);
+  const [noteSending, setNoteSending] = useState(false);
 
-  const perms = getPermissions(activeAccount);
-  const editable = article ? canEditArticle(activeAccount, article) : true;
-  const deletable = article ? canDeleteSpecificArticle(activeAccount, article) : false;
+  // Autosave
+  const autosaveKey = `brhid.autosave.${article?.id ?? "new"}`;
+  const [autosaveStatus, setAutosaveStatus] = useState<"idle" | "saving" | "saved">("idle");
+  const [recoveryData, setRecoveryData] = useState<AutosaveSnapshot | null>(null);
+  const [dirty, setDirty] = useState(false);
 
-  const articleNotes = useMemo(() => {
-    if (!article) return [];
-    return notes
-      .filter((n) => n.articleId === article.id)
-      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-  }, [notes, article]);
+  const headlineRef = useRef<HTMLTextAreaElement>(null);
+  const deckRef = useRef<HTMLTextAreaElement>(null);
+  const coverFileRef = useRef<HTMLInputElement>(null);
+  const blockFileRef = useRef<HTMLInputElement>(null);
+  const [activeBlockFileTarget, setActiveBlockFileTarget] = useState<string | null>(null);
 
-  const wordCount = useMemo(
-    () => form.content.trim().split(/\s+/).filter(Boolean).length,
-    [form.content],
-  );
-  const readMinutes = useMemo(() => estimateReadMinutes(form.content), [form.content]);
+  // Auto-grow headline and deck
+  useEffect(() => {
+    const el = headlineRef.current;
+    if (el) {
+      el.style.height = "auto";
+      el.style.height = `${el.scrollHeight}px`;
+    }
+  }, [title, previewMode, mobileMode, isMobile]);
 
-  const updateField = <K extends keyof ArticleInput>(key: K, value: ArticleInput[K]) => {
-    setForm((prev) => ({ ...prev, [key]: value }));
+  useEffect(() => {
+    const el = deckRef.current;
+    if (el) {
+      el.style.height = "auto";
+      el.style.height = `${el.scrollHeight}px`;
+    }
+  }, [summary, previewMode, mobileMode, isMobile]);
+
+  const articleId = article?.id;
+
+  useEffect(() => {
+    if (!articleId) return;
+    let alive = true;
+    fetch(`/api/articles/${articleId}`)
+      .then((r) => r.json())
+      .then((data: { ok?: boolean; notes?: EditorialNote[] }) => {
+        if (alive && data.ok && Array.isArray(data.notes)) {
+          setNotes(data.notes);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [articleId]);
+
+  useEffect(() => {
+    if (!editable) return;
+    const timer = window.setTimeout(() => {
+      try {
+        const raw = window.localStorage.getItem(autosaveKey);
+        if (!raw) return;
+        const parsed = JSON.parse(raw) as AutosaveSnapshot;
+        const differs = article
+          ? parsed.title !== article.title ||
+            parsed.summary !== article.summary ||
+            JSON.stringify(parsed.blocks) !== JSON.stringify(article.blocks)
+          : Boolean(parsed.title.trim() || parsed.summary.trim() || !isBlocksPristine(parsed.blocks));
+        if (differs) {
+          setRecoveryData(parsed);
+        }
+      } catch {
+        // Ignore
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autosaveKey]);
+
+  useEffect(() => {
+    if (!dirty || !editable) return;
+    const timer = window.setTimeout(() => {
+      const snapshot: AutosaveSnapshot = {
+        title,
+        summary,
+        category,
+        format,
+        location,
+        publishedAt: publishedDate,
+        tags,
+        isLead,
+        isBreaking,
+        coverImage,
+        coverCaption,
+        coverCredit,
+        blocks,
+        timestamp: Date.now(),
+      };
+      try {
+        window.localStorage.setItem(autosaveKey, JSON.stringify(snapshot));
+        setAutosaveStatus("saved");
+      } catch {
+        setAutosaveStatus("idle");
+      }
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [
+    dirty,
+    editable,
+    autosaveKey,
+    title,
+    summary,
+    category,
+    format,
+    location,
+    publishedDate,
+    tags,
+    isLead,
+    isBreaking,
+    coverImage,
+    coverCaption,
+    coverCredit,
+    blocks,
+  ]);
+
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (dirty) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [dirty]);
+
+  useEffect(() => {
+    return () => {
+      Object.values(previews).forEach((url) => {
+        if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+      });
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const markDirty = useCallback(() => {
     setDirty(true);
+    setAutosaveStatus("saving");
     setErrorMsg(null);
     setNoticeMsg(null);
-  };
+  }, []);
 
-  const insertSnippet = (prefix: string, placeholder: string) => {
-    if (!editable) return;
-    const el = bodyRef.current;
-    if (!el) {
-      updateField("content", `${form.content}\n\n${prefix}${placeholder}`);
-      return;
-    }
-    const start = el.selectionStart ?? form.content.length;
-    const end = el.selectionEnd ?? form.content.length;
-    const selected = form.content.slice(start, end) || placeholder;
-    const before = form.content.slice(0, start);
-    const after = form.content.slice(end);
-    const needsLeadingBreak = before.length > 0 && !before.endsWith("\n\n");
-    const spacer = needsLeadingBreak ? (before.endsWith("\n") ? "\n" : "\n\n") : "";
-    const nextContent = `${before}${spacer}${prefix}${selected}${after}`;
-    updateField("content", nextContent);
-    window.requestAnimationFrame(() => {
-      el.focus();
-      const cursor = before.length + spacer.length + prefix.length + selected.length;
-      el.setSelectionRange(cursor, cursor);
+  const firstImageBlock = useMemo(
+    () => blocks.find((b) => b.type === "image" && Boolean(previews[b.id] || b.url)),
+    [blocks, previews],
+  );
+  const autoCoverUrl = firstImageBlock ? previews[firstImageBlock.id] || firstImageBlock.url || "" : "";
+  // Actual chosen or derived cover (never forces a broken default image on empty drafts)
+  const resolvedCoverPreview = previews.cover || coverImage || autoCoverUrl || "";
+
+  const stats = useMemo(() => getArticleStats(blocks, summary), [blocks, summary]);
+
+  const qualityChecks = useMemo(() => {
+    const titleLen = title.trim().length;
+    const summaryLen = summary.trim().length;
+    const hasCustomCover = Boolean(resolvedCoverPreview);
+    const hasEnoughWords = stats.words >= 80;
+    const hasTags = tags.length > 0;
+    const list = [
+      { id: "title", label: "Judul kuat (20–95 karakter)", done: titleLen >= 20 && titleLen <= 95 },
+      { id: "summary", label: "Ringkasan padat (≥40 karakter)", done: summaryLen >= 40 },
+      { id: "cover", label: "Foto sampul terpasang", done: hasCustomCover },
+      { id: "body", label: "Isi berita terstruktur (≥80 kata)", done: hasEnoughWords },
+      { id: "tags", label: "Minimal 1 topik/tag", done: hasTags },
+    ];
+    const score = Math.round((list.filter((c) => c.done).length / list.length) * 100);
+    return { list, score };
+  }, [title, summary, resolvedCoverPreview, stats.words, tags.length]);
+
+  const stageCompressedImage = useCallback(
+    async (key: string, file: File, profile: "thumbnail" | "content") => {
+      const token = Symbol(key);
+      compressionTokensRef.current[key] = token;
+      setCompressingIds((prev) => new Set(prev).add(key));
+      setErrorMsg(null);
+
+      try {
+        const result = await compressImage(file, profile);
+        if (compressionTokensRef.current[key] !== token) return;
+
+        setPreviews((prev) => {
+          if (prev[key]?.startsWith("blob:")) URL.revokeObjectURL(prev[key]);
+          return { ...prev, [key]: URL.createObjectURL(result.file) };
+        });
+        setStagedFiles((prev) => ({ ...prev, [key]: result.file }));
+        setCompressionInfo((prev) => ({ ...prev, [key]: result }));
+        markDirty();
+      } catch (err) {
+        if (compressionTokensRef.current[key] === token) {
+          setErrorMsg(err instanceof Error ? err.message : "Gagal memproses gambar.");
+        }
+      } finally {
+        if (compressionTokensRef.current[key] === token) {
+          delete compressionTokensRef.current[key];
+          setCompressingIds((prev) => {
+            const next = new Set(prev);
+            next.delete(key);
+            return next;
+          });
+        }
+      }
+    },
+    [markDirty],
+  );
+
+  const handleBlockFile = useCallback(
+    (blockId: string, file: File) => {
+      const target = blocks.find((b) => b.id === blockId);
+      if (!target) return;
+      if (target.type === "image") {
+        void stageCompressedImage(blockId, file, "content");
+        return;
+      }
+      if (file.type !== "application/pdf") {
+        setErrorMsg("Bagian dokumen hanya menerima berkas PDF.");
+        return;
+      }
+      if (file.size > 20 * 1024 * 1024) {
+        setErrorMsg("Ukuran berkas PDF maksimal 20 MB.");
+        return;
+      }
+      setPreviews((prev) => {
+        if (prev[blockId]?.startsWith("blob:")) URL.revokeObjectURL(prev[blockId]);
+        return { ...prev, [blockId]: URL.createObjectURL(file) };
+      });
+      setStagedFiles((prev) => ({ ...prev, [blockId]: file }));
+      markDirty();
+    },
+    [blocks, stageCompressedImage, markDirty],
+  );
+
+  const handleTriggerBlockFilePick = useCallback(
+    (blockId: string) => {
+      const target = blocks.find((b) => b.id === blockId);
+      if (blockFileRef.current) {
+        blockFileRef.current.accept =
+          target?.type === "pdf"
+            ? "application/pdf"
+            : "image/jpeg,image/png,image/webp,image/avif";
+      }
+      setActiveBlockFileTarget(blockId);
+      blockFileRef.current?.click();
+    },
+    [blocks],
+  );
+
+  const insertBlock = useCallback(
+    (atIndex: number, type: ArticleBlockType) => {
+      const created = createEmptyBlock(type);
+      setBlocks((prev) => {
+        const next = [...prev];
+        next.splice(atIndex, 0, created);
+        return next;
+      });
+      markDirty();
+    },
+    [markDirty],
+  );
+
+  const appendBlock = useCallback(
+    (type: ArticleBlockType) => {
+      setBlocks((prev) => [...prev, createEmptyBlock(type)]);
+      markDirty();
+    },
+    [markDirty],
+  );
+
+  const updateBlock = useCallback(
+    (id: string, patch: Partial<ArticleBlock>) => {
+      setBlocks((prev) => prev.map((b) => (b.id === id ? { ...b, ...patch } : b)));
+      markDirty();
+    },
+    [markDirty],
+  );
+
+  const moveBlock = useCallback(
+    (index: number, direction: "up" | "down") => {
+      setBlocks((prev) => {
+        const swap = direction === "up" ? index - 1 : index + 1;
+        if (swap < 0 || swap >= prev.length) return prev;
+        const next = [...prev];
+        [next[index], next[swap]] = [next[swap], next[index]];
+        return next;
+      });
+      markDirty();
+    },
+    [markDirty],
+  );
+
+  const duplicateBlock = useCallback(
+    (index: number) => {
+      setBlocks((prev) => {
+        const orig = prev[index];
+        if (!orig) return prev;
+        const copy: ArticleBlock = { ...orig, id: createBlockId() };
+        const next = [...prev];
+        next.splice(index + 1, 0, copy);
+        return next;
+      });
+      markDirty();
+    },
+    [markDirty],
+  );
+
+  const cleanupStagedKey = useCallback((key: string) => {
+    setStagedFiles((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
     });
-  };
+    setCompressionInfo((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    setPreviews((prev) => {
+      if (!(key in prev)) return prev;
+      if (prev[key]?.startsWith("blob:")) URL.revokeObjectURL(prev[key]);
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }, []);
 
-  const handleSave = (targetStatus: ArticleStatus) => {
-    const parsedTags = tagsText
+  const requestRemoveBlock = useCallback(
+    (id: string) => {
+      const target = blocks.find((b) => b.id === id);
+      if (!target) return;
+      const isEmpty =
+        target.type === "text" || target.type === "callout"
+          ? stripHtml(target.content).length === 0
+          : !target.content.trim() && !target.url?.trim() && !target.title?.trim() && !stagedFiles[id];
+
+      if (isEmpty) {
+        cleanupStagedKey(id);
+        setBlocks((prev) => {
+          const next = prev.filter((b) => b.id !== id);
+          return next.length > 0 ? next : [createEmptyBlock("text")];
+        });
+        markDirty();
+        return;
+      }
+      setBlockToDelete(id);
+    },
+    [blocks, stagedFiles, cleanupStagedKey, markDirty],
+  );
+
+  const confirmRemoveBlock = useCallback(
+    (id: string) => {
+      cleanupStagedKey(id);
+      setBlocks((prev) => {
+        const next = prev.filter((b) => b.id !== id);
+        return next.length > 0 ? next : [createEmptyBlock("text")];
+      });
+      setBlockToDelete(null);
+      markDirty();
+    },
+    [cleanupStagedKey, markDirty],
+  );
+
+  const useBlockAsCover = useCallback(
+    (blockId: string) => {
+      const target = blocks.find((b) => b.id === blockId);
+      if (!target || target.type !== "image") return;
+      if (stagedFiles[blockId]) {
+        setStagedFiles((prev) => ({ ...prev, cover: prev[blockId] }));
+        if (previews[blockId]) {
+          setPreviews((prev) => ({ ...prev, cover: prev[blockId] }));
+        }
+      } else if (target.url) {
+        cleanupStagedKey("cover");
+        setCoverImage(target.url);
+      }
+      if (target.caption && !coverCaption.trim()) setCoverCaption(target.caption);
+      if (target.credit) setCoverCredit(target.credit);
+      setNoticeMsg("Foto ditetapkan sebagai sampul berita.");
+      markDirty();
+    },
+    [blocks, stagedFiles, previews, cleanupStagedKey, coverCaption, markDirty],
+  );
+
+  const commitTag = (raw: string) => {
+    const pieces = raw
       .split(",")
       .map((t) => t.trim())
       .filter(Boolean);
-
-    const res = saveArticle({
-      ...form,
-      tags: parsedTags,
-      status: targetStatus,
-    });
-
-    if (!res.ok || !res.data) {
-      setErrorMsg(res.error ?? "Gagal menyimpan naskah.");
-      return;
-    }
-
-    setForm(makeFormState(res.data, activeAccount.id));
-    setTagsText(res.data.tags.join(", "));
-    setDirty(false);
-    setErrorMsg(null);
-    setNoticeMsg(
-      targetStatus === "PUBLISHED"
-        ? "Berita diterbitkan dan tayang di portal."
-        : targetStatus === "IN_REVIEW"
-          ? "Naskah dikirim ke antrean review."
-          : targetStatus === "ARCHIVED"
-            ? "Naskah dipindahkan ke arsip."
-            : "Draf disimpan.",
-    );
-    onSaved(res.data);
+    if (pieces.length === 0) return;
+    setTags((prev) => Array.from(new Set([...prev, ...pieces])).slice(0, 6));
+    setTagDraft("");
+    markDirty();
   };
 
-  const handleLocalUpload = (file: File | undefined) => {
-    if (!file || !editable) return;
-    if (file.size > 3 * 1024 * 1024) {
-      setErrorMsg("Ukuran gambar prototipe maksimal 3 MB.");
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") {
-        updateField("coverImage", reader.result);
-        setNoticeMsg("Gambar sampul dimuat untuk pratinjau lokal.");
+  const persistArticle = useCallback(
+    async (
+      targetStatus: ArticleStatus,
+      onStage?: (stage: "uploading" | "saving") => void,
+    ): Promise<{ ok: boolean; error?: string; article?: Article }> => {
+      const uploadedUrls: string[] = [];
+
+      try {
+        onStage?.("uploading");
+        let resolvedCover = coverImage;
+        let resolvedBlocks = [...blocks];
+
+        const entries = Object.entries(stagedFiles);
+        for (const [key, file] of entries) {
+          const isCover = key === "cover";
+          const blk = isCover ? null : resolvedBlocks.find((b) => b.id === key);
+          if (!isCover && !blk) continue;
+
+          const kind = isCover ? "cover" : blk?.type === "pdf" ? "pdf" : "image";
+          const fd = new FormData();
+          fd.append("file", file);
+          fd.append("kind", kind);
+
+          const uploadRes = await fetch("/api/media/upload", {
+            method: "POST",
+            body: fd,
+          });
+          const uploadData = (await uploadRes.json()) as {
+            ok?: boolean;
+            url?: string;
+            error?: string;
+          };
+
+          if (!uploadRes.ok || !uploadData.ok || !uploadData.url) {
+            throw new Error(uploadData.error ?? "Gagal mengunggah berkas.");
+          }
+
+          uploadedUrls.push(uploadData.url);
+          if (isCover) {
+            resolvedCover = uploadData.url;
+          } else {
+            resolvedBlocks = resolvedBlocks.map((b) =>
+              b.id === key ? { ...b, url: uploadData.url } : b,
+            );
+          }
+        }
+
+        onStage?.("saving");
+
+        const finalTags = tagDraft.trim()
+          ? Array.from(new Set([...tags, tagDraft.trim()])).slice(0, 6)
+          : tags;
+
+        const publishedIso = publishedDate
+          ? `${publishedDate}T${new Date().toISOString().slice(11, 19)}Z`
+          : null;
+
+        const saveRes = await fetch("/api/articles", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            id: articleId,
+            title: title.trim(),
+            summary: summary.trim(),
+            blocks: resolvedBlocks,
+            category,
+            format,
+            status: targetStatus,
+            isLead,
+            isBreaking,
+            coverImage: resolvedCover,
+            coverCaption: coverCaption.trim(),
+            coverCredit: coverCredit.trim(),
+            tags: finalTags,
+            location: location.trim() || "Jakarta",
+            authorId,
+            publishedAt: publishedIso,
+          }),
+        });
+
+        const saveData = (await saveRes.json()) as {
+          ok?: boolean;
+          error?: string;
+          article?: Article;
+        };
+
+        if (!saveRes.ok || !saveData.ok || !saveData.article) {
+          throw new Error(saveData.error ?? "Gagal menyimpan artikel.");
+        }
+
+        try {
+          window.localStorage.removeItem(autosaveKey);
+        } catch {
+          // Ignore
+        }
+
+        return { ok: true, article: saveData.article };
+      } catch (err) {
+        if (uploadedUrls.length > 0) {
+          void fetch("/api/media/upload", {
+            method: "DELETE",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ urls: uploadedUrls }),
+          }).catch(() => {});
+        }
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : "Terjadi kesalahan saat menyimpan.",
+        };
+      }
+    },
+    [
+      articleId,
+      title,
+      summary,
+      blocks,
+      category,
+      format,
+      isLead,
+      isBreaking,
+      coverImage,
+      coverCaption,
+      coverCredit,
+      tags,
+      tagDraft,
+      location,
+      authorId,
+      publishedDate,
+      stagedFiles,
+      autosaveKey,
+    ],
+  );
+
+  const handleSave = useCallback(
+    async (targetStatus: ArticleStatus, backgroundPublish = false) => {
+      if (!editable) return;
+      if (compressingIds.size > 0) {
+        setErrorMsg("Tunggu sebentar hingga kompresi foto selesai.");
+        return;
+      }
+      if (title.trim().length < 8) {
+        setErrorMsg("Judul berita minimal 8 karakter.");
+        setMobileMode("write");
+        return;
+      }
+      if (summary.trim().length < 12) {
+        setErrorMsg("Ringkasan berita minimal 12 karakter.");
+        setMobileMode("write");
+        return;
+      }
+
+      setErrorMsg(null);
+      setNoticeMsg(null);
+      setMobileSaveOpen(false);
+
+      if (backgroundPublish && (targetStatus === "PUBLISHED" || targetStatus === "IN_REVIEW")) {
+        const started = startPublish({
+          title: title.trim(),
+          actionLabel: targetStatus === "PUBLISHED" ? "Publikasi" : "Pengiriman review",
+          task: (setStage) => persistArticle(targetStatus, setStage),
+          onSuccess: (saved) => {
+            onSaved(saved);
+          },
+        });
+        if (started) {
+          setDirty(false);
+          onBack();
+        } else {
+          setErrorMsg("Masih ada publikasi lain yang sedang berjalan.");
+        }
+        return;
+      }
+
+      setSavingInline(true);
+      const res = await persistArticle(targetStatus);
+      setSavingInline(false);
+
+      if (!res.ok || !res.article) {
+        setErrorMsg(res.error ?? "Gagal menyimpan naskah.");
+        return;
+      }
+
+      const saved = res.article;
+      setStatus(saved.status);
+      setCoverImage(saved.coverImage);
+      setCoverCaption(saved.coverCaption);
+      setCoverCredit(saved.coverCredit);
+      setBlocks(saved.blocks);
+      setTags(saved.tags);
+      setTagDraft("");
+      setStagedFiles({});
+      setCompressionInfo({});
+      setPreviews({});
+      setDirty(false);
+      setAutosaveStatus("idle");
+      setNoticeMsg(
+        saved.status === "PUBLISHED"
+          ? "Berita diterbitkan ke portal publik."
+          : saved.status === "IN_REVIEW"
+            ? "Naskah dikirim ke antrean review."
+            : saved.status === "ARCHIVED"
+              ? "Naskah dipindahkan ke arsip."
+              : "Draf tersimpan.",
+      );
+      onSaved(saved);
+    },
+    [
+      editable,
+      compressingIds.size,
+      title,
+      summary,
+      startPublish,
+      persistArticle,
+      onSaved,
+      onBack,
+    ],
+  );
+
+  // Keyboard shortcuts: Ctrl+S (Save), Ctrl+P (Preview), Ctrl+Shift+I (Inspector)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        if (editable) void handleSave(status === "PUBLISHED" && perms.canPublish ? "PUBLISHED" : "DRAFT");
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "p") {
+        e.preventDefault();
+        setPreviewMode((prev) => !prev);
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "i") {
+        e.preventDefault();
+        setInspectorVisible((prev) => !prev);
       }
     };
-    reader.readAsDataURL(file);
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [editable, handleSave, status, perms.canPublish]);
+
+  const handleBackRequest = () => {
+    if (dirty && editable) {
+      setShowUnsavedModal(true);
+    } else {
+      onBack();
+    }
   };
 
-  const handleAddNote = (e: React.FormEvent) => {
+  const handleRestoreAutosave = () => {
+    if (!recoveryData) return;
+    setTitle(recoveryData.title);
+    setSummary(recoveryData.summary);
+    setCategory(recoveryData.category);
+    setFormat(recoveryData.format);
+    setLocation(recoveryData.location);
+    setPublishedDate(recoveryData.publishedAt);
+    setTags(recoveryData.tags);
+    setIsLead(recoveryData.isLead);
+    setIsBreaking(recoveryData.isBreaking);
+    setCoverImage(recoveryData.coverImage);
+    setCoverCaption(recoveryData.coverCaption);
+    setCoverCredit(recoveryData.coverCredit);
+    setBlocks(recoveryData.blocks);
+    setRecoveryData(null);
+    setDirty(true);
+    setNoticeMsg("Cadangan lokal dipulihkan.");
+  };
+
+  const handleAddNote = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!article) return;
-    const res = addNote(article.id, noteInput);
-    if (!res.ok) {
-      setErrorMsg(res.error ?? "Gagal menambahkan catatan.");
-      return;
+    if (!article?.id || !noteInput.trim()) return;
+    setNoteSending(true);
+    try {
+      const res = await fetch(`/api/articles/${article.id}/notes`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: noteInput.trim() }),
+      });
+      const data = (await res.json()) as { ok?: boolean; note?: EditorialNote; error?: string };
+      if (!res.ok || !data.ok || !data.note) {
+        setErrorMsg(data.error ?? "Gagal mengirim catatan.");
+        return;
+      }
+      setNotes((prev) => [data.note!, ...prev]);
+      setNoteInput("");
+    } finally {
+      setNoteSending(false);
     }
-    setNoteInput("");
-    setErrorMsg(null);
   };
 
-  const handleDelete = () => {
-    if (!article) return;
-    const res = deleteArticle(article.id);
-    if (!res.ok) {
-      setErrorMsg(res.error ?? "Gagal menghapus naskah.");
-      return;
+  const handleDeleteArticle = async () => {
+    if (!article?.id) return;
+    setSavingInline(true);
+    try {
+      const res = await fetch(`/api/articles/${article.id}`, { method: "DELETE" });
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok || !data.ok) {
+        setErrorMsg(data.error ?? "Gagal menghapus naskah.");
+        setSavingInline(false);
+        return;
+      }
+      try {
+        window.localStorage.removeItem(autosaveKey);
+      } catch {
+        // Ignore
+      }
+      onDeleted(article.id);
+    } catch {
+      setErrorMsg("Terjadi kesalahan saat menghapus naskah.");
+      setSavingInline(false);
     }
-    onDeleted();
   };
 
   const primaryActionLabel = perms.canPublish
-    ? form.status === "PUBLISHED"
+    ? status === "PUBLISHED"
       ? "Perbarui"
       : "Terbitkan"
     : "Kirim Review";
+  const primaryActionStatus: ArticleStatus = perms.canPublish ? "PUBLISHED" : "IN_REVIEW";
 
-  const primaryActionTarget: ArticleStatus = perms.canPublish ? "PUBLISHED" : "IN_REVIEW";
+  const currentAuthorName =
+    authors.find((a) => a.id === authorId)?.name ?? article?.author?.name ?? currentUser.name;
 
-  const inspectorContent = (
+  const busy = savingInline || isPublishing;
+
+  const saveStatusText = !editable
+    ? "Baca saja"
+    : autosaveStatus === "saving"
+      ? "Menyimpan lokal..."
+      : autosaveStatus === "saved"
+        ? "Tersimpan lokal"
+        : dirty
+          ? "Belum disimpan"
+          : article
+            ? "Tersimpan"
+            : "Draf baru";
+
+  const saveDotColor = !editable
+    ? "var(--st-text-disabled)"
+    : autosaveStatus === "saving"
+      ? "var(--st-warning)"
+      : autosaveStatus === "saved" || !dirty
+        ? "var(--st-success)"
+        : "var(--st-selection)";
+
+  /* Inspector Section: Publication & Media */
+  const renderPublicationFields = (idPrefix: string) => (
     <>
-      <div className="inspector-section">
-        <div className="toggle-row">
-          <h2 className="inspector-heading">Publikasi</h2>
-          <span className={`status-inline ${statusClassName(form.status)}`}>
-            <span className="status-dot" aria-hidden="true" />
-            <span>{STATUS_LABELS[form.status]}</span>
-          </span>
-        </div>
+      <div className="rdx-inspector-band">
+        <h2 className="rdx-band-title">Publikasi</h2>
+        <span className="rdx-status" data-tone={statusTone(status)}>
+          <span className="rdx-dot" aria-hidden="true" />
+          <span>{STATUS_LABELS[status]}</span>
+        </span>
+      </div>
 
-        <div className="field-group">
-          <label htmlFor="field-category" className="field-label">
+      <div className="rdx-inspector-group">
+        <div className="rdx-field">
+          <label htmlFor={`${idPrefix}-cat`} className="rdx-label">
             Rubrik
           </label>
           <select
-            id="field-category"
-            className="well-select"
-            value={form.category}
+            id={`${idPrefix}-cat`}
+            className="rdx-select"
+            value={category}
             disabled={!editable}
-            onChange={(e) => updateField("category", e.target.value as NewsCategory)}
+            onChange={(e) => {
+              setCategory(e.target.value as NewsCategory);
+              markDirty();
+            }}
           >
-            {NEWS_CATEGORIES.map((cat) => (
+            {allowedCategories.map((cat) => (
               <option key={cat} value={cat}>
                 {cat}
               </option>
@@ -283,52 +1078,94 @@ export function ArticleComposer({
           </select>
         </div>
 
-        <div className="field-group">
-          <label htmlFor="field-format" className="field-label">
-            Format
-          </label>
-          <select
-            id="field-format"
-            className="well-select"
-            value={form.format}
-            disabled={!editable}
-            onChange={(e) => updateField("format", e.target.value as ArticleFormat)}
-          >
-            {(Object.keys(FORMAT_LABELS) as ArticleFormat[]).map((fmt) => (
-              <option key={fmt} value={fmt}>
-                {FORMAT_LABELS[fmt]}
-              </option>
-            ))}
-          </select>
+        <div className="rdx-grid-2">
+          <div className="rdx-field">
+            <label htmlFor={`${idPrefix}-fmt`} className="rdx-label">
+              Format
+            </label>
+            <select
+              id={`${idPrefix}-fmt`}
+              className="rdx-select"
+              value={format}
+              disabled={!editable}
+              onChange={(e) => {
+                setFormat(e.target.value as ArticleFormat);
+                markDirty();
+              }}
+            >
+              {(Object.keys(FORMAT_LABELS) as ArticleFormat[]).map((fmt) => (
+                <option key={fmt} value={fmt}>
+                  {FORMAT_LABELS[fmt]}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="rdx-field">
+            <label htmlFor={`${idPrefix}-loc`} className="rdx-label">
+              Kota Liputan
+            </label>
+            <input
+              id={`${idPrefix}-loc`}
+              type="text"
+              className="rdx-input"
+              value={location}
+              disabled={!editable}
+              onChange={(e) => {
+                setLocation(e.target.value);
+                markDirty();
+              }}
+              placeholder="Jakarta"
+            />
+          </div>
         </div>
 
-        <div className="field-group">
-          <label htmlFor="field-location" className="field-label">
-            Kota Liputan
-          </label>
+        <div className="rdx-field">
+          <div className="rdx-field-head">
+            <label htmlFor={`${idPrefix}-date`} className="rdx-label">
+              Tanggal Terbit
+            </label>
+            {editable && (
+              <button
+                type="button"
+                className="rdx-btn rdx-btn-ghost rdx-btn-xs"
+                onClick={() => {
+                  setPublishedDate(toDateInputValue());
+                  markDirty();
+                }}
+              >
+                Hari ini
+              </button>
+            )}
+          </div>
           <input
-            id="field-location"
-            type="text"
-            className="well-input"
-            value={form.location}
+            id={`${idPrefix}-date`}
+            type="date"
+            className="rdx-input tabular"
+            value={publishedDate}
             disabled={!editable}
-            onChange={(e) => updateField("location", e.target.value)}
-            placeholder="Jakarta"
+            onChange={(e) => {
+              setPublishedDate(e.target.value);
+              markDirty();
+            }}
           />
         </div>
 
-        <div className="field-group">
-          <label htmlFor="field-author" className="field-label">
-            Penulis
+        <div className="rdx-field">
+          <label htmlFor={`${idPrefix}-author`} className="rdx-label">
+            Penulis / Byline
           </label>
           <select
-            id="field-author"
-            className="well-select"
-            value={form.authorId}
+            id={`${idPrefix}-author`}
+            className="rdx-select"
+            value={authorId}
             disabled={!editable || !perms.canAssignAuthor}
-            onChange={(e) => updateField("authorId", e.target.value)}
+            onChange={(e) => {
+              setAuthorId(e.target.value);
+              markDirty();
+            }}
           >
-            {accounts.map((acc) => (
+            {authors.map((acc) => (
               <option key={acc.id} value={acc.id}>
                 {acc.name} ({ROLE_LABELS[acc.role]})
               </option>
@@ -336,487 +1173,1203 @@ export function ArticleComposer({
           </select>
         </div>
 
-        <div className="field-group">
-          <label htmlFor="field-tags" className="field-label">
-            Topik (pisahkan koma)
-          </label>
-          <input
-            id="field-tags"
-            type="text"
-            className="well-input"
-            value={tagsText}
-            disabled={!editable}
-            onChange={(e) => {
-              setTagsText(e.target.value);
-              setDirty(true);
-            }}
-            placeholder="Transportasi, Ekonomi"
-          />
+        <div className="rdx-field">
+          <div className="rdx-field-head">
+            <label htmlFor={`${idPrefix}-tags`} className="rdx-label">
+              Topik / Tag
+            </label>
+            <span className="rdx-hint tabular">{tags.length}/6</span>
+          </div>
+          {tags.length > 0 && (
+            <div className="rdx-tags-list">
+              {tags.map((t) => (
+                <span key={t} className="rdx-tag-chip">
+                  <span>{t}</span>
+                  {editable && (
+                    <button
+                      type="button"
+                      aria-label={`Hapus tag ${t}`}
+                      onClick={() => {
+                        setTags((prev) => prev.filter((item) => item !== t));
+                        markDirty();
+                      }}
+                    >
+                      <IconClose size={11} />
+                    </button>
+                  )}
+                </span>
+              ))}
+            </div>
+          )}
+          {editable && tags.length < 6 && (
+            <input
+              id={`${idPrefix}-tags`}
+              type="text"
+              className="rdx-input"
+              value={tagDraft}
+              onChange={(e) => setTagDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === ",") {
+                  e.preventDefault();
+                  commitTag(tagDraft);
+                }
+              }}
+              onBlur={() => commitTag(tagDraft)}
+              placeholder="Ketik topik lalu Enter..."
+            />
+          )}
         </div>
 
-        <div style={{ paddingTop: 6, display: "flex", flexDirection: "column", gap: 8 }}>
-          <label className="toggle-row" style={{ cursor: perms.canSetPlacement ? "pointer" : "not-allowed" }}>
-            <span>Berita Utama</span>
-            <input
-              type="checkbox"
-              checked={form.isLead}
-              disabled={!editable || !perms.canSetPlacement}
-              onChange={(e) => updateField("isLead", e.target.checked)}
-            />
-          </label>
-          <label className="toggle-row" style={{ cursor: perms.canSetPlacement ? "pointer" : "not-allowed" }}>
-            <span>Berita Kilas</span>
-            <input
-              type="checkbox"
-              checked={form.isBreaking}
-              disabled={!editable || !perms.canSetPlacement}
-              onChange={(e) => updateField("isBreaking", e.target.checked)}
-            />
-          </label>
-        </div>
+        <div className="rdx-divider" style={{ margin: "2px 0" }} />
 
-        {article && perms.canArchive && form.status !== "ARCHIVED" && (
-          <button
-            type="button"
-            className="btn-ghost btn-compact"
-            style={{ justifyContent: "flex-start", alignSelf: "flex-start" }}
-            onClick={() => handleSave("ARCHIVED")}
-          >
-            Arsipkan naskah
-          </button>
+        <label
+          className="rdx-switch-row"
+          data-disabled={!editable || !perms.canSetPlacement ? "true" : undefined}
+        >
+          <span className="rdx-switch-label">Berita Utama (Headline)</span>
+          <span className="rdx-switch">
+            <input
+              type="checkbox"
+              checked={isLead}
+              disabled={!editable || !perms.canSetPlacement}
+              onChange={(e) => {
+                setIsLead(e.target.checked);
+                markDirty();
+              }}
+            />
+            <span className="rdx-switch-track">
+              <span className="rdx-switch-thumb" />
+            </span>
+          </span>
+        </label>
+
+        <label
+          className="rdx-switch-row"
+          data-disabled={!editable || !perms.canSetPlacement ? "true" : undefined}
+        >
+          <span className="rdx-switch-label">Pita Berita Kilas</span>
+          <span className="rdx-switch">
+            <input
+              type="checkbox"
+              checked={isBreaking}
+              disabled={!editable || !perms.canSetPlacement}
+              onChange={(e) => {
+                setIsBreaking(e.target.checked);
+                markDirty();
+              }}
+            />
+            <span className="rdx-switch-track">
+              <span className="rdx-switch-thumb" />
+            </span>
+          </span>
+        </label>
+      </div>
+
+      {/* Cover Photo Section */}
+      <div className="rdx-inspector-band">
+        <h2 className="rdx-band-title">Foto Sampul</h2>
+        {!previews.cover && !coverImage && autoCoverUrl && (
+          <span className="rdx-hint">Otomatis dari isi</span>
         )}
       </div>
 
-      <div className="inspector-section">
-        <h2 className="inspector-heading">Media Sampul</h2>
-        <div className="cover-preview-box">
-          <NewsImage
-            src={form.coverImage}
-            alt={form.coverCaption || "Pratinjau foto sampul"}
-            sizes="300px"
-          />
-        </div>
+      <div className="rdx-inspector-group">
+        {resolvedCoverPreview ? (
+          <div className="rdx-cover-frame">
+            <StudioImage
+              src={resolvedCoverPreview}
+              alt={coverCaption || title || "Pratinjau sampul"}
+              emptyLabel="Foto sampul belum dimuat"
+            />
+          </div>
+        ) : (
+          <div className="rdx-cover-empty">
+            <IconImage size={20} style={{ color: "var(--st-text-disabled)" }} />
+            <span className="rdx-hint">Belum ada foto sampul</span>
+            {editable && perms.canUploadMedia && (
+              <button
+                type="button"
+                className="rdx-btn rdx-btn-raised rdx-btn-sm"
+                disabled={compressingIds.has("cover")}
+                onClick={() => coverFileRef.current?.click()}
+              >
+                <IconUpload size={14} />
+                <span>Unggah Foto</span>
+              </button>
+            )}
+          </div>
+        )}
 
-        <div className="field-group">
-          <label htmlFor="field-preset-img" className="field-label">
-            Foto Redaksi
+        {compressingIds.has("cover") && (
+          <span className="rdx-hint" style={{ color: "var(--st-selection)" }}>
+            Mengompresi foto sampul...
+          </span>
+        )}
+        {compressionInfo.cover && (
+          <span className="rdx-hint tabular">
+            {formatFileSize(compressionInfo.cover.originalBytes)} →{" "}
+            {formatFileSize(compressionInfo.cover.finalBytes)}
+            {compressionInfo.cover.savedPercent > 0
+              ? ` · hemat ${compressionInfo.cover.savedPercent}%`
+              : ""}
+          </span>
+        )}
+
+        {resolvedCoverPreview && editable && perms.canUploadMedia && (
+          <div style={{ display: "flex", gap: 6 }}>
+            <button
+              type="button"
+              className="rdx-btn rdx-btn-raised rdx-btn-sm"
+              style={{ flex: 1 }}
+              disabled={compressingIds.has("cover")}
+              onClick={() => coverFileRef.current?.click()}
+            >
+              <IconUpload size={14} />
+              <span>Ganti Foto</span>
+            </button>
+            {(previews.cover || coverImage) && (
+              <button
+                type="button"
+                className="rdx-btn rdx-btn-ghost rdx-btn-sm"
+                onClick={() => {
+                  cleanupStagedKey("cover");
+                  setCoverImage("");
+                  markDirty();
+                }}
+              >
+                Hapus
+              </button>
+            )}
+          </div>
+        )}
+
+        <div className="rdx-field">
+          <label htmlFor={`${idPrefix}-preset`} className="rdx-label">
+            Foto Arsip Redaksi
           </label>
           <select
-            id="field-preset-img"
-            className="well-select"
+            id={`${idPrefix}-preset`}
+            className="rdx-select"
             disabled={!editable}
             value={
-              MEDIA_PRESETS.some((p) => p.src === form.coverImage)
-                ? form.coverImage
+              !previews.cover && MEDIA_PRESETS.some((p) => p.src === coverImage)
+                ? coverImage
                 : "__custom__"
             }
             onChange={(e) => {
               const chosen = MEDIA_PRESETS.find((p) => p.src === e.target.value);
               if (!chosen) return;
-              updateField("coverImage", chosen.src);
-              if (!form.coverCaption.trim()) updateField("coverCaption", chosen.caption);
-              if (!form.coverCredit.trim()) updateField("coverCredit", chosen.credit);
+              cleanupStagedKey("cover");
+              setCoverImage(chosen.src);
+              if (!coverCaption.trim()) setCoverCaption(chosen.caption);
+              if (!coverCredit.trim()) setCoverCredit(chosen.credit);
+              markDirty();
             }}
           >
-            {MEDIA_PRESETS.map((preset) => (
-              <option key={preset.id} value={preset.src}>
-                {preset.label}
+            <option value="__custom__">
+              {previews.cover || (coverImage && !MEDIA_PRESETS.some((p) => p.src === coverImage))
+                ? "Foto unggahan sendiri"
+                : "Pilih foto bawaan..."}
+            </option>
+            {MEDIA_PRESETS.map((p) => (
+              <option key={p.id} value={p.src}>
+                {p.label}
               </option>
             ))}
-            {!MEDIA_PRESETS.some((p) => p.src === form.coverImage) && (
-              <option value="__custom__">Unggahan lokal</option>
-            )}
           </select>
         </div>
 
-        {editable && (
-          <label className="btn-raised btn-compact" style={{ justifyContent: "center" }}>
-            <IconImage size={14} />
-            <span>Unggah Gambar</span>
-            <input
-              type="file"
-              accept="image/*"
-              className="sr-only"
-              onChange={(e) => handleLocalUpload(e.target.files?.[0])}
-            />
-          </label>
-        )}
-
-        <div className="field-group">
-          <label htmlFor="field-caption" className="field-label">
+        <div className="rdx-field">
+          <label htmlFor={`${idPrefix}-cap`} className="rdx-label">
             Keterangan Foto
           </label>
           <input
-            id="field-caption"
+            id={`${idPrefix}-cap`}
             type="text"
-            className="well-input"
-            value={form.coverCaption}
+            className="rdx-input"
+            value={coverCaption}
             disabled={!editable}
-            onChange={(e) => updateField("coverCaption", e.target.value)}
+            onChange={(e) => {
+              setCoverCaption(e.target.value);
+              markDirty();
+            }}
+            placeholder="Peristiwa singkat pada foto..."
           />
         </div>
 
-        <div className="field-group">
-          <label htmlFor="field-credit" className="field-label">
+        <div className="rdx-field">
+          <label htmlFor={`${idPrefix}-cred`} className="rdx-label">
             Kredit Foto
           </label>
           <input
-            id="field-credit"
+            id={`${idPrefix}-cred`}
             type="text"
-            className="well-input"
-            value={form.coverCredit}
+            className="rdx-input"
+            value={coverCredit}
             disabled={!editable}
-            onChange={(e) => updateField("coverCredit", e.target.value)}
+            onChange={(e) => {
+              setCoverCredit(e.target.value);
+              markDirty();
+            }}
           />
         </div>
       </div>
 
+      {/* Editorial Notes */}
       {article && (
-        <div className="inspector-section">
-          <h2 className="inspector-heading">
-            Catatan Redaksi ({articleNotes.length})
-          </h2>
-          <form onSubmit={handleAddNote} className="field-group" style={{ gap: 8 }}>
-            <textarea
-              aria-label="Tambah catatan redaksi"
-              rows={2}
-              className="well-textarea"
-              value={noteInput}
-              onChange={(e) => setNoteInput(e.target.value)}
-              placeholder={`Tulis catatan sebagai ${activeAccount.name}...`}
-            />
-            <button
-              type="submit"
-              className="btn-raised btn-compact"
-              disabled={!noteInput.trim()}
-              style={{ alignSelf: "flex-start" }}
-            >
-              <IconSend size={13} />
-              <span>Kirim</span>
-            </button>
-          </form>
+        <>
+          <div className="rdx-inspector-band">
+            <h2 className="rdx-band-title">Catatan Redaksi</h2>
+            <span className="rdx-hint tabular">{notes.length}</span>
+          </div>
+          <div className="rdx-inspector-group">
+            <form onSubmit={handleAddNote} className="rdx-field" style={{ gap: 8 }}>
+              <textarea
+                aria-label="Tambah catatan redaksi"
+                rows={2}
+                className="rdx-textarea"
+                value={noteInput}
+                onChange={(e) => setNoteInput(e.target.value)}
+                placeholder={`Catatan sebagai ${currentUser.name}...`}
+              />
+              <button
+                type="submit"
+                className="rdx-btn rdx-btn-raised rdx-btn-sm"
+                disabled={!noteInput.trim() || noteSending}
+                style={{ alignSelf: "flex-start" }}
+              >
+                <IconSend size={13} />
+                <span>{noteSending ? "Mengirim..." : "Kirim Catatan"}</span>
+              </button>
+            </form>
 
-          {articleNotes.length > 0 && (
-            <div className="notes-list">
-              {articleNotes.map((note) => {
-                const noteAuthor = getAccountById(note.authorId);
-                return (
-                  <div key={note.id} className="note-item">
-                    <div className="note-head">
-                      <strong style={{ color: "var(--text-primary)" }}>
-                        {noteAuthor?.name ?? "Editor"}
+            {notes.length > 0 && (
+              <div className="rdx-notes-list">
+                {notes.map((n) => (
+                  <div key={n.id} className="rdx-note-card">
+                    <div className="rdx-note-head">
+                      <strong style={{ color: "var(--st-text)" }}>
+                        {n.author?.name ?? "Editor"}
                       </strong>
-                      <span className="tabular">{formatShortDateWib(note.createdAt)}</span>
+                      <span className="tabular">{formatShortDateWib(n.createdAt)}</span>
                     </div>
-                    <div>{note.message}</div>
+                    <div>{n.message}</div>
                   </div>
-                );
-              })}
+                ))}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      {/* Archive / Delete */}
+      {article && (perms.canArchive || deletable) && (
+        <>
+          <div className="rdx-inspector-band">
+            <h2 className="rdx-band-title">Tindakan Lainnya</h2>
+          </div>
+          <div className="rdx-inspector-group">
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              {perms.canArchive && status !== "ARCHIVED" && (
+                <button
+                  type="button"
+                  className="rdx-btn rdx-btn-raised rdx-btn-sm"
+                  disabled={busy}
+                  onClick={() => void handleSave("ARCHIVED")}
+                >
+                  <IconArchive size={14} />
+                  <span>Arsipkan</span>
+                </button>
+              )}
+
+              {deletable && !confirmDeleteArticle && (
+                <button
+                  type="button"
+                  className="rdx-btn rdx-btn-danger rdx-btn-sm"
+                  disabled={busy}
+                  onClick={() => setConfirmDeleteArticle(true)}
+                >
+                  <IconTrash size={14} />
+                  <span>Hapus Naskah</span>
+                </button>
+              )}
+            </div>
+
+            {deletable && confirmDeleteArticle && (
+              <div className="rdx-inset-box">
+                <p className="rdx-error-text" style={{ margin: "0 0 8px" }}>
+                  Hapus permanen naskah dan media unggahannya?
+                </p>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button
+                    type="button"
+                    className="rdx-btn rdx-btn-ghost rdx-btn-sm"
+                    onClick={() => setConfirmDeleteArticle(false)}
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    className="rdx-btn rdx-btn-danger rdx-btn-sm"
+                    disabled={busy}
+                    onClick={handleDeleteArticle}
+                  >
+                    Ya, Hapus
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </>
+  );
+
+  /* Inspector Section: SEO & Editorial Quality */
+  const renderSeoFields = () => (
+    <>
+      <div className="rdx-inspector-band">
+        <h2 className="rdx-band-title">Statistik Naskah</h2>
+      </div>
+      <div className="rdx-inspector-group">
+        <div className="rdx-kpi-grid">
+          <div className="rdx-kpi-tile">
+            <span className="rdx-kpi-val tabular">{stats.blockCount}</span>
+            <span className="rdx-kpi-lbl">Balok</span>
+          </div>
+          <div className="rdx-kpi-tile">
+            <span className="rdx-kpi-val tabular">{stats.words}</span>
+            <span className="rdx-kpi-lbl">Kata</span>
+          </div>
+          <div className="rdx-kpi-tile">
+            <span className="rdx-kpi-val tabular">{stats.readMinutes}m</span>
+            <span className="rdx-kpi-lbl">Baca</span>
+          </div>
+          <div className="rdx-kpi-tile">
+            <span className="rdx-kpi-val tabular">{stats.chars}</span>
+            <span className="rdx-kpi-lbl">Huruf</span>
+          </div>
+        </div>
+      </div>
+
+      <div className="rdx-inspector-band">
+        <h2 className="rdx-band-title">Kesiapan Terbit</h2>
+        <span className="tabular" style={{ fontSize: 12, fontWeight: 600 }}>
+          {qualityChecks.score}%
+        </span>
+      </div>
+      <div className="rdx-inspector-group">
+        <div className="rdx-progress-track">
+          <div
+            className="rdx-progress-fill"
+            style={{ width: `${qualityChecks.score}%` }}
+          />
+        </div>
+        <ul className="rdx-checklist">
+          {qualityChecks.list.map((chk) => (
+            <li key={chk.id} data-done={chk.done ? "true" : undefined}>
+              <IconCheckCircle size={14} />
+              <span>{chk.label}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      <div className="rdx-inspector-band">
+        <h2 className="rdx-band-title">Pratinjau Google</h2>
+      </div>
+      <div className="rdx-inspector-group">
+        <div className="rdx-seo-box">
+          <div className="seo-google-url">
+            brh.id › berita › {article?.slug || slugify(title) || "judul-artikel"}
+          </div>
+          <div className="seo-google-title">
+            {title.trim() || "Judul berita Anda"} — BRH Indonesia
+          </div>
+          <div className="seo-google-desc">
+            {summary.trim() || "Ringkasan berita 1–2 kalimat muncul di hasil pencarian."}
+          </div>
+        </div>
+      </div>
+
+      <div className="rdx-inspector-band">
+        <h2 className="rdx-band-title">Kartu Bagikan (WhatsApp)</h2>
+      </div>
+      <div className="rdx-inspector-group">
+        <div className="rdx-wa-card">
+          <div className="rdx-wa-thumb">
+            <StudioImage
+              src={resolvedCoverPreview}
+              alt="Pratinjau bagikan"
+              emptyLabel="Belum ada foto sampul"
+            />
+          </div>
+          <div className="seo-wa-copy">
+            <div className="seo-wa-domain">BRH.ID · {category.toUpperCase()}</div>
+            <div className="seo-wa-title">{title.trim() || "Judul berita"}</div>
+            <div className="seo-wa-desc">{summary.trim() || "Ringkasan berita..."}</div>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+
+  /* Live Preview Stage */
+  const renderPreviewStage = (forceViewport?: "web" | "phone") => {
+    const activeViewport = forceViewport ?? previewViewport;
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        {!forceViewport && (
+          <div className="rdx-preview-bar">
+            <span className="rdx-hint">Pratinjau tampilan pembaca</span>
+            <div className="rdx-segmented" role="group" aria-label="Ukuran pratinjau">
+              <button
+                type="button"
+                className="rdx-seg-item"
+                data-active={previewViewport === "web" ? "true" : undefined}
+                onClick={() => setPreviewViewport("web")}
+              >
+                <IconMonitor size={13} />
+                <span>Web</span>
+              </button>
+              <button
+                type="button"
+                className="rdx-seg-item"
+                data-active={previewViewport === "phone" ? "true" : undefined}
+                onClick={() => setPreviewViewport("phone")}
+              >
+                <IconSmartphone size={13} />
+                <span>Ponsel</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="rdx-preview-frame" data-viewport={activeViewport}>
+          <article>
+            <div className="rdx-manuscript-meta" style={{ marginBottom: 10 }}>
+              <span className="rdx-manuscript-desk">{category}</span>
+              <span>·</span>
+              <span>{location || "Jakarta"}</span>
+              <span>·</span>
+              <span>{currentAuthorName}</span>
+              <span>·</span>
+              <span className="tabular">{stats.readMinutes} mnt baca</span>
+            </div>
+
+            <h1 className="article-title" style={{ marginTop: 4 }}>
+              {title.trim() || "Judul berita belum diisi"}
+            </h1>
+            <p className="article-lead">
+              {summary.trim() || "Ringkasan berita belum diisi."}
+            </p>
+
+            {resolvedCoverPreview && (
+              <figure className="article-figure">
+                <div className="media-frame media-frame-wide">
+                  <StudioImage
+                    src={resolvedCoverPreview}
+                    alt={coverCaption || title || "Sampul"}
+                    className="media-img"
+                  />
+                </div>
+                {(coverCaption || coverCredit) && (
+                  <figcaption className="article-figcaption">
+                    <span>{coverCaption}</span>
+                    <span>{coverCredit}</span>
+                  </figcaption>
+                )}
+              </figure>
+            )}
+
+            <ArticleContent content="" blocks={blocks} previewUrls={previews} />
+          </article>
+        </div>
+      </div>
+    );
+  };
+
+  const showQuickTemplates =
+    editable && !article && !title.trim() && !summary.trim() && isBlocksPristine(blocks);
+  const singleTextOnly = blocks.length === 1 && blocks[0].type === "text";
+
+  /* Unified Paper Writing Manuscript */
+  const renderManuscriptEditor = () => (
+    <div className="rdx-manuscript">
+      <div className="rdx-manuscript-head">
+        <label htmlFor="composer-title" className="sr-only">
+          Judul Berita
+        </label>
+        <textarea
+          ref={headlineRef}
+          id="composer-title"
+          rows={1}
+          className="rdx-headline-input"
+          value={title}
+          disabled={!editable}
+          onChange={(e) => {
+            setTitle(e.target.value);
+            markDirty();
+          }}
+          placeholder="Judul berita..."
+        />
+
+        <label htmlFor="composer-summary" className="sr-only">
+          Ringkasan Berita
+        </label>
+        <textarea
+          ref={deckRef}
+          id="composer-summary"
+          rows={1}
+          className="rdx-deck-input"
+          value={summary}
+          disabled={!editable}
+          onChange={(e) => {
+            setSummary(e.target.value);
+            markDirty();
+          }}
+          placeholder="Ringkasan singkat..."
+        />
+      </div>
+
+      <div className="rdx-blocks-flow">
+        {editable && !singleTextOnly && <InlineBlockInserter atIndex={0} onInsert={insertBlock} />}
+
+        {blocks.map((blk, i) => {
+          const isLastTextFill = blk.type === "text" && i === blocks.length - 1;
+          return (
+            <div
+              key={blk.id}
+              className="rdx-block-item"
+              data-fill={isLastTextFill ? "true" : undefined}
+            >
+              <ArticleBlockCard
+                block={blk}
+                index={i}
+                isFirst={i === 0}
+                isLast={i === blocks.length - 1}
+                hideHeader={singleTextOnly}
+                editable={editable}
+                canUploadMedia={perms.canUploadMedia}
+                isDeleting={blockToDelete === blk.id}
+                previewUrl={previews[blk.id]}
+                stagedFile={stagedFiles[blk.id]}
+                compressionInfo={compressionInfo[blk.id]}
+                isCompressing={compressingIds.has(blk.id)}
+                contacts={contacts}
+                onUpdate={updateBlock}
+                onMove={moveBlock}
+                onDuplicate={duplicateBlock}
+                onRequestRemove={requestRemoveBlock}
+                onConfirmRemove={confirmRemoveBlock}
+                onCancelRemove={() => setBlockToDelete(null)}
+                onTriggerFilePick={handleTriggerBlockFilePick}
+                onFileDropped={handleBlockFile}
+                onUseAsCover={useBlockAsCover}
+              />
+              {editable && !singleTextOnly && (
+                <InlineBlockInserter atIndex={i + 1} onInsert={insertBlock} />
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {(showQuickTemplates || (editable && !isMobile)) && (
+        <div className="rdx-manuscript-foot">
+          {showQuickTemplates && (
+            <div className="rdx-template-strip" aria-label="Gunakan kerangka naskah">
+              <span className="rdx-template-strip-label">Kerangka:</span>
+              {QUICK_TEMPLATES.map((tpl) => (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  className="rdx-btn rdx-btn-ghost rdx-btn-xs"
+                  onClick={() => {
+                    setBlocks(tpl.blocks());
+                    setFormat(tpl.format);
+                    markDirty();
+                  }}
+                >
+                  {tpl.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Desktop Docked Footer Add-Block Bar */}
+          {editable && !isMobile && (
+            <div className="rdx-add-dock" role="toolbar" aria-label="Tambah balok konten">
+              <span className="rdx-add-dock-label">Tambah</span>
+              {ADD_BLOCK_OPTIONS.map((opt) => (
+                <button
+                  key={opt.type}
+                  type="button"
+                  className="rdx-btn rdx-btn-ghost rdx-btn-sm"
+                  onClick={() => appendBlock(opt.type)}
+                  title={opt.hint}
+                >
+                  {opt.icon}
+                  <span>{opt.shortLabel}</span>
+                </button>
+              ))}
             </div>
           )}
         </div>
       )}
+    </div>
+  );
 
-      {deletable && article && (
-        <div className="inspector-section">
-          {!confirmDelete ? (
+  const renderStatusBanners = () => (
+    <>
+      {recoveryData && (
+        <div className="rdx-recovery-bar" role="status">
+          <span className="rdx-recovery-copy">
+            <IconRotateCcw size={14} style={{ flexShrink: 0, color: "var(--st-selection)" }} />
+            <span className="tabular">
+              Cadangan lokal · {formatShortDateWib(new Date(recoveryData.timestamp).toISOString())}
+            </span>
+          </span>
+          <div className="rdx-recovery-actions">
             <button
               type="button"
-              className="btn-danger btn-compact"
-              style={{ alignSelf: "flex-start" }}
-              onClick={() => setConfirmDelete(true)}
+              className="rdx-btn rdx-btn-raised rdx-btn-xs"
+              onClick={handleRestoreAutosave}
             >
-              <IconTrash size={14} />
-              <span>Hapus naskah</span>
+              Pulihkan
             </button>
-          ) : (
-            <div className="field-group" style={{ gap: 8 }}>
-              <span className="field-error">Hapus permanen naskah ini?</span>
-              <div style={{ display: "flex", gap: 8 }}>
-                <button
-                  type="button"
-                  className="btn-ghost btn-compact"
-                  onClick={() => setConfirmDelete(false)}
-                >
-                  Batal
-                </button>
-                <button
-                  type="button"
-                  className="btn-danger btn-compact"
-                  onClick={handleDelete}
-                >
-                  Ya, hapus
-                </button>
-              </div>
-            </div>
-          )}
+            <button
+              type="button"
+              className="rdx-btn rdx-btn-ghost rdx-btn-xs"
+              onClick={() => {
+                try {
+                  window.localStorage.removeItem(autosaveKey);
+                } catch {
+                  // Ignore
+                }
+                setRecoveryData(null);
+              }}
+            >
+              Abaikan
+            </button>
+          </div>
+        </div>
+      )}
+
+      {!editable && (
+        <div className="rdx-banner">
+          <IconLock size={15} />
+          <span>
+            Akun <strong>{currentUser.name}</strong> hanya memiliki akses baca untuk naskah ini.
+          </span>
+        </div>
+      )}
+
+      {errorMsg && (
+        <div className="rdx-banner" data-tone="danger" role="alert">
+          <IconAlertCircle size={15} />
+          <span style={{ flex: 1 }}>{errorMsg}</span>
+          <button
+            type="button"
+            className="rdx-btn rdx-btn-ghost rdx-btn-icon rdx-btn-xs"
+            onClick={() => setErrorMsg(null)}
+            aria-label="Tutup"
+          >
+            <IconClose size={13} />
+          </button>
+        </div>
+      )}
+
+      {noticeMsg && (
+        <div className="rdx-banner" data-tone="success" role="status">
+          <IconCheckCircle size={15} />
+          <span style={{ flex: 1 }}>{noticeMsg}</span>
+          <button
+            type="button"
+            className="rdx-btn rdx-btn-ghost rdx-btn-icon rdx-btn-xs"
+            onClick={() => setNoticeMsg(null)}
+            aria-label="Tutup"
+          >
+            <IconClose size={13} />
+          </button>
         </div>
       )}
     </>
   );
 
   return (
-    <div className="studio-main">
-      <header className="studio-topbar">
-        <div className="studio-topbar-left">
-          <button type="button" className="btn-ghost btn-compact" onClick={onBack}>
-            <IconArrowLeft size={15} />
-            <span>Naskah</span>
+    <div className="rdx-main">
+      {/* Hidden native file inputs */}
+      <input
+        ref={coverFileRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp,image/avif"
+        className="sr-only"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void stageCompressedImage("cover", f, "thumbnail");
+          e.target.value = "";
+        }}
+      />
+      <input
+        ref={blockFileRef}
+        type="file"
+        className="sr-only"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f && activeBlockFileTarget) {
+            handleBlockFile(activeBlockFileTarget, f);
+          }
+          e.target.value = "";
+        }}
+      />
+
+      {/* Unified Top Bar (Shell Layer 1) */}
+      <header className="rdx-topbar">
+        <div className="rdx-topbar-left">
+          <button
+            type="button"
+            className="rdx-btn rdx-btn-ghost rdx-btn-sm"
+            onClick={handleBackRequest}
+            aria-label="Kembali ke daftar naskah"
+          >
+            <IconArrowLeft size={16} />
+            <span className="rdx-desktop-only">Naskah</span>
           </button>
-          <span style={{ fontSize: 12, color: "var(--text-muted)", whiteSpace: "nowrap" }}>
-            {!editable
-              ? "Baca saja"
-              : dirty
-                ? "Belum disimpan"
-                : article
-                  ? "Tersimpan"
-                  : "Draf baru"}
-          </span>
+
+          <span className="rdx-topbar-sep" aria-hidden="true" />
+
+          <div className="rdx-topbar-title-stack">
+            <span className="rdx-mobile-title">
+              {title.trim() || "Naskah Baru"}
+            </span>
+            <span className="rdx-status" style={{ color: "var(--st-text-muted)", fontSize: 11 }}>
+              <span className="rdx-dot" style={{ background: saveDotColor }} />
+              <span>{saveStatusText}</span>
+            </span>
+          </div>
         </div>
 
-        <div className="studio-topbar-right">
+        <div className="rdx-topbar-right">
           {article && article.status === "PUBLISHED" && (
             <Link
               href={`/berita/${article.slug}`}
-              className="btn-ghost btn-icon btn-compact desktop-only"
+              className="rdx-btn rdx-btn-ghost rdx-btn-icon rdx-btn-sm rdx-desktop-only"
               title="Buka di portal"
-              aria-label="Buka artikel di portal"
+              aria-label="Buka di portal"
             >
               <IconArrowUpRight size={15} />
             </Link>
           )}
 
+          {/* Desktop Preview & Inspector Toggles */}
           <button
             type="button"
-            className="btn-ghost btn-compact"
+            className="rdx-btn rdx-btn-ghost rdx-btn-sm rdx-desktop-only"
             data-selected={previewMode ? "true" : undefined}
             onClick={() => setPreviewMode((prev) => !prev)}
+            title="Pratinjau (Ctrl+P)"
           >
-            <IconEye size={14} />
+            <IconEye size={15} />
             <span>{previewMode ? "Sunting" : "Pratinjau"}</span>
           </button>
 
           <button
             type="button"
-            className="btn-ghost btn-icon btn-compact desktop-only"
+            className="rdx-btn rdx-btn-ghost rdx-btn-icon rdx-btn-sm rdx-desktop-only"
             data-selected={inspectorVisible ? "true" : undefined}
-            aria-label="Tampilkan atau sembunyikan pengaturan"
-            title="Panel pengaturan"
             onClick={() => setInspectorVisible((prev) => !prev)}
+            title="Panel Pengaturan (Ctrl+Shift+I)"
+            aria-label="Panel Pengaturan"
           >
-            <IconSliders size={15} />
-          </button>
-
-          <button
-            type="button"
-            className="btn-ghost btn-icon mobile-only"
-            aria-label="Pengaturan publikasi"
-            onClick={() => setMobileInspectorOpen(true)}
-          >
-            <IconSliders size={16} />
+            <IconPanelRight size={16} />
           </button>
 
           {editable && (
             <>
+              <span className="rdx-topbar-sep rdx-desktop-only" aria-hidden="true" />
+              <div className="rdx-desktop-only" style={{ gap: 8, alignItems: "center" }}>
+                <button
+                  type="button"
+                  className="rdx-btn rdx-btn-raised rdx-btn-sm"
+                  disabled={busy}
+                  onClick={() => void handleSave("DRAFT")}
+                  title="Simpan draf (Ctrl+S)"
+                >
+                  {savingInline ? "Menyimpan..." : "Simpan Draf"}
+                </button>
+                <button
+                  type="button"
+                  className="rdx-btn rdx-btn-primary rdx-btn-sm"
+                  disabled={busy}
+                  onClick={() => void handleSave(primaryActionStatus, true)}
+                >
+                  {primaryActionLabel}
+                </button>
+              </div>
+
+              {/* Mobile Primary Save Sheet Trigger */}
               <button
                 type="button"
-                className="btn-raised btn-compact"
-                onClick={() => handleSave("DRAFT")}
+                className="rdx-btn rdx-btn-primary rdx-btn-sm rdx-mobile-only"
+                disabled={busy}
+                onClick={() => setMobileSaveOpen(true)}
               >
-                Simpan
-              </button>
-              <button
-                type="button"
-                className="btn-primary btn-compact"
-                onClick={() => handleSave(primaryActionTarget)}
-              >
-                {primaryActionLabel}
+                <span>Simpan</span>
               </button>
             </>
           )}
         </div>
       </header>
 
+      {/* Dedicated Mobile Mode Switcher (Tulis | Publikasi | Kualitas | Pratinjau) */}
+      {isMobile && (
+        <div className="rdx-mobile-mode-bar">
+          <div
+            className="rdx-segmented rdx-segmented-full"
+            style={{ gridTemplateColumns: "repeat(4, minmax(0, 1fr))" }}
+            role="tablist"
+            aria-label="Mode editor ponsel"
+          >
+            {(
+              [
+                { id: "write", label: "Tulis" },
+                { id: "meta", label: "Publikasi" },
+                { id: "seo", label: "Kualitas" },
+                { id: "preview", label: "Pratinjau" },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={mobileMode === tab.id}
+                className="rdx-seg-item tabular"
+                data-active={mobileMode === tab.id ? "true" : undefined}
+                onClick={() => setMobileMode(tab.id)}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Single-Mount Body (Full-Bleed Paper Canvas + Docked Inspector) */}
       <div
-        className="composer-workspace"
-        data-inspector-hidden={!inspectorVisible ? "true" : undefined}
+        className="rdx-composer-body"
+        data-inspector-hidden={!inspectorVisible || isMobile ? "true" : undefined}
       >
-        <div className="composer-canvas">
-          <div className="composer-sheet">
-            {!editable && (
-              <div className="inline-banner">
-                <IconLock size={15} />
-                <span>
-                  Akun <strong>{activeAccount.name}</strong> hanya memiliki akses baca untuk naskah ini.
-                </span>
-              </div>
-            )}
-
-            {errorMsg && (
-              <div className="inline-banner inline-banner-danger" role="alert">
-                <IconAlertCircle size={15} />
-                <span>{errorMsg}</span>
-              </div>
-            )}
-
-            {noticeMsg && (
-              <div className="inline-banner" role="status">
-                <span>{noticeMsg}</span>
-              </div>
-            )}
-
-            {previewMode ? (
-              <article>
-                <div className="meta-line" style={{ marginBottom: 10 }}>
-                  <span className="desk-tag">{form.category}</span>
-                  <span className="meta-dot">·</span>
-                  <span>{form.location || "Jakarta"}</span>
-                  <span className="meta-dot">·</span>
-                  <span>{getAccountById(form.authorId)?.name ?? activeAccount.name}</span>
-                </div>
-                <h1 className="article-title" style={{ marginTop: 4 }}>
-                  {form.title || "Judul berita belum diisi"}
-                </h1>
-                <p className="article-lead">
-                  {form.summary || "Ringkasan berita belum diisi."}
-                </p>
-                <figure className="article-figure">
-                  <div className="media-frame media-frame-wide">
-                    <NewsImage
-                      src={form.coverImage}
-                      alt={form.coverCaption || form.title || "Sampul"}
-                      sizes="720px"
-                    />
-                  </div>
-                  <figcaption className="article-figcaption">
-                    <span>{form.coverCaption}</span>
-                    <span>{form.coverCredit}</span>
-                  </figcaption>
-                </figure>
-                <ArticleContent content={form.content || "Belum ada isi naskah."} />
-              </article>
-            ) : (
+        <div
+          className="rdx-composer-stage rdx-scroll"
+          data-stage-mode={
+            isMobile ? mobileMode : previewMode ? "preview" : "write"
+          }
+        >
+          <div className="rdx-composer-inner">
+            {renderStatusBanners()}
+            {isMobile ? (
               <>
-                <div className="field-group">
-                  <label htmlFor="composer-title" className="sr-only">
-                    Judul Berita
-                  </label>
-                  <textarea
-                    id="composer-title"
-                    rows={2}
-                    className="composer-headline-input"
-                    value={form.title}
-                    disabled={!editable}
-                    onChange={(e) => updateField("title", e.target.value)}
-                    placeholder="Tulis judul berita..."
-                  />
-                </div>
-
-                <div className="field-group">
-                  <label htmlFor="composer-summary" className="field-label">
-                    Ringkasan
-                  </label>
-                  <textarea
-                    id="composer-summary"
-                    rows={2}
-                    className="well-textarea"
-                    value={form.summary}
-                    disabled={!editable}
-                    onChange={(e) => updateField("summary", e.target.value)}
-                    placeholder="Satu sampai dua kalimat inti berita..."
-                  />
-                </div>
-
-                <div className="composer-format-inline">
-                  <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                    <button
-                      type="button"
-                      className="btn-ghost btn-icon btn-compact"
-                      title="Sisipkan subjudul (##)"
-                      aria-label="Sisipkan subjudul"
-                      disabled={!editable}
-                      onClick={() => insertSnippet("## ", "Subjudul bagian")}
-                    >
-                      <IconHeading size={15} />
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-ghost btn-icon btn-compact"
-                      title="Sisipkan kutipan (>)"
-                      aria-label="Sisipkan kutipan"
-                      disabled={!editable}
-                      onClick={() => insertSnippet("> ", '"Kutipan narasumber."')}
-                    >
-                      <IconQuote size={15} />
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-ghost btn-icon btn-compact"
-                      title="Sisipkan poin daftar (-)"
-                      aria-label="Sisipkan daftar"
-                      disabled={!editable}
-                      onClick={() => insertSnippet("- ", "Poin fakta penting")}
-                    >
-                      <IconList size={15} />
-                    </button>
-                  </div>
-
-                  <span className="meta-line tabular">
-                    {wordCount} kata · {readMinutes} mnt baca
-                  </span>
-                </div>
-
-                <div className="field-group">
-                  <label htmlFor="composer-body" className="sr-only">
-                    Isi Naskah
-                  </label>
-                  <textarea
-                    ref={bodyRef}
-                    id="composer-body"
-                    className="well-textarea composer-body-textarea"
-                    value={form.content}
-                    disabled={!editable}
-                    onChange={(e) => updateField("content", e.target.value)}
-                    placeholder="Mulai tulis laporan di sini..."
-                  />
-                </div>
+                {mobileMode === "write" && renderManuscriptEditor()}
+                {mobileMode === "preview" && renderPreviewStage("phone")}
+                {mobileMode === "meta" && (
+                  <div className="rdx-mobile-pane">{renderPublicationFields("mob")}</div>
+                )}
+                {mobileMode === "seo" && (
+                  <div className="rdx-mobile-pane">{renderSeoFields()}</div>
+                )}
               </>
+            ) : previewMode ? (
+              renderPreviewStage()
+            ) : (
+              renderManuscriptEditor()
             )}
           </div>
         </div>
 
-        {inspectorVisible && (
-          <aside className="composer-inspector" aria-label="Pengaturan publikasi dan catatan">
-            {inspectorContent}
+        {/* Desktop Right Inspector (Panel Layer 2, Independent Scrollbar) */}
+        {!isMobile && inspectorVisible && (
+          <aside className="rdx-inspector" aria-label="Pengaturan publikasi dan kualitas">
+            <div className="rdx-inspector-tabs">
+              <div
+                className="rdx-segmented rdx-segmented-full"
+                style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }}
+                role="tablist"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={inspectorTab === "meta"}
+                  className="rdx-seg-item"
+                  data-active={inspectorTab === "meta" ? "true" : undefined}
+                  onClick={() => setInspectorTab("meta")}
+                >
+                  Publikasi
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={inspectorTab === "seo"}
+                  className="rdx-seg-item tabular"
+                  data-active={inspectorTab === "seo" ? "true" : undefined}
+                  onClick={() => setInspectorTab("seo")}
+                >
+                  Kualitas · {qualityChecks.score}%
+                </button>
+              </div>
+            </div>
+
+            <div className="rdx-inspector-scroll rdx-scroll">
+              {inspectorTab === "meta"
+                ? renderPublicationFields("desk")
+                : renderSeoFields()}
+            </div>
           </aside>
         )}
       </div>
 
-      {mobileInspectorOpen && (
+      {/* Dedicated Mobile Bottom Composer Dock */}
+      {isMobile && editable && mobileMode === "write" && (
+        <div className="rdx-mobile-composer-bar" role="toolbar" aria-label="Tambah balok cepat">
+          <div className="rdx-mobile-add-strip">
+            {(["text", "image", "quote"] as const).map((type) => {
+              const opt = ADD_BLOCK_OPTIONS.find((o) => o.type === type)!;
+              return (
+                <button
+                  key={type}
+                  type="button"
+                  className="rdx-mobile-add-chip"
+                  onClick={() => appendBlock(type)}
+                >
+                  <IconPlus size={13} />
+                  <span>{opt.shortLabel}</span>
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              className="rdx-mobile-add-chip"
+              onClick={() => setMobileAddOpen(true)}
+            >
+              <span>Lainnya</span>
+            </button>
+          </div>
+          {stats.words > 0 && (
+            <span className="rdx-hint tabular" style={{ flexShrink: 0 }}>
+              {stats.words} kata
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Mobile Bottom Sheet: Full 8-Block Picker */}
+      {mobileAddOpen && (
         <div
-          className="drawer-backdrop"
-          onClick={() => setMobileInspectorOpen(false)}
+          className="rdx-sheet-backdrop"
+          role="presentation"
+          onClick={() => setMobileAddOpen(false)}
         >
-          <aside
-            className="drawer-sheet drawer-sheet-right"
-            aria-label="Pengaturan publikasi"
+          <div
+            className="rdx-sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Tambah balok konten"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="modal-header">
-              <h2 className="modal-title" style={{ fontSize: 14 }}>
-                Pengaturan &amp; Catatan
-              </h2>
+            <div className="rdx-sheet-handle" />
+            <div className="rdx-sheet-head">
+              <h2 className="rdx-modal-title">Tambah Balok</h2>
               <button
                 type="button"
-                className="btn-ghost btn-icon"
-                aria-label="Tutup pengaturan"
-                onClick={() => setMobileInspectorOpen(false)}
+                className="rdx-btn rdx-btn-ghost rdx-btn-icon rdx-btn-sm"
+                onClick={() => setMobileAddOpen(false)}
+                aria-label="Tutup"
               >
                 <IconClose size={16} />
               </button>
             </div>
-            <div style={{ overflowY: "auto", flex: 1 }}>{inspectorContent}</div>
-          </aside>
+            <div className="rdx-block-picker-grid">
+              {ADD_BLOCK_OPTIONS.map((opt) => (
+                <button
+                  key={opt.type}
+                  type="button"
+                  className="rdx-block-picker-tile"
+                  onClick={() => {
+                    appendBlock(opt.type);
+                    setMobileAddOpen(false);
+                  }}
+                >
+                  <span className="rdx-block-picker-icon">{opt.icon}</span>
+                  <span className="rdx-block-picker-title">{opt.label}</span>
+                  <span className="rdx-block-picker-hint">{opt.hint}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Bottom Sheet: Save & Publish Actions */}
+      {mobileSaveOpen && (
+        <div
+          className="rdx-sheet-backdrop"
+          role="presentation"
+          onClick={() => setMobileSaveOpen(false)}
+        >
+          <div
+            className="rdx-sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Simpan dan publikasi"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="rdx-sheet-handle" />
+            <div className="rdx-sheet-head">
+              <h2 className="rdx-modal-title">Simpan Naskah</h2>
+              <button
+                type="button"
+                className="rdx-btn rdx-btn-ghost rdx-btn-icon rdx-btn-sm"
+                onClick={() => setMobileSaveOpen(false)}
+                aria-label="Tutup"
+              >
+                <IconClose size={16} />
+              </button>
+            </div>
+            <div className="rdx-save-sheet-list">
+              <button
+                type="button"
+                className="rdx-save-option"
+                data-primary="true"
+                disabled={busy}
+                onClick={() => void handleSave(primaryActionStatus, true)}
+              >
+                <IconCheck size={18} />
+                <span className="rdx-save-option-copy">
+                  <strong>{primaryActionLabel}</strong>
+                  <span className="rdx-save-option-sub">
+                    {perms.canPublish
+                      ? "Tayangkan langsung ke portal"
+                      : "Kirim ke antrean review redaksi"}
+                  </span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className="rdx-save-option"
+                disabled={busy}
+                onClick={() => void handleSave("DRAFT")}
+              >
+                <IconFileText size={18} />
+                <span className="rdx-save-option-copy">
+                  <strong>Simpan Draf</strong>
+                  <span className="rdx-save-option-sub">Simpan tanpa menerbitkan</span>
+                </span>
+              </button>
+
+              {article && perms.canArchive && status !== "ARCHIVED" && (
+                <button
+                  type="button"
+                  className="rdx-save-option"
+                  disabled={busy}
+                  onClick={() => void handleSave("ARCHIVED")}
+                >
+                  <IconArchive size={18} />
+                  <span className="rdx-save-option-copy">
+                    <strong>Arsipkan</strong>
+                    <span className="rdx-save-option-sub">Tarik dari portal publik</span>
+                  </span>
+                </button>
+              )}
+
+              {deletable && article && (
+                <button
+                  type="button"
+                  className="rdx-save-option"
+                  data-danger="true"
+                  disabled={busy}
+                  onClick={() => {
+                    setMobileSaveOpen(false);
+                    setConfirmDeleteArticle(true);
+                    setMobileMode("meta");
+                  }}
+                >
+                  <IconTrash size={18} />
+                  <span className="rdx-save-option-copy">
+                    <strong>Hapus Naskah</strong>
+                    <span className="rdx-save-option-sub">Hapus permanen dari redaksi</span>
+                  </span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Unsaved Changes Modal */}
+      {showUnsavedModal && (
+        <div
+          className="rdx-modal-backdrop"
+          role="presentation"
+          onClick={() => setShowUnsavedModal(false)}
+        >
+          <div
+            className="rdx-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="unsaved-modal-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="rdx-modal-head">
+              <h2 id="unsaved-modal-title" className="rdx-modal-title">
+                Perubahan Belum Disimpan
+              </h2>
+              <button
+                type="button"
+                className="rdx-btn rdx-btn-ghost rdx-btn-icon rdx-btn-sm"
+                onClick={() => setShowUnsavedModal(false)}
+                aria-label="Tutup"
+              >
+                <IconClose size={16} />
+              </button>
+            </div>
+            <div className="rdx-modal-body">
+              <p style={{ margin: 0, fontSize: 13, color: "var(--st-text-secondary)" }}>
+                Simpan naskah sebagai draf sebelum kembali ke daftar?
+              </p>
+            </div>
+            <div className="rdx-modal-foot" style={{ flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="rdx-btn rdx-btn-ghost"
+                onClick={() => {
+                  setShowUnsavedModal(false);
+                  onBack();
+                }}
+              >
+                Keluar Saja
+              </button>
+              <button
+                type="button"
+                className="rdx-btn rdx-btn-raised"
+                onClick={() => setShowUnsavedModal(false)}
+              >
+                Lanjut Menulis
+              </button>
+              <button
+                type="button"
+                className="rdx-btn rdx-btn-primary"
+                disabled={busy}
+                onClick={async () => {
+                  setShowUnsavedModal(false);
+                  await handleSave("DRAFT");
+                  onBack();
+                }}
+              >
+                Simpan Draf
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

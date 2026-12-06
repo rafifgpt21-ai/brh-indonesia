@@ -15,7 +15,10 @@ export function NewsImage({
   sizes = "(max-width: 768px) 100vw, 50vw",
   className = "media-img",
 }: NewsImageProps) {
-  const isInline = src.startsWith("data:") || src.startsWith("blob:");
+  const isInline =
+    src.startsWith("data:") ||
+    src.startsWith("blob:") ||
+    src.startsWith("/api/media/");
 
   if (isInline) {
     return (
@@ -29,7 +32,7 @@ export function NewsImage({
       src={src}
       alt={alt}
       fill
-      priority={priority}
+      preload={priority}
       sizes={sizes}
       className={className}
     />

@@ -22,7 +22,7 @@ export function BrandWordmark({
         alt="BRH"
         width={markWidth}
         height={markHeight}
-        priority
+        preload
         className="brand-mark-img"
       />
       {!compact && <span className="brand-wordmark-text">{suffix}</span>}

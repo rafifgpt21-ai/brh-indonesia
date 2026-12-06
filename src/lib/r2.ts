@@ -1,12 +1,21 @@
 import "server-only";
 
 import dns from "node:dns";
+import net from "node:net";
 import { S3Client } from "@aws-sdk/client-s3";
 
 try {
   dns.setDefaultResultOrder("ipv4first");
 } catch {
   // Ignore in runtimes where DNS ordering cannot be configured
+}
+
+try {
+  if (typeof net.setDefaultAutoSelectFamily === "function") {
+    net.setDefaultAutoSelectFamily(false);
+  }
+} catch {
+  // Ignore in runtimes where autoSelectFamily cannot be configured
 }
 
 let storage: { client: S3Client; bucket: string } | undefined;

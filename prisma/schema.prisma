@@ -8,9 +8,11 @@ datasource db {
 }
 
 enum EditorRole {
+  SUPER_ADMIN
   CHIEF_EDITOR
   MANAGING_EDITOR
   REPORTER
+  CONTRIBUTOR
 }
 
 enum ArticleStatus {
@@ -28,20 +30,55 @@ enum ArticleFormat {
 }
 
 model EditorAccount {
-  id               String          @id @default(cuid())
-  name             String
-  email            String          @unique
-  role             EditorRole      @default(REPORTER)
-  desk             String
-  jobTitle         String
-  active           Boolean         @default(true)
-  createdAt        DateTime        @default(now())
-  updatedAt        DateTime        @updatedAt
-  authoredArticles Article[]       @relation("ArticleAuthor")
-  reviewedArticles Article[]       @relation("ArticleReviewer")
-  editorialNotes   EditorialNote[]
+  id                    String          @id @default(cuid())
+  name                  String
+  username              String          @unique
+  email                 String          @unique
+  passwordHash          String
+  phone                 String?
+  avatarUrl             String?
+  bio                   String?
+  role                  EditorRole      @default(REPORTER)
+  desk                  String          @default("Nasional")
+  jobTitle              String          @default("Reporter")
+  active                Boolean         @default(true)
+  mustChangePassword    Boolean         @default(false)
+  permissionsJson       String?
+  allowedCategoriesJson String?
+  lastLoginAt           DateTime?
+  createdAt             DateTime        @default(now())
+  updatedAt             DateTime        @updatedAt
+  authoredArticles      Article[]       @relation("ArticleAuthor")
+  reviewedArticles      Article[]       @relation("ArticleReviewer")
+  editorialNotes        EditorialNote[]
+  sessions              EditorSession[]
 
   @@index([role, active])
+}
+
+model EditorSession {
+  id         String        @id @default(cuid())
+  tokenHash  String        @unique
+  accountId  String
+  userAgent  String?
+  ipAddress  String?
+  expiresAt  DateTime
+  lastUsedAt DateTime      @default(now())
+  createdAt  DateTime      @default(now())
+  account    EditorAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId, expiresAt])
+  @@index([expiresAt])
+}
+
+model LoginRateLimit {
+  id         String   @id @default(cuid())
+  identifier String   @unique
+  attempts   Int      @default(1)
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+
+  @@index([expiresAt])
 }
 
 model Article {
@@ -50,6 +87,7 @@ model Article {
   title        String
   summary      String
   content      String
+  blocksJson   String          @default("[]")
   category     String
   format       ArticleFormat   @default(STANDARD)
   status       ArticleStatus   @default(DRAFT)

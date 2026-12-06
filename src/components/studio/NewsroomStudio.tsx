@@ -1,80 +1,103 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useNewsroom } from "@/lib/news-store";
+import { useRouter } from "next/navigation";
 import {
   NEWS_CATEGORIES,
   ROLE_LABELS,
   STATUS_LABELS,
   type Article,
   type ArticleStatus,
+  type ContactOption,
+  type EditorAccount,
   type NewsCategory,
 } from "@/lib/news-types";
 import { canEditArticle, getPermissions } from "@/lib/permissions";
 import { formatShortDateWib, getInitials } from "@/lib/format";
 import { BrandWordmark } from "@/components/BrandWordmark";
-import { ArticleComposer } from "./ArticleComposer";
-import { TeamAccountsView } from "./TeamAccountsView";
 import {
   IconAlertCircle,
   IconArchive,
   IconArrowUpRight,
   IconCheck,
+  IconCheckCircle,
   IconChevronDown,
   IconClose,
   IconFileText,
   IconInbox,
   IconLock,
-  IconMenu,
+  IconLogOut,
   IconPen,
   IconPlus,
-  IconRotateCcw,
   IconSearch,
+  IconUser,
   IconUsers,
 } from "@/components/Icons";
+import { ArticleComposer } from "./ArticleComposer";
+import { MyAccountView } from "./MyAccountView";
+import { PublishProgressProvider } from "./PublishProgressProvider";
+import { StudioImage } from "./StudioImage";
+import { TeamAccountsView } from "./TeamAccountsView";
 
-type StudioSection = "all" | "review" | "published" | "mine" | "archived" | "team";
+type StudioSection =
+  | "all"
+  | "review"
+  | "published"
+  | "mine"
+  | "archived"
+  | "team"
+  | "account";
 
 interface NewsroomStudioProps {
+  initialUser: EditorAccount;
+  initialArticles: Article[];
+  initialUsers: EditorAccount[];
+  initialContacts: ContactOption[];
   initialEditId?: string;
+  initialSection?: StudioSection;
 }
 
-function statusClassName(status: ArticleStatus): string {
+function statusTone(status: ArticleStatus): "published" | "review" | "archived" | "draft" {
   switch (status) {
     case "PUBLISHED":
-      return "status-published";
+      return "published";
     case "IN_REVIEW":
-      return "status-review";
+      return "review";
     case "ARCHIVED":
-      return "status-archived";
+      return "archived";
     default:
-      return "status-draft";
+      return "draft";
   }
 }
 
-export function NewsroomStudio({ initialEditId }: NewsroomStudioProps) {
-  const {
-    articles,
-    accounts,
-    activeAccount,
-    switchAccount,
-    transitionStatus,
-    getAccountById,
-    resetPrototypeData,
-  } = useNewsroom();
+function StudioInner({
+  initialUser,
+  initialArticles,
+  initialUsers,
+  initialContacts,
+  initialEditId,
+  initialSection,
+}: NewsroomStudioProps) {
+  const router = useRouter();
+  const [currentUser, setCurrentUser] = useState<EditorAccount>(initialUser);
+  const [articles, setArticles] = useState<Article[]>(initialArticles);
+  const [users, setUsers] = useState<EditorAccount[]>(initialUsers);
+  const [contacts, setContacts] = useState<ContactOption[]>(initialContacts);
 
-  const [section, setSection] = useState<StudioSection>("all");
+  const [section, setSection] = useState<StudioSection>(
+    initialSection ?? (initialUser.mustChangePassword ? "account" : "all"),
+  );
   const [composerOpen, setComposerOpen] = useState(Boolean(initialEditId));
   const [editingId, setEditingId] = useState<string | null>(initialEditId ?? null);
   const [search, setSearch] = useState("");
   const [deskFilter, setDeskFilter] = useState<"ALL" | NewsCategory>("ALL");
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [busyArticleId, setBusyArticleId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: "ok" | "error"; text: string } | null>(null);
   const accountDockRef = useRef<HTMLDivElement>(null);
 
-  const perms = getPermissions(activeAccount);
+  const perms = getPermissions(currentUser);
 
   useEffect(() => {
     if (!accountMenuOpen) return;
@@ -94,16 +117,55 @@ export function NewsroomStudio({ initialEditId }: NewsroomStudioProps) {
     };
   }, [accountMenuOpen]);
 
+  const refreshCurrentUser = useCallback(async () => {
+    try {
+      const res = await fetch("/api/auth/me");
+      const data = (await res.json()) as {
+        authenticated?: boolean;
+        account?: EditorAccount | null;
+      };
+      if (data.authenticated && data.account) {
+        setCurrentUser(data.account);
+        setUsers((prev) =>
+          prev.map((u) => (u.id === data.account!.id ? { ...u, ...data.account! } : u)),
+        );
+      }
+    } catch {
+      // Ignore
+    }
+  }, []);
+
+  const refreshContacts = useCallback(async () => {
+    try {
+      const res = await fetch("/api/users?scope=contacts");
+      const data = (await res.json()) as { ok?: boolean; contacts?: ContactOption[] };
+      if (data.ok && Array.isArray(data.contacts)) {
+        setContacts(data.contacts);
+      }
+    } catch {
+      // Ignore
+    }
+  }, []);
+
+  const handleLogout = useCallback(async () => {
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } finally {
+      router.replace("/redaksi/masuk");
+      router.refresh();
+    }
+  }, [router]);
+
   const counts = useMemo(() => {
     return {
       all: articles.filter((a) => a.status !== "ARCHIVED").length,
       review: articles.filter((a) => a.status === "IN_REVIEW").length,
       published: articles.filter((a) => a.status === "PUBLISHED").length,
-      mine: articles.filter((a) => a.authorId === activeAccount.id).length,
+      mine: articles.filter((a) => a.authorId === currentUser.id).length,
       archived: articles.filter((a) => a.status === "ARCHIVED").length,
-      activeAccounts: accounts.filter((a) => a.active).length,
+      activeAccounts: users.filter((u) => u.active).length,
     };
-  }, [articles, accounts, activeAccount.id]);
+  }, [articles, users, currentUser.id]);
 
   const visibleArticles = useMemo(() => {
     const needle = search.trim().toLowerCase();
@@ -112,11 +174,14 @@ export function NewsroomStudio({ initialEditId }: NewsroomStudioProps) {
         if (section === "all" && art.status === "ARCHIVED") return false;
         if (section === "review" && art.status !== "IN_REVIEW") return false;
         if (section === "published" && art.status !== "PUBLISHED") return false;
-        if (section === "mine" && art.authorId !== activeAccount.id) return false;
+        if (section === "mine" && art.authorId !== currentUser.id) return false;
         if (section === "archived" && art.status !== "ARCHIVED") return false;
         if (deskFilter !== "ALL" && art.category !== deskFilter) return false;
         if (!needle) return true;
-        const authorName = getAccountById(art.authorId)?.name.toLowerCase() ?? "";
+        const authorName =
+          art.author?.name.toLowerCase() ??
+          users.find((u) => u.id === art.authorId)?.name.toLowerCase() ??
+          "";
         return (
           art.title.toLowerCase().includes(needle) ||
           art.category.toLowerCase().includes(needle) ||
@@ -128,7 +193,7 @@ export function NewsroomStudio({ initialEditId }: NewsroomStudioProps) {
         (a, b) =>
           new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
       );
-  }, [articles, section, deskFilter, search, activeAccount.id, getAccountById]);
+  }, [articles, section, deskFilter, search, currentUser.id, users]);
 
   const editingArticle = useMemo<Article | null>(
     () => (editingId ? (articles.find((a) => a.id === editingId) ?? null) : null),
@@ -147,234 +212,304 @@ export function NewsroomStudio({ initialEditId }: NewsroomStudioProps) {
     setFeedback(null);
   };
 
-  const handleQuickStatus = (articleId: string, nextStatus: ArticleStatus) => {
-    const res = transitionStatus(articleId, nextStatus);
-    if (!res.ok) {
-      setFeedback({ type: "error", text: res.error ?? "Aksi ditolak." });
-      return;
+  const handleQuickStatus = async (articleId: string, nextStatus: ArticleStatus) => {
+    setBusyArticleId(articleId);
+    setFeedback(null);
+    try {
+      const res = await fetch(`/api/articles/${articleId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        article?: Article;
+      };
+      if (!res.ok || !data.ok || !data.article) {
+        setFeedback({ type: "error", text: data.error ?? "Gagal mengubah status naskah." });
+        return;
+      }
+      setArticles((prev) => prev.map((a) => (a.id === data.article!.id ? data.article! : a)));
+      setFeedback({
+        type: "ok",
+        text:
+          nextStatus === "PUBLISHED"
+            ? "Berita diterbitkan ke portal publik."
+            : nextStatus === "IN_REVIEW"
+              ? "Naskah dikirim ke antrean review redaksi."
+              : "Status naskah diperbarui.",
+      });
+    } catch {
+      setFeedback({ type: "error", text: "Koneksi gagal saat mengubah status." });
+    } finally {
+      setBusyArticleId(null);
     }
-    setFeedback({
-      type: "ok",
-      text:
-        nextStatus === "PUBLISHED"
-          ? "Berita diterbitkan ke portal publik."
-          : nextStatus === "IN_REVIEW"
-            ? "Naskah dikirim ke antrean review."
-            : "Status naskah diperbarui.",
-    });
   };
+
+  const handleArticleSaved = useCallback((saved: Article) => {
+    setArticles((prev) => {
+      const exists = prev.some((a) => a.id === saved.id);
+      const cleaned = prev.map((item) => {
+        if (item.id === saved.id) return saved;
+        return {
+          ...item,
+          isLead: saved.isLead ? false : item.isLead,
+          isBreaking: saved.isBreaking ? false : item.isBreaking,
+        };
+      });
+      return exists ? cleaned : [saved, ...cleaned];
+    });
+    setEditingId(saved.id);
+  }, []);
+
+  const handleArticleDeleted = useCallback((articleId: string) => {
+    setArticles((prev) => prev.filter((a) => a.id !== articleId));
+    setComposerOpen(false);
+    setEditingId(null);
+    setFeedback({ type: "ok", text: "Naskah berhasil dihapus." });
+  }, []);
 
   const sectionTitle: Record<StudioSection, string> = {
     all: "Semua Naskah",
     review: "Antrean Review",
-    published: "Berita Terbit",
+    published: "Terbit",
     mine: "Naskah Saya",
     archived: "Arsip",
-    team: "Tim Editor",
+    team: "Tim & Akses",
+    account: "Akun Saya",
   };
 
-  const sidebarContent = (
-    <>
-      <div className="studio-sidebar-head">
-        <BrandWordmark href="/redaksi" suffix="Redaksi" />
-        <Link
-          href="/"
-          className="btn-ghost btn-icon btn-compact"
-          title="Buka portal publik"
-          aria-label="Buka portal publik"
-        >
-          <IconArrowUpRight size={15} />
-        </Link>
-      </div>
+  const isArticleSection =
+    section === "all" ||
+    section === "review" ||
+    section === "published" ||
+    section === "mine" ||
+    section === "archived";
 
-      <nav className="studio-nav" aria-label="Navigasi ruang redaksi">
-        {(
-          [
-            { id: "all", label: "Semua Naskah", count: counts.all, icon: <IconFileText size={15} /> },
-            { id: "review", label: "Review", count: counts.review, icon: <IconInbox size={15} /> },
-            { id: "published", label: "Terbit", count: counts.published, icon: <IconCheck size={15} /> },
-            { id: "mine", label: "Naskah Saya", count: counts.mine, icon: <IconPen size={15} /> },
-            { id: "archived", label: "Arsip", count: counts.archived, icon: <IconArchive size={15} /> },
-          ] as const
-        ).map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className="studio-nav-item"
-            data-active={!composerOpen && section === item.id ? "true" : undefined}
-            onClick={() => {
-              setSection(item.id);
-              setComposerOpen(false);
-              setMobileNavOpen(false);
-              setFeedback(null);
-            }}
-          >
-            <span className="studio-nav-left">
-              {item.icon}
-              <span>{item.label}</span>
-            </span>
-            <span className="studio-nav-count tabular">{item.count}</span>
-          </button>
-        ))}
+  const isMobileNaskahTab =
+    section === "all" ||
+    section === "published" ||
+    section === "mine" ||
+    section === "archived";
 
-        <div style={{ height: 1, background: "var(--seam)", margin: "10px 6px" }} />
-
-        <button
-          type="button"
-          className="studio-nav-item"
-          data-active={!composerOpen && section === "team" ? "true" : undefined}
-          onClick={() => {
-            setSection("team");
-            setComposerOpen(false);
-            setMobileNavOpen(false);
-            setFeedback(null);
-          }}
-        >
-          <span className="studio-nav-left">
-            <IconUsers size={15} />
-            <span>Tim Editor</span>
-          </span>
-          <span className="studio-nav-count tabular">{counts.activeAccounts}</span>
-        </button>
-      </nav>
-
-      <div className="studio-account-dock" ref={accountDockRef}>
-        <div className="popover-anchor" style={{ width: "100%" }}>
-          <button
-            type="button"
-            className="account-trigger"
-            aria-expanded={accountMenuOpen}
-            aria-haspopup="menu"
-            onClick={() => setAccountMenuOpen((prev) => !prev)}
-          >
-            <span className="avatar-badge" aria-hidden="true">
-              {getInitials(activeAccount.name)}
-            </span>
-            <span className="account-info">
-              <span className="account-name" style={{ display: "block" }}>
-                {activeAccount.name}
-              </span>
-              <span className="account-role" style={{ display: "block" }}>
-                {ROLE_LABELS[activeAccount.role]}
-              </span>
-            </span>
-            <IconChevronDown size={15} />
-          </button>
-
-          {accountMenuOpen && (
-            <div
-              className="popover-menu popover-menu-left popover-menu-up"
-              role="menu"
-              aria-label="Ganti akun editor"
-              style={{ width: "100%", minWidth: 212 }}
-            >
-              <div className="popover-section-label">Ganti Akun Editor</div>
-              {accounts
-                .filter((acc) => acc.active)
-                .map((acc) => {
-                  const selected = acc.id === activeAccount.id;
-                  return (
-                    <button
-                      key={acc.id}
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={selected}
-                      className="popover-item"
-                      data-selected={selected ? "true" : undefined}
-                      onClick={() => {
-                        switchAccount(acc.id);
-                        setAccountMenuOpen(false);
-                        setFeedback(null);
-                      }}
-                    >
-                      <span style={{ minWidth: 0 }}>
-                        <span style={{ display: "block", fontSize: 13 }}>{acc.name}</span>
-                        <span
-                          style={{
-                            display: "block",
-                            fontSize: 11,
-                            color: "var(--text-muted)",
-                          }}
-                        >
-                          {ROLE_LABELS[acc.role]}
-                        </span>
-                      </span>
-                      {selected && <IconCheck size={14} />}
-                    </button>
-                  );
-                })}
-
-              <div style={{ height: 1, background: "var(--seam)", margin: "4px 4px" }} />
-              <button
-                type="button"
-                role="menuitem"
-                className="popover-item"
-                style={{ color: "var(--text-muted)", fontSize: 12 }}
-                onClick={() => {
-                  resetPrototypeData();
-                  setAccountMenuOpen(false);
-                  setComposerOpen(false);
-                  setEditingId(null);
-                  setFeedback({ type: "ok", text: "Data prototipe dikembalikan ke bawaan." });
-                }}
-              >
-                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                  <IconRotateCcw size={13} />
-                  Reset data prototipe
-                </span>
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
-    </>
-  );
+  const navigateSection = (target: StudioSection) => {
+    setSection(target);
+    setComposerOpen(false);
+    setFeedback(null);
+  };
 
   return (
-    <div className="studio-shell">
-      <aside className="studio-sidebar" aria-label="Menu samping ruang redaksi">
-        {sidebarContent}
+    <div className="rdx-shell">
+      {/* Desktop Left Navigation Rail (Shell Layer 1) */}
+      <aside className="rdx-sidebar" aria-label="Navigasi ruang redaksi">
+        <div className="rdx-sidebar-head">
+          <BrandWordmark href="/redaksi" suffix="Redaksi" />
+          <Link
+            href="/"
+            className="rdx-btn rdx-btn-ghost rdx-btn-icon rdx-btn-sm"
+            title="Buka portal publik"
+            aria-label="Buka portal publik"
+          >
+            <IconArrowUpRight size={15} />
+          </Link>
+        </div>
+
+        <nav className="rdx-nav rdx-scroll" aria-label="Menu redaksi">
+          <div className="rdx-nav-group-label">Naskah</div>
+          {(
+            [
+              { id: "all", label: "Semua Naskah", count: counts.all, icon: <IconFileText size={16} /> },
+              { id: "review", label: "Antrean Review", count: counts.review, icon: <IconInbox size={16} /> },
+              { id: "published", label: "Terbit", count: counts.published, icon: <IconCheck size={16} /> },
+              { id: "mine", label: "Naskah Saya", count: counts.mine, icon: <IconPen size={16} /> },
+              { id: "archived", label: "Arsip", count: counts.archived, icon: <IconArchive size={16} /> },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className="rdx-nav-item"
+              data-active={!composerOpen && section === item.id ? "true" : undefined}
+              onClick={() => navigateSection(item.id)}
+            >
+              <span className="rdx-nav-left">
+                {item.icon}
+                <span>{item.label}</span>
+              </span>
+              <span className="rdx-nav-count tabular">{item.count}</span>
+            </button>
+          ))}
+
+          <div className="rdx-divider" style={{ margin: "10px 6px" }} />
+          <div className="rdx-nav-group-label">Redaksi</div>
+
+          <button
+            type="button"
+            className="rdx-nav-item"
+            data-active={!composerOpen && section === "team" ? "true" : undefined}
+            onClick={() => navigateSection("team")}
+          >
+            <span className="rdx-nav-left">
+              <IconUsers size={16} />
+              <span>Tim &amp; Akses</span>
+            </span>
+            <span className="rdx-nav-count tabular">{counts.activeAccounts}</span>
+          </button>
+
+          <button
+            type="button"
+            className="rdx-nav-item"
+            data-active={!composerOpen && section === "account" ? "true" : undefined}
+            onClick={() => navigateSection("account")}
+          >
+            <span className="rdx-nav-left">
+              <IconUser size={16} />
+              <span>Akun Saya</span>
+            </span>
+            {currentUser.mustChangePassword && (
+              <span
+                className="rdx-dot"
+                style={{ background: "var(--st-warning)" }}
+                title="Wajib ganti kata sandi"
+              />
+            )}
+          </button>
+        </nav>
+
+        <div className="rdx-account-dock" ref={accountDockRef}>
+          <div className="rdx-popover-anchor" style={{ width: "100%" }}>
+            <button
+              type="button"
+              className="rdx-account-trigger"
+              aria-expanded={accountMenuOpen}
+              aria-haspopup="menu"
+              onClick={() => setAccountMenuOpen((prev) => !prev)}
+            >
+              <span className="rdx-avatar" aria-hidden="true">
+                {currentUser.avatarUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={currentUser.avatarUrl} alt={currentUser.name} />
+                ) : (
+                  getInitials(currentUser.name)
+                )}
+              </span>
+              <span className="rdx-account-meta">
+                <span className="rdx-account-name">{currentUser.name}</span>
+                <span className="rdx-account-role">{ROLE_LABELS[currentUser.role]}</span>
+              </span>
+              <IconChevronDown size={15} />
+            </button>
+
+            {accountMenuOpen && (
+              <div
+                className="rdx-popover rdx-popover-left rdx-popover-up"
+                role="menu"
+                aria-label="Menu akun"
+                style={{ width: "100%" }}
+              >
+                <div className="rdx-popover-label">@{currentUser.username}</div>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="rdx-popover-item"
+                  onClick={() => {
+                    setAccountMenuOpen(false);
+                    navigateSection("account");
+                  }}
+                >
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                    <IconUser size={15} />
+                    <span>Profil &amp; Sandi</span>
+                  </span>
+                </button>
+                <Link
+                  href="/"
+                  role="menuitem"
+                  className="rdx-popover-item"
+                  onClick={() => setAccountMenuOpen(false)}
+                >
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                    <IconArrowUpRight size={15} />
+                    <span>Portal Publik</span>
+                  </span>
+                </Link>
+                <div className="rdx-divider" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="rdx-popover-item"
+                  data-danger="true"
+                  onClick={() => {
+                    setAccountMenuOpen(false);
+                    void handleLogout();
+                  }}
+                >
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                    <IconLogOut size={15} />
+                    <span>Keluar</span>
+                  </span>
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
       </aside>
 
+      {/* Main Content Stage */}
       {composerOpen ? (
         <ArticleComposer
           key={editingId ?? "new-article"}
           article={editingArticle}
+          currentUser={currentUser}
+          authors={users}
+          contacts={contacts}
           onBack={() => {
             setComposerOpen(false);
             setEditingId(null);
           }}
-          onSaved={(saved) => {
-            setEditingId(saved.id);
-          }}
-          onDeleted={() => {
-            setComposerOpen(false);
-            setEditingId(null);
-            setFeedback({ type: "ok", text: "Naskah dihapus." });
-          }}
+          onSaved={handleArticleSaved}
+          onDeleted={handleArticleDeleted}
         />
       ) : (
-        <div className="studio-main">
-          <header className="studio-topbar">
-            <div className="studio-topbar-left">
-              <button
-                type="button"
-                className="btn-ghost btn-icon mobile-only"
-                aria-label="Buka navigasi redaksi"
-                onClick={() => setMobileNavOpen(true)}
-              >
-                <IconMenu size={16} />
-              </button>
-              <h1 className="studio-view-title">{sectionTitle[section]}</h1>
+        <div className="rdx-main">
+          {/* Top App Bar (Shell Layer 1) */}
+          <header className="rdx-topbar">
+            <div className="rdx-topbar-left">
+              <span className="rdx-mobile-only">
+                <BrandWordmark href="/redaksi" compact />
+              </span>
+              <span className="rdx-topbar-sep rdx-mobile-only" aria-hidden="true" />
+              <h1 className="rdx-view-title">{sectionTitle[section]}</h1>
+              {isArticleSection && (
+                <span className="rdx-view-count tabular">{visibleArticles.length}</span>
+              )}
             </div>
 
-            <div className="studio-topbar-right">
-              <Link href="/" className="btn-ghost btn-compact desktop-only">
+            <div className="rdx-topbar-right">
+              <Link
+                href="/"
+                className="rdx-btn rdx-btn-ghost rdx-btn-sm rdx-desktop-only"
+              >
                 <span>Portal</span>
                 <IconArrowUpRight size={14} />
               </Link>
-              {section !== "team" && (
-                <button type="button" className="btn-primary" onClick={openNewComposer}>
+
+              <Link
+                href="/"
+                className="rdx-btn rdx-btn-ghost rdx-btn-icon rdx-mobile-only"
+                title="Buka portal publik"
+                aria-label="Buka portal publik"
+              >
+                <IconArrowUpRight size={16} />
+              </Link>
+
+              {isArticleSection && (
+                <button
+                  type="button"
+                  className="rdx-btn rdx-btn-primary rdx-desktop-only"
+                  onClick={openNewComposer}
+                >
                   <IconPlus size={15} />
                   <span>Tulis Berita</span>
                 </button>
@@ -383,38 +518,87 @@ export function NewsroomStudio({ initialEditId }: NewsroomStudioProps) {
           </header>
 
           {section === "team" ? (
-            <TeamAccountsView />
+            <TeamAccountsView
+              currentUser={currentUser}
+              users={users}
+              onUsersChange={(next) => {
+                setUsers(next);
+                void refreshContacts();
+              }}
+              onRefreshCurrentUser={refreshCurrentUser}
+            />
+          ) : section === "account" ? (
+            <MyAccountView
+              account={currentUser}
+              onAccountUpdated={(updated) => {
+                setCurrentUser(updated);
+                setUsers((prev) =>
+                  prev.map((u) => (u.id === updated.id ? { ...u, ...updated } : u)),
+                );
+                void refreshContacts();
+              }}
+              onLogout={handleLogout}
+            />
           ) : (
-            <>
-              <div className="studio-filter-row">
-                <div className="studio-filter-controls">
-                  <div className="search-well" style={{ flex: 1, minWidth: 180 }}>
-                    <span className="search-well-icon">
+            <div className="rdx-hub-pane rdx-scroll">
+              {/* Mobile Horizontal Status Strip (when browsing Naskah hub) */}
+              {isMobileNaskahTab && (
+                <div className="rdx-mobile-status-strip" role="tablist" aria-label="Filter naskah">
+                  {(
+                    [
+                      { id: "all", label: "Semua", count: counts.all },
+                      { id: "published", label: "Terbit", count: counts.published },
+                      { id: "mine", label: "Naskah Saya", count: counts.mine },
+                      { id: "archived", label: "Arsip", count: counts.archived },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={section === tab.id}
+                      className="rdx-mobile-pill-tab"
+                      data-active={section === tab.id ? "true" : undefined}
+                      onClick={() => navigateSection(tab.id)}
+                    >
+                      <span>{tab.label}</span>
+                      <span className="tabular" style={{ opacity: 0.72 }}>
+                        {tab.count}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Filter Bar (Panel Layer 2) */}
+              <div className="rdx-filter-bar">
+                <div className="rdx-filter-controls">
+                  <div className="rdx-search rdx-filter-search">
+                    <span className="rdx-search-icon">
                       <IconSearch size={15} />
                     </span>
                     <input
                       type="search"
-                      className="well-input"
+                      className="rdx-input"
                       value={search}
                       onChange={(e) => setSearch(e.target.value)}
-                      placeholder="Cari judul atau penulis..."
+                      placeholder="Cari judul, rubrik, kota, atau penulis..."
                       aria-label="Cari naskah"
                     />
                     {search && (
                       <button
                         type="button"
-                        className="btn-ghost btn-icon search-well-clear"
+                        className="rdx-btn rdx-btn-ghost rdx-btn-icon rdx-btn-xs rdx-search-clear"
                         onClick={() => setSearch("")}
                         aria-label="Hapus pencarian"
                       >
-                        <IconClose size={14} />
+                        <IconClose size={13} />
                       </button>
                     )}
                   </div>
 
                   <select
-                    className="well-select"
-                    style={{ width: 156 }}
+                    className="rdx-select rdx-filter-select"
                     aria-label="Filter rubrik"
                     value={deskFilter}
                     onChange={(e) =>
@@ -429,179 +613,386 @@ export function NewsroomStudio({ initialEditId }: NewsroomStudioProps) {
                     ))}
                   </select>
                 </div>
-
-                <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                  {activeAccount.name} · {ROLE_LABELS[activeAccount.role]}
-                </span>
               </div>
 
-              {feedback && (
-                <div style={{ padding: "12px 24px 0" }}>
-                  <div
-                    className={`inline-banner ${feedback.type === "error" ? "inline-banner-danger" : ""}`}
-                    role={feedback.type === "error" ? "alert" : "status"}
-                  >
-                    {feedback.type === "error" && <IconAlertCircle size={15} />}
-                    <span>{feedback.text}</span>
-                  </div>
-                </div>
-              )}
-
-              <div className="table-wrap">
-                {visibleArticles.length === 0 ? (
-                  <div style={{ padding: "56px 24px", textAlign: "center" }}>
-                    <p style={{ margin: "0 0 14px", color: "var(--text-muted)" }}>
-                      Belum ada naskah di bagian ini.
-                    </p>
+              {/* Scrollable Hub Workspace */}
+              <div className="rdx-hub-scroll rdx-scroll">
+                {currentUser.mustChangePassword && (
+                  <div className="rdx-banner" data-tone="warning" role="alert">
+                    <IconAlertCircle size={15} />
+                    <span style={{ flex: 1 }}>
+                      Kata sandi sementara masih aktif. Segera ganti di menu Akun Saya.
+                    </span>
                     <button
                       type="button"
-                      className="btn-raised"
+                      className="rdx-btn rdx-btn-raised rdx-btn-sm"
+                      onClick={() => navigateSection("account")}
+                    >
+                      Ganti Sandi
+                    </button>
+                  </div>
+                )}
+
+                {feedback && (
+                  <div
+                    className="rdx-banner"
+                    data-tone={feedback.type === "error" ? "danger" : "success"}
+                    role={feedback.type === "error" ? "alert" : "status"}
+                  >
+                    {feedback.type === "error" ? (
+                      <IconAlertCircle size={15} />
+                    ) : (
+                      <IconCheckCircle size={15} />
+                    )}
+                    <span style={{ flex: 1 }}>{feedback.text}</span>
+                    <button
+                      type="button"
+                      className="rdx-btn rdx-btn-ghost rdx-btn-icon rdx-btn-xs"
+                      onClick={() => setFeedback(null)}
+                      aria-label="Tutup"
+                    >
+                      <IconClose size={13} />
+                    </button>
+                  </div>
+                )}
+
+                {visibleArticles.length === 0 ? (
+                  <div className="rdx-empty-box">
+                    <p>Belum ada naskah di bagian ini.</p>
+                    <button
+                      type="button"
+                      className="rdx-btn rdx-btn-primary"
                       onClick={openNewComposer}
                     >
-                      Tulis berita baru
+                      <IconPlus size={15} />
+                      <span>Tulis Berita</span>
                     </button>
                   </div>
                 ) : (
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th>Naskah</th>
-                        <th>Status</th>
-                        <th>Diperbarui</th>
-                        <th style={{ textAlign: "right" }}>Aksi</th>
-                      </tr>
-                    </thead>
-                    <tbody>
+                  <>
+                    {/* Desktop Crisp Paper Table Sheet */}
+                    <div className="rdx-sheet-table">
+                      <table className="rdx-table">
+                        <thead>
+                          <tr>
+                            <th>Naskah</th>
+                            <th>Status</th>
+                            <th>Diperbarui</th>
+                            <th style={{ textAlign: "right" }}>Aksi</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {visibleArticles.map((art) => {
+                            const authorName =
+                              art.author?.name ??
+                              users.find((u) => u.id === art.authorId)?.name ??
+                              "Redaksi";
+                            const editable = canEditArticle(currentUser, art);
+                            const isBusy = busyArticleId === art.id;
+                            return (
+                              <tr key={art.id}>
+                                <td style={{ maxWidth: 540 }}>
+                                  <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                                    <div className="rdx-row-thumb">
+                                      <StudioImage
+                                        src={art.coverImage}
+                                        alt={art.title}
+                                        compact
+                                      />
+                                    </div>
+                                    <div style={{ minWidth: 0 }}>
+                                      <button
+                                        type="button"
+                                        className="rdx-row-title"
+                                        onClick={() => openEditComposer(art.id)}
+                                      >
+                                        {art.title}
+                                      </button>
+                                      <div className="rdx-row-meta">
+                                        <span>{art.category}</span>
+                                        <span aria-hidden="true">·</span>
+                                        <span>{authorName}</span>
+                                        <span aria-hidden="true">·</span>
+                                        <span className="tabular">{art.blocks.length || 1} balok</span>
+                                        {art.isLead && (
+                                          <>
+                                            <span aria-hidden="true">·</span>
+                                            <span className="rdx-row-flag">Headline</span>
+                                          </>
+                                        )}
+                                        {art.isBreaking && (
+                                          <>
+                                            <span aria-hidden="true">·</span>
+                                            <span className="rdx-row-flag">Kilas</span>
+                                          </>
+                                        )}
+                                      </div>
+                                    </div>
+                                  </div>
+                                </td>
+
+                                <td>
+                                  <span
+                                    className="rdx-status"
+                                    data-tone={statusTone(art.status)}
+                                  >
+                                    <span className="rdx-dot" aria-hidden="true" />
+                                    <span>{STATUS_LABELS[art.status]}</span>
+                                  </span>
+                                </td>
+
+                                <td
+                                  className="tabular"
+                                  style={{
+                                    whiteSpace: "nowrap",
+                                    color: "var(--st-text-muted)",
+                                    fontSize: 12,
+                                  }}
+                                >
+                                  {formatShortDateWib(art.updatedAt)}
+                                </td>
+
+                                <td>
+                                  <div className="rdx-row-actions">
+                                    {perms.canPublish && art.status === "IN_REVIEW" && (
+                                      <button
+                                        type="button"
+                                        className="rdx-btn rdx-btn-raised rdx-btn-sm"
+                                        disabled={isBusy}
+                                        onClick={() => void handleQuickStatus(art.id, "PUBLISHED")}
+                                      >
+                                        Terbitkan
+                                      </button>
+                                    )}
+
+                                    {!perms.canPublish &&
+                                      art.status === "DRAFT" &&
+                                      art.authorId === currentUser.id && (
+                                        <button
+                                          type="button"
+                                          className="rdx-btn rdx-btn-raised rdx-btn-sm"
+                                          disabled={isBusy}
+                                          onClick={() => void handleQuickStatus(art.id, "IN_REVIEW")}
+                                        >
+                                          Kirim Review
+                                        </button>
+                                      )}
+
+                                    <button
+                                      type="button"
+                                      className="rdx-btn rdx-btn-ghost rdx-btn-sm"
+                                      onClick={() => openEditComposer(art.id)}
+                                    >
+                                      {editable ? (
+                                        <span>Sunting</span>
+                                      ) : (
+                                        <>
+                                          <IconLock size={13} />
+                                          <span>Lihat</span>
+                                        </>
+                                      )}
+                                    </button>
+
+                                    {art.status === "PUBLISHED" && (
+                                      <Link
+                                        href={`/berita/${art.slug}`}
+                                        className="rdx-btn rdx-btn-ghost rdx-btn-icon rdx-btn-sm"
+                                        title="Buka di portal"
+                                        aria-label={`Buka ${art.title} di portal`}
+                                      >
+                                        <IconArrowUpRight size={15} />
+                                      </Link>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {/* Dedicated Mobile Touch-First Cards */}
+                    <div className="rdx-mobile-cards">
                       {visibleArticles.map((art) => {
-                        const author = getAccountById(art.authorId);
-                        const editable = canEditArticle(activeAccount, art);
+                        const authorName =
+                          art.author?.name ??
+                          users.find((u) => u.id === art.authorId)?.name ??
+                          "Redaksi";
+                        const editable = canEditArticle(currentUser, art);
+                        const isBusy = busyArticleId === art.id;
                         return (
-                          <tr key={art.id}>
-                            <td style={{ maxWidth: 520 }}>
-                              <button
-                                type="button"
-                                className="row-title-btn"
-                                onClick={() => openEditComposer(art.id)}
-                              >
-                                {art.title}
-                              </button>
-                              <div className="row-sub">
-                                <span>{art.category}</span>
-                                <span aria-hidden="true">·</span>
-                                <span>{author?.name ?? "Redaksi"}</span>
-                                {art.isLead && (
-                                  <>
-                                    <span aria-hidden="true">·</span>
-                                    <strong style={{ color: "var(--accent-text)" }}>
-                                      Headline
-                                    </strong>
-                                  </>
-                                )}
-                                {art.isBreaking && (
-                                  <>
-                                    <span aria-hidden="true">·</span>
-                                    <strong style={{ color: "var(--accent-text)" }}>
-                                      Kilas
-                                    </strong>
-                                  </>
-                                )}
-                              </div>
-                            </td>
-
-                            <td>
-                              <span
-                                className={`status-inline ${statusClassName(art.status)}`}
-                              >
-                                <span className="status-dot" aria-hidden="true" />
-                                <span>{STATUS_LABELS[art.status]}</span>
-                              </span>
-                            </td>
-
-                            <td
-                              className="tabular"
-                              style={{
-                                whiteSpace: "nowrap",
-                                color: "var(--text-muted)",
-                                fontSize: 12,
+                          <article key={art.id} className="rdx-mobile-card">
+                            <div
+                              className="rdx-mobile-article-top"
+                              onClick={() => openEditComposer(art.id)}
+                              role="button"
+                              tabIndex={0}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" || e.key === " ") {
+                                  e.preventDefault();
+                                  openEditComposer(art.id);
+                                }
                               }}
                             >
-                              {formatShortDateWib(art.updatedAt)}
-                            </td>
+                              <div className="rdx-mobile-thumb">
+                                <StudioImage
+                                  src={art.coverImage}
+                                  alt={art.title}
+                                  compact
+                                />
+                              </div>
+                              <div style={{ minWidth: 0, flex: 1 }}>
+                                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                                  <span className="rdx-manuscript-desk" style={{ fontSize: 11 }}>
+                                    {art.category}
+                                  </span>
+                                  <span
+                                    className="rdx-status"
+                                    data-tone={statusTone(art.status)}
+                                  >
+                                    <span className="rdx-dot" />
+                                    <span>{STATUS_LABELS[art.status]}</span>
+                                  </span>
+                                </div>
+                                <h3 className="rdx-mobile-card-title">{art.title}</h3>
+                                <div className="rdx-row-meta" style={{ marginTop: 4 }}>
+                                  <span>{authorName}</span>
+                                  <span>·</span>
+                                  <span className="tabular">{formatShortDateWib(art.updatedAt)}</span>
+                                </div>
+                              </div>
+                            </div>
 
-                            <td>
-                              <div className="row-actions">
+                            <div className="rdx-mobile-card-foot">
+                              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                                <button
+                                  type="button"
+                                  className="rdx-btn rdx-btn-raised rdx-btn-sm"
+                                  onClick={() => openEditComposer(art.id)}
+                                >
+                                  {editable ? "Sunting" : "Lihat"}
+                                </button>
                                 {perms.canPublish && art.status === "IN_REVIEW" && (
                                   <button
                                     type="button"
-                                    className="btn-raised btn-compact"
-                                    onClick={() => handleQuickStatus(art.id, "PUBLISHED")}
+                                    className="rdx-btn rdx-btn-primary rdx-btn-sm"
+                                    disabled={isBusy}
+                                    onClick={() => void handleQuickStatus(art.id, "PUBLISHED")}
                                   >
                                     Terbitkan
                                   </button>
                                 )}
-
                                 {!perms.canPublish &&
                                   art.status === "DRAFT" &&
-                                  art.authorId === activeAccount.id && (
+                                  art.authorId === currentUser.id && (
                                     <button
                                       type="button"
-                                      className="btn-raised btn-compact"
-                                      onClick={() => handleQuickStatus(art.id, "IN_REVIEW")}
+                                      className="rdx-btn rdx-btn-raised rdx-btn-sm"
+                                      disabled={isBusy}
+                                      onClick={() => void handleQuickStatus(art.id, "IN_REVIEW")}
                                     >
                                       Kirim Review
                                     </button>
                                   )}
-
-                                <button
-                                  type="button"
-                                  className="btn-ghost btn-compact"
-                                  onClick={() => openEditComposer(art.id)}
-                                >
-                                  {editable ? (
-                                    <span>Sunting</span>
-                                  ) : (
-                                    <>
-                                      <IconLock size={13} />
-                                      <span>Lihat</span>
-                                    </>
-                                  )}
-                                </button>
-
-                                {art.status === "PUBLISHED" && (
-                                  <Link
-                                    href={`/berita/${art.slug}`}
-                                    className="btn-ghost btn-icon btn-compact"
-                                    title="Buka di portal"
-                                    aria-label={`Buka ${art.title} di portal`}
-                                  >
-                                    <IconArrowUpRight size={14} />
-                                  </Link>
-                                )}
                               </div>
-                            </td>
-                          </tr>
+
+                              {art.status === "PUBLISHED" && (
+                                <Link
+                                  href={`/berita/${art.slug}`}
+                                  className="rdx-btn rdx-btn-ghost rdx-btn-sm"
+                                >
+                                  <span>Portal</span>
+                                  <IconArrowUpRight size={14} />
+                                </Link>
+                              )}
+                            </div>
+                          </article>
                         );
                       })}
-                    </tbody>
-                  </table>
+                    </div>
+                  </>
                 )}
               </div>
-            </>
+            </div>
           )}
-        </div>
-      )}
 
-      {mobileNavOpen && (
-        <div className="drawer-backdrop" onClick={() => setMobileNavOpen(false)}>
-          <aside
-            className="drawer-sheet"
-            aria-label="Navigasi ruang redaksi"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {sidebarContent}
-          </aside>
+          {/* Dedicated Mobile Thumb-Zone Bottom Navigation Bar */}
+          <nav className="rdx-mobile-bottom-nav" aria-label="Navigasi utama ponsel">
+            <button
+              type="button"
+              className="rdx-bnav-item"
+              data-active={isMobileNaskahTab ? "true" : undefined}
+              onClick={() => navigateSection("all")}
+            >
+              <IconFileText size={18} />
+              <span>Naskah</span>
+            </button>
+
+            <button
+              type="button"
+              className="rdx-bnav-item"
+              data-active={section === "review" ? "true" : undefined}
+              onClick={() => navigateSection("review")}
+            >
+              <IconInbox size={18} />
+              <span>Review</span>
+              {counts.review > 0 && (
+                <span className="rdx-bnav-badge tabular">{counts.review}</span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              className="rdx-bnav-create"
+              onClick={openNewComposer}
+              aria-label="Tulis berita baru"
+            >
+              <IconPlus size={16} />
+              <span>Tulis</span>
+            </button>
+
+            <button
+              type="button"
+              className="rdx-bnav-item"
+              data-active={section === "team" ? "true" : undefined}
+              onClick={() => navigateSection("team")}
+            >
+              <IconUsers size={18} />
+              <span>Tim</span>
+            </button>
+
+            <button
+              type="button"
+              className="rdx-bnav-item"
+              data-active={section === "account" ? "true" : undefined}
+              onClick={() => navigateSection("account")}
+            >
+              <IconUser size={18} />
+              <span>Akun</span>
+              {currentUser.mustChangePassword && (
+                <span
+                  className="rdx-dot"
+                  style={{
+                    position: "absolute",
+                    top: 6,
+                    right: "calc(50% - 14px)",
+                    background: "var(--st-warning)",
+                  }}
+                />
+              )}
+            </button>
+          </nav>
         </div>
       )}
     </div>
+  );
+}
+
+export function NewsroomStudio(props: NewsroomStudioProps) {
+  return (
+    <PublishProgressProvider>
+      <StudioInner {...props} />
+    </PublishProgressProvider>
   );
 }

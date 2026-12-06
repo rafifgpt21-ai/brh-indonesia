@@ -7,3 +7,15 @@ This version has breaking changes — APIs, conventions, and file structure may 
 This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
+
+## Standar UI Aplikasi (Wajib Otomatis — Tanpa Perlu Diingatkan)
+
+Seluruh pekerjaan desain, komponen, layout, dan perbaikan antarmuka pada proyek BRH Indonesia **wajib selalu mengikuti**:
+
+1. **Standar gaya aplikasi saat ini** yang terdokumentasi lengkap di [`docs/UI_GUIDELINES.md`](docs/UI_GUIDELINES.md) (acuan implementasi: `src/app/redaksi/redaksi.css` untuk Ruang Redaksi dan `src/app/globals.css` untuk Portal Publik).
+2. **Skill `matte-tactile-ui`**: permukaan matte bertingkat (`Backdrop` → `Shell` → `Panel` → `Paper`), garis batas tunggal `1px`, kedalaman mikro taktil (`ghost` / `well` / `raised`), satu CTA primer BRH Crimson (`#bf091c`) per konteks, dan stabilitas geometri tanpa jitter.
+3. **Skill `no-ui-bullshit`**: setiap elemen yang terlihat harus berguna bagi tugas utama; hapus kartu/label/metadata/jargon berlebih; gunakan bahasa Indonesia yang ringkas dan literal; langsung beri akses ke aksi utama tanpa hambatan.
+4. **Pemanfaatan ruang penuh (Full-Space Layout)**: manfaatkan seluruh lebar dan tinggi ruang kerja yang tersedia (kanvas naskah full-bleed tanpa kartu kecil yang mengambang di lautan ruang kosong; panel & halaman akun memanfaatkan ruang secara penuh).
+5. **Mobile-first & scrollbar minimalis seragam**: gunakan single-mount responsif (tanpa duplikasi editor di DOM), arsitektur app-shell `100dvh` di mobile, bebas overflow horizontal di `360px+`, dan scrollbar tipis tanpa tombol panah (`4px` mobile / `6px` desktop) yang konsisten dengan desktop.
+6. **Pembaruan otomatis panduan UI**: setiap kali pengguna menyampaikan perubahan preferensi UI/UX, **selalu perbarui [`docs/UI_GUIDELINES.md`](docs/UI_GUIDELINES.md)** (dan bagian ini di `AGENTS.md` bila menyangkut aturan inti) agar standar aplikasi selalu sinkron untuk sesi berikutnya.
+

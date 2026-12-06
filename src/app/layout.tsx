@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { Inter, Newsreader, Plus_Jakarta_Sans } from "next/font/google";
-import { NewsroomProvider } from "@/lib/news-store";
 import "./globals.css";
 
 const inter = Inter({
@@ -30,7 +29,7 @@ export const metadata: Metadata = {
     template: "%s — BRH Indonesia",
   },
   description:
-    "Portal berita nasional independen BRH Indonesia dengan ruang redaksi multi-akun.",
+    "Portal berita nasional independen BRH Indonesia dengan ruang redaksi kolaboratif.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -39,9 +38,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="id"
       className={`${inter.variable} ${newsreader.variable} ${plusJakarta.variable}`}
     >
-      <body>
-        <NewsroomProvider>{children}</NewsroomProvider>
-      </body>
+      <body>{children}</body>
     </html>
   );
 }

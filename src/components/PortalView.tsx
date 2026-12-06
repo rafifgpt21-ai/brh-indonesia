@@ -2,24 +2,32 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useNewsroom } from "@/lib/news-store";
-import { NEWS_CATEGORIES, type Article, type NewsCategory } from "@/lib/news-types";
+import {
+  NEWS_CATEGORIES,
+  type Article,
+  type BriefingPoint,
+  type NewsCategory,
+} from "@/lib/news-types";
 import { formatEditionDateWib, formatTimeWib } from "@/lib/format";
 import { BrandWordmark } from "./BrandWordmark";
 import { NewsImage } from "./NewsImage";
 import { IconClose, IconSearch } from "./Icons";
 
 interface PortalViewProps {
+  articles: Article[];
+  briefing: BriefingPoint[];
+  isAuthenticated?: boolean;
   initialQuery?: string;
   initialCategory?: string;
 }
 
 export function PortalView({
+  articles,
+  briefing,
+  isAuthenticated = false,
   initialQuery = "",
   initialCategory = "Semua",
 }: PortalViewProps) {
-  const { articles, briefing, getAccountById } = useNewsroom();
-
   const resolvedInitialCategory: "Semua" | NewsCategory = NEWS_CATEGORIES.includes(
     initialCategory as NewsCategory,
   )
@@ -73,7 +81,7 @@ export function PortalView({
         return false;
       }
       if (!needle) return true;
-      const authorName = getAccountById(art.authorId)?.name.toLowerCase() ?? "";
+      const authorName = art.author?.name.toLowerCase() ?? "";
       return (
         art.title.toLowerCase().includes(needle) ||
         art.summary.toLowerCase().includes(needle) ||
@@ -83,7 +91,7 @@ export function PortalView({
         art.tags.some((tag) => tag.toLowerCase().includes(needle))
       );
     });
-  }, [publishedArticles, selectedCategory, query, getAccountById]);
+  }, [publishedArticles, selectedCategory, query]);
 
   const isFiltered = selectedCategory !== "Semua" || query.trim().length > 0;
 
@@ -143,9 +151,17 @@ export function PortalView({
     };
   }, [filteredArticles, isFiltered]);
 
-  const latestWire = useMemo(
-    () => publishedArticles.slice(0, 6),
-    [publishedArticles],
+  const latestWire = useMemo(() => {
+    if (!leadStory || publishedArticles.length <= 5) {
+      return publishedArticles.slice(0, 6);
+    }
+    return publishedArticles
+      .filter((art) => art.id !== leadStory.id)
+      .slice(0, 6);
+  }, [publishedArticles, leadStory]);
+
+  const showBreakingRibbon = Boolean(
+    !isFiltered && breakingArticle && breakingArticle.id !== leadStory?.id,
   );
 
   const popularArticles = useMemo(() => {
@@ -155,7 +171,7 @@ export function PortalView({
   }, [publishedArticles]);
 
   const editionDate = formatEditionDateWib(
-    publishedArticles[0]?.publishedAt ?? "2026-12-02T17:00:00+07:00",
+    publishedArticles[0]?.publishedAt ?? new Date().toISOString(),
   );
 
   const toggleSearch = () => {
@@ -172,10 +188,13 @@ export function PortalView({
 
   return (
     <div className="portal-shell">
-      {/* Single Whisper-Quiet Header */}
       <header className="portal-header">
         <div className="page-wrap portal-header-inner">
-          <BrandWordmark href="/" />
+          <div className="portal-brand-cluster">
+            <BrandWordmark href="/" />
+            <span className="portal-header-sep" aria-hidden="true" />
+            <span className="edition-date tabular">{editionDate}</span>
+          </div>
 
           <nav className="portal-nav portal-nav-desktop" aria-label="Rubrik berita">
             {(["Semua", ...NEWS_CATEGORIES] as const).map((cat) => {
@@ -208,8 +227,11 @@ export function PortalView({
               {searchOpen ? <IconClose size={16} /> : <IconSearch size={16} />}
             </button>
 
-            <Link href="/redaksi" className="btn-primary">
-              Redaksi
+            <Link
+              href={isAuthenticated ? "/redaksi" : "/redaksi/masuk"}
+              className="btn-raised btn-compact"
+            >
+              {isAuthenticated ? "Ruang Redaksi" : "Redaksi"}
             </Link>
           </div>
         </div>
@@ -246,7 +268,6 @@ export function PortalView({
         )}
       </header>
 
-      {/* Mobile Horizontal Desk Strip */}
       <nav className="mobile-desk-bar" aria-label="Rubrik berita seluler">
         <div className="portal-nav">
           {(["Semua", ...NEWS_CATEGORIES] as const).map((cat) => {
@@ -267,8 +288,7 @@ export function PortalView({
         </div>
       </nav>
 
-      {/* Quiet Breaking Line & Edition Date */}
-      {!isFiltered && breakingArticle && (
+      {showBreakingRibbon && breakingArticle && (
         <div className="breaking-ribbon">
           <div className="page-wrap breaking-ribbon-inner">
             <Link href={`/berita/${breakingArticle.slug}`} className="breaking-link">
@@ -278,12 +298,10 @@ export function PortalView({
               </span>
               <span className="breaking-text">{breakingArticle.title}</span>
             </Link>
-            <span className="edition-date tabular">{editionDate}</span>
           </div>
         </div>
       )}
 
-      {/* Active Filter Indicator */}
       {isFiltered && (
         <div className="active-filter-strip">
           <div className="page-wrap active-filter-inner">
@@ -326,186 +344,85 @@ export function PortalView({
           </div>
         ) : (
           <>
-            {/* ZONE 1: Single-Focus Hero + Quiet Side Wire */}
-            <section className="zone-hero" aria-label="Berita utama">
-              <div className="page-wrap hero-grid">
-                <article className="lead-article">
-                  <Link
-                    href={`/berita/${leadStory.slug}`}
-                    className="editorial-link story-link lead-header-stack"
-                  >
-                    <div className="media-frame">
-                      <NewsImage
-                        src={leadStory.coverImage}
-                        alt={leadStory.coverCaption || leadStory.title}
-                        priority
-                        sizes="(max-width: 1024px) 100vw, 48vw"
-                      />
-                    </div>
-                    <div className="lead-text-col">
-                      <div className="meta-line">
-                        <span className="desk-tag">{leadStory.category}</span>
-                        <span className="meta-dot" aria-hidden="true">·</span>
-                        <span>{leadStory.location}</span>
-                        <span className="meta-dot" aria-hidden="true">·</span>
-                        <span className="tabular">
-                          {formatTimeWib(leadStory.publishedAt)} WIB
-                        </span>
+            {/* ZONE 1: Architectural Front-Page Broadsheet (White Stage + Matte Right Rail) */}
+            <section className="zone-broadsheet" aria-label="Berita utama dan terkini">
+              <div className="broadsheet-shell">
+                <div className="broadsheet-main">
+                  <article className="broadsheet-lead">
+                    <Link
+                      href={`/berita/${leadStory.slug}`}
+                      className="editorial-link story-link lead-header-stack"
+                    >
+                      <div className="media-frame media-frame-lead">
+                        <NewsImage
+                          src={leadStory.coverImage}
+                          alt={leadStory.coverCaption || leadStory.title}
+                          priority
+                          sizes="(max-width: 1024px) 100vw, 44vw"
+                        />
                       </div>
-                      <h1 className="headline-lead">{leadStory.title}</h1>
-                      <p className="lead-deck">{leadStory.summary}</p>
-                      <div className="meta-line">
-                        <span>{getAccountById(leadStory.authorId)?.name ?? "Redaksi BRH"}</span>
-                        <span className="meta-dot" aria-hidden="true">·</span>
-                        <span className="tabular">{leadStory.readMinutes} menit baca</span>
-                      </div>
-                    </div>
-                  </Link>
-                </article>
-
-                <aside className="wire-column" aria-label="Berita terkini">
-                  <div className="wire-column-head">
-                    <h2 className="section-heading">Terkini</h2>
-                    <span className="meta-line tabular">WIB</span>
-                  </div>
-                  <ol className="wire-list">
-                    {latestWire.map((item) => (
-                      <li key={item.id} className="wire-entry">
-                        <Link
-                          href={`/berita/${item.slug}`}
-                          className="editorial-link wire-entry-link"
-                        >
-                          <span className="wire-timestamp tabular">
-                            {formatTimeWib(item.publishedAt)}
-                          </span>
-                          <div>
-                            <p className="headline-wire">{item.title}</p>
-                            <span className="meta-line">{item.category}</span>
-                          </div>
-                        </Link>
-                      </li>
-                    ))}
-                  </ol>
-                </aside>
-              </div>
-            </section>
-
-            {/* ZONE 2: Airy 3-Column Feature Row */}
-            {featureStories.length > 0 && (
-              <section className="zone-features" aria-label="Pilihan utama">
-                <div className="page-wrap feature-grid-3">
-                  {featureStories.map((article) => (
-                    <article key={article.id}>
-                      <Link
-                        href={`/berita/${article.slug}`}
-                        className="editorial-link story-link feature-item"
-                      >
-                        <div className="media-frame">
-                          <NewsImage
-                            src={article.coverImage}
-                            alt={article.coverCaption || article.title}
-                            sizes="(max-width: 768px) 100vw, 31vw"
-                          />
-                        </div>
+                      <div className="lead-text-col">
                         <div className="meta-line">
-                          <span className="desk-tag">{article.category}</span>
+                          {leadStory.isBreaking && (
+                            <>
+                              <span className="breaking-label">
+                                <span className="breaking-dot" aria-hidden="true" />
+                                <span>Kilas</span>
+                              </span>
+                              <span className="meta-dot" aria-hidden="true">·</span>
+                            </>
+                          )}
+                          <span className="desk-tag">{leadStory.category}</span>
+                          <span className="meta-dot" aria-hidden="true">·</span>
+                          <span>{leadStory.location}</span>
                           <span className="meta-dot" aria-hidden="true">·</span>
                           <span className="tabular">
-                            {formatTimeWib(article.publishedAt)} WIB
+                            {formatTimeWib(leadStory.publishedAt)} WIB
                           </span>
                         </div>
-                        <h2 className="headline-card">{article.title}</h2>
-                        <p className="card-summary">{article.summary}</p>
-                      </Link>
-                    </article>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {/* ZONE 3: Calm Stepped Matte Band — Investigasi & Opini */}
-            {(deepDiveStory || opinionStory) && (
-              <section className="zone-spotlight" aria-label="Laporan mendalam dan opini">
-                <div className="page-wrap spotlight-grid">
-                  {deepDiveStory && (
-                    <article>
-                      <p className="section-heading" style={{ marginBottom: 18 }}>
-                        Laporan Mendalam
-                      </p>
-                      <Link
-                        href={`/berita/${deepDiveStory.slug}`}
-                        className="editorial-link story-link spotlight-feature"
-                      >
-                        <div className="lead-text-col">
-                          <div className="meta-line">
-                            <span className="desk-tag">{deepDiveStory.category}</span>
-                            <span className="meta-dot" aria-hidden="true">·</span>
-                            <span className="tabular">
-                              {deepDiveStory.readMinutes} menit baca
-                            </span>
-                          </div>
-                          <h2 className="headline-card" style={{ fontSize: 25 }}>
-                            {deepDiveStory.title}
-                          </h2>
-                          <p className="card-summary">{deepDiveStory.summary}</p>
-                          <div className="meta-line">
-                            <span>
-                              {getAccountById(deepDiveStory.authorId)?.name ?? "Redaksi BRH"}
-                            </span>
-                          </div>
-                        </div>
-                        <div className="media-frame media-frame-wide">
-                          <NewsImage
-                            src={deepDiveStory.coverImage}
-                            alt={deepDiveStory.coverCaption || deepDiveStory.title}
-                            sizes="(max-width: 1024px) 100vw, 34vw"
-                          />
-                        </div>
-                      </Link>
-                    </article>
-                  )}
-
-                  {opinionStory && (
-                    <aside className="spotlight-opinion" aria-label="Kolom opini">
-                      <p className="section-heading">Kolom Opini</p>
-                      <Link
-                        href={`/berita/${opinionStory.slug}`}
-                        className="editorial-link"
-                        style={{ display: "flex", flexDirection: "column", gap: 12 }}
-                      >
-                        <h2 className="headline-card" style={{ fontSize: 23 }}>
-                          {opinionStory.title}
-                        </h2>
-                        <p className="card-summary">{opinionStory.summary}</p>
-                        <div className="meta-line" style={{ paddingTop: 6 }}>
-                          <strong style={{ color: "var(--text-primary)", fontWeight: 600 }}>
-                            {getAccountById(opinionStory.authorId)?.name ?? "Redaksi"}
-                          </strong>
+                        <h1 className="headline-lead">{leadStory.title}</h1>
+                        <p className="lead-deck">{leadStory.summary}</p>
+                        <div className="meta-line lead-byline">
+                          <span>{leadStory.author?.name ?? "Redaksi BRH"}</span>
                           <span className="meta-dot" aria-hidden="true">·</span>
-                          <span>
-                            {getAccountById(opinionStory.authorId)?.jobTitle ?? "Kolumnis"}
-                          </span>
+                          <span className="tabular">{leadStory.readMinutes} mnt baca</span>
                         </div>
-                      </Link>
-                    </aside>
-                  )}
-                </div>
-              </section>
-            )}
+                      </div>
+                    </Link>
+                  </article>
 
-            {/* ZONE 4: Clean Scannable Index + Terpopuler & Ringkasan */}
-            <section className="zone-index" aria-label="Indeks berita dan terpopuler">
-              <div className="page-wrap index-grid">
-                <div>
-                  <h2 className="section-heading" style={{ marginBottom: 20 }}>
-                    {isFiltered ? "Hasil Lainnya" : "Indeks Berita"}
-                  </h2>
-                  {indexStories.length === 0 ? (
-                    <p className="card-summary">
-                      Semua berita dalam rubrik ini sudah ditampilkan di atas.
-                    </p>
-                  ) : (
-                    <div className="index-list">
+                  {!isFiltered && featureStories.length > 0 && (
+                    <div className="broadsheet-trio" aria-label="Pilihan utama">
+                      {featureStories.map((article) => (
+                        <article key={article.id} className="trio-cell">
+                          <Link
+                            href={`/berita/${article.slug}`}
+                            className="editorial-link story-link feature-item"
+                          >
+                            <div className="media-frame">
+                              <NewsImage
+                                src={article.coverImage}
+                                alt={article.coverCaption || article.title}
+                                sizes="(max-width: 768px) 100vw, 24vw"
+                              />
+                            </div>
+                            <div className="meta-line">
+                              <span className="desk-tag">{article.category}</span>
+                              <span className="meta-dot" aria-hidden="true">·</span>
+                              <span className="tabular">
+                                {formatTimeWib(article.publishedAt)} WIB
+                              </span>
+                            </div>
+                            <h2 className="headline-card">{article.title}</h2>
+                            <p className="card-summary card-summary-clamp">{article.summary}</p>
+                          </Link>
+                        </article>
+                      ))}
+                    </div>
+                  )}
+
+                  {isFiltered && indexStories.length > 0 && (
+                    <div className="broadsheet-filtered-list" aria-label="Hasil lainnya">
                       {indexStories.map((article) => (
                         <article key={article.id}>
                           <Link
@@ -523,7 +440,7 @@ export function PortalView({
                                 </span>
                               </div>
                               <h3 className="headline-row">{article.title}</h3>
-                              <p className="card-summary">{article.summary}</p>
+                              <p className="card-summary card-summary-clamp">{article.summary}</p>
                             </div>
                             <div className="index-thumb">
                               <NewsImage
@@ -539,47 +456,185 @@ export function PortalView({
                   )}
                 </div>
 
-                <aside className="wire-column" aria-label="Terpopuler dan ringkasan">
-                  <div>
-                    <h2 className="section-heading" style={{ marginBottom: 16 }}>
-                      Terpopuler
-                    </h2>
-                    <ol className="popular-list">
-                      {popularArticles.map((article, idx) => (
-                        <li key={article.id} className="popular-row">
-                          <Link
-                            href={`/berita/${article.slug}`}
-                            className="editorial-link popular-link"
-                          >
-                            <span className="popular-num tabular">
-                              {String(idx + 1).padStart(2, "0")}
-                            </span>
-                            <div>
-                              <p className="headline-wire">{article.title}</p>
-                              <span className="meta-line">{article.category}</span>
-                            </div>
-                          </Link>
-                        </li>
-                      ))}
-                    </ol>
+                {/* Right Matte Live Rail (Panel Layer 2 — Echoes Ruang Redaksi Inspector) */}
+                <aside className="broadsheet-rail" aria-label="Berita terkini dan terpopuler">
+                  <div className="rail-band">
+                    <h2 className="section-heading">Terkini</h2>
+                    <span className="meta-line tabular">WIB</span>
                   </div>
+                  <ol className="wire-list">
+                    {latestWire.map((item) => (
+                      <li key={item.id} className="wire-entry">
+                        <Link
+                          href={`/berita/${item.slug}`}
+                          className="editorial-link wire-entry-link"
+                        >
+                          <span className="wire-timestamp tabular">
+                            {formatTimeWib(item.publishedAt)}
+                          </span>
+                          <div style={{ minWidth: 0 }}>
+                            <p className="headline-wire">{item.title}</p>
+                            <span className="meta-line">{item.category}</span>
+                          </div>
+                        </Link>
+                      </li>
+                    ))}
+                  </ol>
 
-                  <div style={{ paddingTop: 20, borderTop: "1px solid var(--seam)" }}>
-                    <h2 className="section-heading" style={{ marginBottom: 14 }}>
-                      Ringkasan Hari Ini
-                    </h2>
-                    <ul className="briefing-list">
-                      {briefing.map((point) => (
-                        <li key={point.id} className="briefing-row">
-                          <span className="wire-timestamp tabular">{point.time}</span>
-                          <Link href={`/berita/${point.articleSlug}`}>{point.text}</Link>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
+                  {popularArticles.length > 0 && (
+                    <>
+                      <div className="rail-band rail-band-top">
+                        <h2 className="section-heading">Terpopuler</h2>
+                      </div>
+                      <ol className="popular-list">
+                        {popularArticles.map((article, idx) => (
+                          <li key={article.id} className="popular-row">
+                            <Link
+                              href={`/berita/${article.slug}`}
+                              className="editorial-link popular-link"
+                            >
+                              <span className="popular-num tabular">
+                                {String(idx + 1).padStart(2, "0")}
+                              </span>
+                              <div style={{ minWidth: 0 }}>
+                                <p className="headline-wire">{article.title}</p>
+                                <span className="meta-line">{article.category}</span>
+                              </div>
+                            </Link>
+                          </li>
+                        ))}
+                      </ol>
+                    </>
+                  )}
                 </aside>
               </div>
             </section>
+
+            {/* ZONE 2: Calm Matte Spotlight Band (Laporan Mendalam & Kolom Opini) */}
+            {(deepDiveStory || opinionStory) && (
+              <section className="zone-spotlight" aria-label="Laporan mendalam dan opini">
+                <div className="page-wrap spotlight-grid">
+                  {deepDiveStory && (
+                    <article className="spotlight-deep">
+                      <p className="section-heading" style={{ marginBottom: 16 }}>
+                        Laporan Mendalam
+                      </p>
+                      <Link
+                        href={`/berita/${deepDiveStory.slug}`}
+                        className="editorial-link story-link spotlight-feature"
+                      >
+                        <div className="media-frame media-frame-wide">
+                          <NewsImage
+                            src={deepDiveStory.coverImage}
+                            alt={deepDiveStory.coverCaption || deepDiveStory.title}
+                            sizes="(max-width: 1024px) 100vw, 34vw"
+                          />
+                        </div>
+                        <div className="lead-text-col">
+                          <div className="meta-line">
+                            <span className="desk-tag">{deepDiveStory.category}</span>
+                            <span className="meta-dot" aria-hidden="true">·</span>
+                            <span className="tabular">
+                              {deepDiveStory.readMinutes} mnt baca
+                            </span>
+                          </div>
+                          <h2 className="headline-spotlight">{deepDiveStory.title}</h2>
+                          <p className="card-summary">{deepDiveStory.summary}</p>
+                          <div className="meta-line">
+                            <span>{deepDiveStory.author?.name ?? "Redaksi BRH"}</span>
+                          </div>
+                        </div>
+                      </Link>
+                    </article>
+                  )}
+
+                  {opinionStory && (
+                    <aside className="spotlight-opinion" aria-label="Kolom opini">
+                      <p className="section-heading">Kolom Opini</p>
+                      <Link
+                        href={`/berita/${opinionStory.slug}`}
+                        className="editorial-link opinion-plaque"
+                      >
+                        <span className="opinion-glyph" aria-hidden="true">“</span>
+                        <h2 className="headline-opinion">{opinionStory.title}</h2>
+                        <p className="card-summary">{opinionStory.summary}</p>
+                        <div className="opinion-author">
+                          <strong style={{ color: "var(--text-primary)", fontWeight: 600 }}>
+                            {opinionStory.author?.name ?? "Redaksi"}
+                          </strong>
+                          <span className="meta-dot" aria-hidden="true">·</span>
+                          <span>{opinionStory.author?.jobTitle ?? "Kolumnis"}</span>
+                        </div>
+                      </Link>
+                    </aside>
+                  )}
+                </div>
+              </section>
+            )}
+
+            {/* ZONE 3: Clean Full-Width Indeks Berita (Shown Only When Additional Stories Exist) */}
+            {!isFiltered && indexStories.length > 0 && (
+              <section className="zone-index" aria-label="Indeks berita">
+                <div className="page-wrap">
+                  <div className="zone-section-head">
+                    <h2 className="section-heading">Indeks Berita</h2>
+                  </div>
+                  <div className="index-grid-2">
+                    {indexStories.map((article) => (
+                      <article key={article.id}>
+                        <Link
+                          href={`/berita/${article.slug}`}
+                          className="editorial-link story-link index-row"
+                        >
+                          <div className="index-copy">
+                            <div className="meta-line">
+                              <span className="desk-tag">{article.category}</span>
+                              <span className="meta-dot" aria-hidden="true">·</span>
+                              <span>{article.location}</span>
+                              <span className="meta-dot" aria-hidden="true">·</span>
+                              <span className="tabular">
+                                {formatTimeWib(article.publishedAt)} WIB
+                              </span>
+                            </div>
+                            <h3 className="headline-row">{article.title}</h3>
+                            <p className="card-summary card-summary-clamp">{article.summary}</p>
+                          </div>
+                          <div className="index-thumb">
+                            <NewsImage
+                              src={article.coverImage}
+                              alt={article.coverCaption || article.title}
+                              sizes="156px"
+                            />
+                          </div>
+                        </Link>
+                      </article>
+                    ))}
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {/* ZONE 4: Horizontal Editorial Digest Strip (Ringkasan Hari Ini) */}
+            {!isFiltered && briefing.length > 0 && (
+              <section className="zone-briefing" aria-label="Ringkasan hari ini">
+                <div className="page-wrap">
+                  <div className="zone-section-head">
+                    <h2 className="section-heading">Ringkasan Hari Ini</h2>
+                    <span className="meta-line tabular">{editionDate}</span>
+                  </div>
+                  <ul className="briefing-strip">
+                    {briefing.map((point) => (
+                      <li key={point.id} className="briefing-card">
+                        <span className="wire-timestamp tabular">{point.time} WIB</span>
+                        <Link href={`/berita/${point.articleSlug}`} className="editorial-link briefing-link">
+                          {point.text}
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </section>
+            )}
           </>
         )}
       </main>
@@ -588,12 +643,11 @@ export function PortalView({
         <div className="page-wrap portal-footer-inner">
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <BrandWordmark href="/" compact />
-            <span>BRH Indonesia</span>
+            <span>BRH Indonesia · Jurnalisme Independen</span>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
-            <Link href="/redaksi">Ruang Redaksi</Link>
-            <span>Mode prototipe lokal</span>
-          </div>
+          <Link href={isAuthenticated ? "/redaksi" : "/redaksi/masuk"} className="footer-link">
+            Ruang Redaksi
+          </Link>
         </div>
       </footer>
     </div>

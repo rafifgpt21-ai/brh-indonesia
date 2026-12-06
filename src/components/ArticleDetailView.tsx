@@ -1,45 +1,36 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useNewsroom } from "@/lib/news-store";
-import { canEditArticle } from "@/lib/permissions";
-import { formatShortDateWib, formatTimeWib } from "@/lib/format";
+import type { Article } from "@/lib/news-types";
+import { formatShortDateWib, formatTimeWib, getInitials } from "@/lib/format";
 import { BrandWordmark } from "./BrandWordmark";
 import { NewsImage } from "./NewsImage";
 import { ArticleContent } from "./ArticleContent";
 import { IconArrowLeft, IconCheck, IconLink, IconPen } from "./Icons";
 
 interface ArticleDetailViewProps {
-  slug: string;
+  article: Article | null;
+  relatedArticles: Article[];
+  editable?: boolean;
+  isAuthenticated?: boolean;
 }
 
-export function ArticleDetailView({ slug }: ArticleDetailViewProps) {
-  const { articles, activeAccount, getAccountById } = useNewsroom();
+export function ArticleDetailView({
+  article,
+  relatedArticles,
+  editable = false,
+  isAuthenticated = false,
+}: ArticleDetailViewProps) {
   const [textScale, setTextScale] = useState<"sm" | "md" | "lg">("md");
   const [progress, setProgress] = useState(0);
   const [copied, setCopied] = useState(false);
 
-  const article = useMemo(
-    () => articles.find((item) => item.slug === slug),
-    [articles, slug],
-  );
-
-  const relatedArticles = useMemo(() => {
-    if (!article) return [];
-    return articles
-      .filter((item) => item.status === "PUBLISHED" && item.id !== article.id)
-      .sort((a, b) => {
-        const sameCatA = a.category === article.category ? 1 : 0;
-        const sameCatB = b.category === article.category ? 1 : 0;
-        if (sameCatA !== sameCatB) return sameCatB - sameCatA;
-        return (
-          new Date(b.publishedAt ?? b.updatedAt).getTime() -
-          new Date(a.publishedAt ?? a.updatedAt).getTime()
-        );
-      })
-      .slice(0, 3);
-  }, [articles, article]);
+  // Track view once for published articles
+  useEffect(() => {
+    if (!article || article.status !== "PUBLISHED") return;
+    void fetch(`/api/articles/${encodeURIComponent(article.id)}?trackView=1`).catch(() => {});
+  }, [article]);
 
   useEffect(() => {
     const onScroll = () => {
@@ -75,15 +66,16 @@ export function ArticleDetailView({ slug }: ArticleDetailViewProps) {
       <div className="portal-shell">
         <header className="portal-header">
           <div className="page-wrap portal-header-inner">
-            <div className="header-actions">
+            <div className="header-actions" style={{ gap: 10 }}>
               <Link href="/" className="btn-ghost btn-compact">
                 <IconArrowLeft size={15} />
                 <span>Beranda</span>
               </Link>
+              <span className="portal-header-sep" aria-hidden="true" />
               <BrandWordmark href="/" />
             </div>
-            <Link href="/redaksi" className="btn-primary">
-              Redaksi
+            <Link href={isAuthenticated ? "/redaksi" : "/redaksi/masuk"} className="btn-raised btn-compact">
+              {isAuthenticated ? "Ruang Redaksi" : "Redaksi"}
             </Link>
           </div>
         </header>
@@ -102,19 +94,16 @@ export function ArticleDetailView({ slug }: ArticleDetailViewProps) {
     );
   }
 
-  const author = getAccountById(article.authorId);
-  const reviewer = getAccountById(article.reviewedById);
-  const editable = canEditArticle(activeAccount, article);
-
   return (
     <div className="portal-shell">
       <header className="portal-header">
         <div className="page-wrap portal-header-inner">
-          <div className="header-actions" style={{ gap: 12 }}>
+          <div className="header-actions" style={{ gap: 10 }}>
             <Link href="/" className="btn-ghost btn-compact">
               <IconArrowLeft size={15} />
               <span>Beranda</span>
             </Link>
+            <span className="portal-header-sep" aria-hidden="true" />
             <BrandWordmark href="/" />
           </div>
 
@@ -141,8 +130,8 @@ export function ArticleDetailView({ slug }: ArticleDetailViewProps) {
               </Link>
             )}
 
-            <Link href="/redaksi" className="btn-primary">
-              Redaksi
+            <Link href={isAuthenticated ? "/redaksi" : "/redaksi/masuk"} className="btn-raised btn-compact">
+              {isAuthenticated ? "Ruang Redaksi" : "Redaksi"}
             </Link>
           </div>
         </div>
@@ -160,7 +149,7 @@ export function ArticleDetailView({ slug }: ArticleDetailViewProps) {
           {article.status !== "PUBLISHED" && (
             <div className="inline-banner" style={{ marginBottom: 20 }}>
               <span>
-                Pratinjau naskah ({article.status === "IN_REVIEW" ? "Menunggu Review" : "Draf"}) — belum tayang di beranda publik.
+                Pratinjau naskah ({article.status === "IN_REVIEW" ? "Menunggu Review" : article.status === "ARCHIVED" ? "Arsip" : "Draf"}) — belum tayang di beranda publik.
               </span>
             </div>
           )}
@@ -184,14 +173,26 @@ export function ArticleDetailView({ slug }: ArticleDetailViewProps) {
           <p className="article-lead">{article.summary}</p>
 
           <div className="article-byline-bar">
-            <div className="meta-line">
+            <div className="meta-line" style={{ gap: 10 }}>
+              {article.author?.avatarUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={article.author.avatarUrl}
+                  alt={article.author.name}
+                  className="avatar-img-xs"
+                />
+              ) : (
+                <span className="avatar-badge" aria-hidden="true">
+                  {getInitials(article.author?.name ?? "BRH")}
+                </span>
+              )}
               <strong style={{ color: "var(--text-primary)", fontWeight: 600 }}>
-                {author?.name ?? "Redaksi BRH"}
+                {article.author?.name ?? "Redaksi BRH"}
               </strong>
-              {reviewer && reviewer.id !== author?.id && (
+              {article.reviewedBy && article.reviewedBy.id !== article.author?.id && (
                 <>
                   <span className="meta-dot" aria-hidden="true">·</span>
-                  <span>Editor: {reviewer.name}</span>
+                  <span>Editor: {article.reviewedBy.name}</span>
                 </>
               )}
               <span className="meta-dot" aria-hidden="true">·</span>
@@ -235,7 +236,37 @@ export function ArticleDetailView({ slug }: ArticleDetailViewProps) {
             </figcaption>
           </figure>
 
-          <ArticleContent content={article.content} scale={textScale} />
+          <ArticleContent
+            content={article.content}
+            blocks={article.blocks}
+            scale={textScale}
+          />
+
+          {article.author?.bio && (
+            <div className="author-bio-card">
+              {article.author.avatarUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={article.author.avatarUrl}
+                  alt={article.author.name}
+                  className="avatar-img-sm"
+                />
+              ) : (
+                <span className="avatar-badge" style={{ width: 38, height: 38, fontSize: 13 }}>
+                  {getInitials(article.author.name)}
+                </span>
+              )}
+              <div>
+                <div style={{ fontWeight: 600, fontSize: 14 }}>{article.author.name}</div>
+                <div className="field-hint" style={{ marginBottom: 4 }}>
+                  {article.author.jobTitle} · {article.author.desk}
+                </div>
+                <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)", lineHeight: "20px" }}>
+                  {article.author.bio}
+                </p>
+              </div>
+            </div>
+          )}
 
           {article.tags.length > 0 && (
             <div className="article-tags" aria-label="Topik terkait">
@@ -256,12 +287,12 @@ export function ArticleDetailView({ slug }: ArticleDetailViewProps) {
       {relatedArticles.length > 0 && (
         <section className="related-band" aria-label="Baca juga">
           <div className="page-wrap">
-            <h2 className="section-heading" style={{ marginBottom: 20 }}>
-              Baca Juga
-            </h2>
-            <div className="feature-grid-3">
+            <div className="zone-section-head">
+              <h2 className="section-heading">Baca Juga</h2>
+            </div>
+            <div className="related-grid-3">
               {relatedArticles.map((item) => (
-                <article key={item.id}>
+                <article key={item.id} className="related-cell">
                   <Link
                     href={`/berita/${item.slug}`}
                     className="editorial-link story-link feature-item"
@@ -288,6 +319,18 @@ export function ArticleDetailView({ slug }: ArticleDetailViewProps) {
           </div>
         </section>
       )}
+
+      <footer className="portal-footer">
+        <div className="page-wrap portal-footer-inner">
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <BrandWordmark href="/" compact />
+            <span>BRH Indonesia · Jurnalisme Independen</span>
+          </div>
+          <Link href="/" className="footer-link">
+            Kembali ke Beranda
+          </Link>
+        </div>
+      </footer>
     </div>
   );
 }

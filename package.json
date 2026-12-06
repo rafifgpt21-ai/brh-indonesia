@@ -14,16 +14,23 @@
     "start": "next start",
     "lint": "eslint",
     "db:generate": "prisma generate",
+    "db:bootstrap": "node scripts/bootstrap-turso.mjs",
     "r2:upload-placeholders": "node scripts/upload-placeholders-r2.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1183.0",
     "@prisma/adapter-libsql": "7.10.1",
     "@prisma/client": "7.10.1",
+    "@tiptap/extension-placeholder": "^3.35.1",
+    "@tiptap/extension-text-align": "^3.35.1",
+    "@tiptap/pm": "^3.35.1",
+    "@tiptap/react": "^3.35.1",
+    "@tiptap/starter-kit": "^3.35.1",
     "next": "16.4.6",
     "react": "19.3.0",
     "react-dom": "19.3.0",
-    "server-only": "^0.0.1"
+    "server-only": "^0.0.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^20",
