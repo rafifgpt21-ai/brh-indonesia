@@ -38,6 +38,9 @@ const profileSchema = z.object({
     .optional()
     .nullable()
     .transform((v) => v || null),
+  showInMasthead: z.boolean().optional(),
+  ukwLevel: z.string().trim().max(40).optional().nullable(),
+  ukwNumber: z.string().trim().max(60).optional().nullable(),
 });
 
 export async function PATCH(request: Request) {
@@ -98,6 +101,9 @@ export async function PATCH(request: Request) {
       jobTitle: data.jobTitle,
       bio: data.bio,
       avatarUrl: data.avatarUrl,
+      ...(data.showInMasthead !== undefined ? { showInMasthead: data.showInMasthead } : {}),
+      ...(data.ukwLevel !== undefined ? { ukwLevel: data.ukwLevel || null } : {}),
+      ...(data.ukwNumber !== undefined ? { ukwNumber: data.ukwNumber || null } : {}),
     },
   });
 

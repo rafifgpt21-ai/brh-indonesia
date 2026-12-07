@@ -8,18 +8,23 @@ import { formatFileSize, type ImageCompressionResult } from "@/lib/image-compres
 import {
   IconArrowDown,
   IconArrowUp,
+  IconBarChart,
   IconChevronDown,
+  IconClock,
   IconCopy,
   IconFileText,
   IconImage,
   IconInfo,
+  IconLayers,
   IconLink,
   IconMessageCircle,
   IconPdf,
   IconQuote,
+  IconShare,
   IconTrash,
   IconUpload,
   IconVideo,
+  IconVolume,
 } from "@/components/Icons";
 import { StudioImage } from "./StudioImage";
 
@@ -47,6 +52,14 @@ const BLOCK_META: Record<
   pdf: { label: "Dokumen PDF", icon: <IconPdf size={15} /> },
   link: { label: "Tautan Sumber", icon: <IconLink size={15} /> },
   contact: { label: "Kontak WhatsApp", icon: <IconMessageCircle size={15} /> },
+  gallery: { label: "Galeri Foto", icon: <IconLayers size={15} /> },
+  comparison: { label: "Sebelum / Sesudah", icon: <IconImage size={15} /> },
+  chart: { label: "Grafik & Tabel", icon: <IconBarChart size={15} /> },
+  timeline: { label: "Linimasa", icon: <IconClock size={15} /> },
+  social: { label: "Media Sosial", icon: <IconShare size={15} /> },
+  audio: { label: "Audio / Podcast", icon: <IconVolume size={15} /> },
+  related: { label: "Baca Juga", icon: <IconLink size={15} /> },
+  poll: { label: "Jajak Pendapat", icon: <IconBarChart size={15} /> },
 };
 
 function AutoGrowTextarea({
@@ -678,6 +691,368 @@ export const ArticleBlockCard = memo(function ArticleBlockCard({
           )}
 
           {/* WHATSAPP CONTACT BLOCK */}
+          {block.type === "gallery" && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              <input
+                className="rdx-input"
+                disabled={!editable}
+                value={block.title ?? ""}
+                onChange={(e) => onUpdate(block.id, { title: e.target.value })}
+                placeholder="Judul galeri foto..."
+              />
+              {(block.items ?? []).map((slide, sIdx) => (
+                <div key={sIdx} className="rdx-grid-2" style={{ padding: 8, background: "var(--st-panel)", borderRadius: 18 }}>
+                  <input
+                    className="rdx-input"
+                    disabled={!editable}
+                    value={slide.url}
+                    onChange={(e) => {
+                      const next = [...(block.items ?? [])];
+                      next[sIdx] = { ...slide, url: e.target.value };
+                      onUpdate(block.id, { items: next });
+                    }}
+                    placeholder="URL foto (atau salin dari Galeri Media)"
+                  />
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <input
+                      className="rdx-input"
+                      disabled={!editable}
+                      value={slide.caption ?? ""}
+                      onChange={(e) => {
+                        const next = [...(block.items ?? [])];
+                        next[sIdx] = { ...slide, caption: e.target.value };
+                        onUpdate(block.id, { items: next });
+                      }}
+                      placeholder="Keterangan foto"
+                    />
+                    {editable && (
+                      <button
+                        type="button"
+                        className="rdx-btn rdx-btn-ghost rdx-btn-xs"
+                        onClick={() =>
+                          onUpdate(block.id, {
+                            items: (block.items ?? []).filter((_, i) => i !== sIdx),
+                          })
+                        }
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+              {editable && (
+                <button
+                  type="button"
+                  className="rdx-btn rdx-btn-raised rdx-btn-sm"
+                  onClick={() =>
+                    onUpdate(block.id, {
+                      items: [...(block.items ?? []), { url: "", caption: "", credit: "BRH Indonesia" }],
+                    })
+                  }
+                >
+                  + Tambah Slide Foto
+                </button>
+              )}
+            </div>
+          )}
+
+          {block.type === "comparison" && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              <input
+                className="rdx-input"
+                disabled={!editable}
+                value={block.title ?? ""}
+                onChange={(e) => onUpdate(block.id, { title: e.target.value })}
+                placeholder="Judul perbandingan (mis. Kondisi Jalan Sebelum & Sesudah Revitalisasi)"
+              />
+              <div className="rdx-grid-2">
+                <input
+                  className="rdx-input"
+                  disabled={!editable}
+                  value={block.url ?? ""}
+                  onChange={(e) => onUpdate(block.id, { url: e.target.value })}
+                  placeholder="URL Foto Kiri (Sebelum)"
+                />
+                <input
+                  className="rdx-input"
+                  disabled={!editable}
+                  value={block.secondaryUrl ?? ""}
+                  onChange={(e) => onUpdate(block.id, { secondaryUrl: e.target.value })}
+                  placeholder="URL Foto Kanan (Sesudah)"
+                />
+              </div>
+              <div className="rdx-grid-2">
+                <input
+                  className="rdx-input"
+                  disabled={!editable}
+                  value={block.caption ?? ""}
+                  onChange={(e) => onUpdate(block.id, { caption: e.target.value })}
+                  placeholder="Label Kiri (mis. 2024)"
+                />
+                <input
+                  className="rdx-input"
+                  disabled={!editable}
+                  value={block.secondaryCaption ?? ""}
+                  onChange={(e) => onUpdate(block.id, { secondaryCaption: e.target.value })}
+                  placeholder="Label Kanan (mis. 2026)"
+                />
+              </div>
+            </div>
+          )}
+
+          {block.type === "chart" && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              <div className="rdx-grid-2">
+                <input
+                  className="rdx-input"
+                  disabled={!editable}
+                  value={block.title ?? ""}
+                  onChange={(e) => onUpdate(block.id, { title: e.target.value })}
+                  placeholder="Judul grafik/tabel data..."
+                />
+                <div style={{ display: "flex", gap: 6 }}>
+                  <select
+                    className="rdx-select"
+                    disabled={!editable}
+                    value={block.chartType ?? "bar"}
+                    onChange={(e) => onUpdate(block.id, { chartType: e.target.value as "bar" | "line" | "table" })}
+                  >
+                    <option value="bar">Grafik Batang</option>
+                    <option value="table">Tabel Rapi</option>
+                  </select>
+                  <input
+                    className="rdx-input"
+                    style={{ width: 84 }}
+                    disabled={!editable}
+                    value={block.chartUnit ?? ""}
+                    onChange={(e) => onUpdate(block.id, { chartUnit: e.target.value })}
+                    placeholder="Satuan (%)"
+                  />
+                </div>
+              </div>
+              {(block.chartData ?? []).map((row, rIdx) => (
+                <div key={rIdx} style={{ display: "flex", gap: 6 }}>
+                  <input
+                    className="rdx-input"
+                    style={{ flex: 2 }}
+                    disabled={!editable}
+                    value={row.label}
+                    onChange={(e) => {
+                      const next = [...(block.chartData ?? [])];
+                      next[rIdx] = { ...row, label: e.target.value };
+                      onUpdate(block.id, { chartData: next });
+                    }}
+                    placeholder="Label (mis. 2026)"
+                  />
+                  <input
+                    type="number"
+                    className="rdx-input tabular"
+                    style={{ flex: 1 }}
+                    disabled={!editable}
+                    value={row.value}
+                    onChange={(e) => {
+                      const next = [...(block.chartData ?? [])];
+                      next[rIdx] = { ...row, value: Number(e.target.value) || 0 };
+                      onUpdate(block.id, { chartData: next });
+                    }}
+                  />
+                  {editable && (
+                    <button
+                      type="button"
+                      className="rdx-btn rdx-btn-ghost rdx-btn-xs"
+                      onClick={() =>
+                        onUpdate(block.id, {
+                          chartData: (block.chartData ?? []).filter((_, i) => i !== rIdx),
+                        })
+                      }
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+              ))}
+              {editable && (
+                <button
+                  type="button"
+                  className="rdx-btn rdx-btn-raised rdx-btn-sm"
+                  onClick={() =>
+                    onUpdate(block.id, {
+                      chartData: [...(block.chartData ?? []), { label: "Item Baru", value: 50 }],
+                    })
+                  }
+                >
+                  + Tambah Baris Data
+                </button>
+              )}
+              <input
+                className="rdx-input"
+                disabled={!editable}
+                value={block.caption ?? ""}
+                onChange={(e) => onUpdate(block.id, { caption: e.target.value })}
+                placeholder="Sumber data (mis. BPS, 2026)"
+              />
+            </div>
+          )}
+
+          {block.type === "timeline" && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              <input
+                className="rdx-input"
+                disabled={!editable}
+                value={block.title ?? ""}
+                onChange={(e) => onUpdate(block.id, { title: e.target.value })}
+                placeholder="Judul linimasa kronologi..."
+              />
+              {(block.timeline ?? []).map((step, tIdx) => (
+                <div key={tIdx} style={{ display: "flex", flexDirection: "column", gap: 6, padding: 8, background: "var(--st-panel)", borderRadius: 18 }}>
+                  <div className="rdx-grid-2">
+                    <input
+                      className="rdx-input"
+                      disabled={!editable}
+                      value={step.date}
+                      onChange={(e) => {
+                        const next = [...(block.timeline ?? [])];
+                        next[tIdx] = { ...step, date: e.target.value };
+                        onUpdate(block.id, { timeline: next });
+                      }}
+                      placeholder="Tanggal / Tahap"
+                    />
+                    <input
+                      className="rdx-input"
+                      disabled={!editable}
+                      value={step.title}
+                      onChange={(e) => {
+                        const next = [...(block.timeline ?? [])];
+                        next[tIdx] = { ...step, title: e.target.value };
+                        onUpdate(block.id, { timeline: next });
+                      }}
+                      placeholder="Judul peristiwa"
+                    />
+                  </div>
+                  <input
+                    className="rdx-input"
+                    disabled={!editable}
+                    value={step.description}
+                    onChange={(e) => {
+                      const next = [...(block.timeline ?? [])];
+                      next[tIdx] = { ...step, description: e.target.value };
+                      onUpdate(block.id, { timeline: next });
+                    }}
+                    placeholder="Keterangan singkat..."
+                  />
+                </div>
+              ))}
+              {editable && (
+                <button
+                  type="button"
+                  className="rdx-btn rdx-btn-raised rdx-btn-sm"
+                  onClick={() =>
+                    onUpdate(block.id, {
+                      timeline: [...(block.timeline ?? []), { date: "", title: "", description: "" }],
+                    })
+                  }
+                >
+                  + Tambah Titik Kronologi
+                </button>
+              )}
+            </div>
+          )}
+
+          {block.type === "social" && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              <input
+                className="rdx-input"
+                disabled={!editable}
+                value={block.url ?? ""}
+                onChange={(e) => onUpdate(block.id, { url: e.target.value })}
+                placeholder="Tempel tautan unggahan X / Instagram / TikTok / Threads..."
+              />
+              <div className="rdx-grid-2">
+                <input
+                  className="rdx-input"
+                  disabled={!editable}
+                  value={block.title ?? ""}
+                  onChange={(e) => onUpdate(block.id, { title: e.target.value })}
+                  placeholder="Judul singkat unggahan"
+                />
+                <input
+                  className="rdx-input"
+                  disabled={!editable}
+                  value={block.caption ?? ""}
+                  onChange={(e) => onUpdate(block.id, { caption: e.target.value })}
+                  placeholder="Keterangan konteks"
+                />
+              </div>
+            </div>
+          )}
+
+          {block.type === "audio" && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              <input
+                className="rdx-input"
+                disabled={!editable}
+                value={block.url ?? ""}
+                onChange={(e) => onUpdate(block.id, { url: e.target.value })}
+                placeholder="URL berkas audio MP3/M4A (unggah via Galeri Media)"
+              />
+              <div className="rdx-grid-2">
+                <input
+                  className="rdx-input"
+                  disabled={!editable}
+                  value={block.title ?? ""}
+                  onChange={(e) => onUpdate(block.id, { title: e.target.value })}
+                  placeholder="Judul rekaman / wawancara"
+                />
+                <input
+                  className="rdx-input"
+                  disabled={!editable}
+                  value={block.caption ?? ""}
+                  onChange={(e) => onUpdate(block.id, { caption: e.target.value })}
+                  placeholder="Narasumber / durasi"
+                />
+              </div>
+            </div>
+          )}
+
+          {block.type === "related" && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <input
+                className="rdx-input"
+                disabled={!editable}
+                value={block.title ?? ""}
+                onChange={(e) => onUpdate(block.id, { title: e.target.value })}
+                placeholder="Judul kotak (bawaan: Baca Juga)"
+              />
+              <input
+                className="rdx-input"
+                disabled={!editable}
+                value={(block.relatedSlugs ?? []).join(", ")}
+                onChange={(e) =>
+                  onUpdate(block.id, {
+                    relatedSlugs: e.target.value
+                      .split(",")
+                      .map((s) => s.trim())
+                      .filter(Boolean),
+                  })
+                }
+                placeholder="Masukkan slug berita dipisah koma (mis. integrasi-tarif-tunggal-mrt, ...)"
+              />
+            </div>
+          )}
+
+          {block.type === "poll" && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <input
+                className="rdx-input"
+                disabled={!editable}
+                value={block.pollId ?? ""}
+                onChange={(e) => onUpdate(block.id, { pollId: e.target.value.trim() })}
+                placeholder="Tempel ID Polling dari menu Komunitas & Aduan → Jajak Pendapat"
+              />
+            </div>
+          )}
+
           {block.type === "contact" && (
             <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
               <div className="rdx-grid-2">

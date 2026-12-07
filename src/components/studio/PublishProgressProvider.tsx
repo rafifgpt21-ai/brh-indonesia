@@ -37,6 +37,15 @@ interface PublishJob {
   article?: Article;
 }
 
+export interface StudioNotice {
+  id: number;
+  message: string;
+  tone?: "neutral" | "success" | "danger" | "warning";
+  actionLabel?: string;
+  onAction?: () => void;
+  href?: string;
+}
+
 interface PublishProgressContextValue {
   isPublishing: boolean;
   startPublish: (options: {
@@ -45,6 +54,7 @@ interface PublishProgressContextValue {
     task: PublishTask;
     onSuccess?: (article: Article) => void;
   }) => boolean;
+  notify: (notice: Omit<StudioNotice, "id">) => void;
 }
 
 const PublishProgressContext = createContext<PublishProgressContextValue | null>(null);
@@ -60,7 +70,10 @@ export function usePublishProgress() {
 export function PublishProgressProvider({ children }: { children: React.ReactNode }) {
   const activeRef = useRef(false);
   const timerRef = useRef<number | null>(null);
+  const noticeTimerRef = useRef<number | null>(null);
+  const noticeSeqRef = useRef(1);
   const [job, setJob] = useState<PublishJob | null>(null);
+  const [notice, setNotice] = useState<StudioNotice | null>(null);
   const [isPublishing, setIsPublishing] = useState(false);
 
   const clearDismissTimer = useCallback(() => {
@@ -69,6 +82,33 @@ export function PublishProgressProvider({ children }: { children: React.ReactNod
       timerRef.current = null;
     }
   }, []);
+
+  const clearNoticeTimer = useCallback(() => {
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+      noticeTimerRef.current = null;
+    }
+  }, []);
+
+  const notify = useCallback(
+    (next: Omit<StudioNotice, "id">) => {
+      clearNoticeTimer();
+      const id = noticeSeqRef.current++;
+      setNotice({ ...next, id });
+    },
+    [clearNoticeTimer],
+  );
+
+  // Start notice auto-dismiss timer ONLY while the pill is actually visible (!job)
+  useEffect(() => {
+    if (!notice || job) return;
+    clearNoticeTimer();
+    const id = notice.id;
+    noticeTimerRef.current = window.setTimeout(() => {
+      setNotice((cur) => (cur?.id === id ? null : cur));
+    }, notice.tone === "danger" ? 6500 : 4800);
+    return () => clearNoticeTimer();
+  }, [notice, job, clearNoticeTimer]);
 
   const jobStatus = job?.status;
 
@@ -93,7 +133,13 @@ export function PublishProgressProvider({ children }: { children: React.ReactNod
     return () => window.clearInterval(interval);
   }, [jobStatus]);
 
-  useEffect(() => () => clearDismissTimer(), [clearDismissTimer]);
+  useEffect(
+    () => () => {
+      clearDismissTimer();
+      clearNoticeTimer();
+    },
+    [clearDismissTimer, clearNoticeTimer],
+  );
 
   const startPublish = useCallback<PublishProgressContextValue["startPublish"]>(
     ({ title, actionLabel, task, onSuccess }) => {
@@ -154,7 +200,7 @@ export function PublishProgressProvider({ children }: { children: React.ReactNod
 
           timerRef.current = window.setTimeout(() => {
             setJob(null);
-          }, 7000);
+          }, 6000);
         })
         .catch((err: unknown) => {
           activeRef.current = false;
@@ -181,9 +227,63 @@ export function PublishProgressProvider({ children }: { children: React.ReactNod
   const isError = job?.status === "error";
 
   return (
-    <PublishProgressContext.Provider value={{ isPublishing, startPublish }}>
+    <PublishProgressContext.Provider value={{ isPublishing, startPublish, notify }}>
       {children}
 
+      {/* Floating Dynamic Pill Notice (Apple-inspired calm feedback) */}
+      {notice && !job && (
+        <aside
+          className="rdx-toast-pill"
+          data-tone={notice.tone ?? "neutral"}
+          role={notice.tone === "danger" ? "alert" : "status"}
+          aria-live="polite"
+        >
+          <span className="rdx-toast-pill-icon" aria-hidden="true">
+            {notice.tone === "danger" ? (
+              <IconAlertCircle size={15} />
+            ) : (
+              <IconCheckCircle size={15} />
+            )}
+          </span>
+          <span className="rdx-toast-pill-text">{notice.message}</span>
+          {notice.actionLabel && notice.href ? (
+            <Link
+              href={notice.href}
+              target="_blank"
+              className="rdx-toast-pill-action"
+              onClick={() => setNotice(null)}
+            >
+              <span>{notice.actionLabel}</span>
+              <IconArrowUpRight size={12} />
+            </Link>
+          ) : notice.actionLabel && notice.onAction ? (
+            <button
+              type="button"
+              className="rdx-toast-pill-action"
+              onClick={() => {
+                const fn = notice.onAction;
+                setNotice(null);
+                fn?.();
+              }}
+            >
+              {notice.actionLabel}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="rdx-toast-pill-close"
+            aria-label="Tutup notifikasi"
+            onClick={() => {
+              clearNoticeTimer();
+              setNotice(null);
+            }}
+          >
+            <IconClose size={13} />
+          </button>
+        </aside>
+      )}
+
+      {/* Upload / Publish Progress Toast */}
       {job && (
         <aside
           className="rdx-toast"
@@ -249,6 +349,7 @@ export function PublishProgressProvider({ children }: { children: React.ReactNod
                 <div style={{ marginTop: 8 }}>
                   <Link
                     href={`/berita/${job.article.slug}`}
+                    target="_blank"
                     className="rdx-btn rdx-btn-raised rdx-btn-sm"
                   >
                     <span>Buka di Portal</span>

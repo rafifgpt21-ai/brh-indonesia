@@ -21,6 +21,8 @@ export function LoginForm({ nextPath }: LoginFormProps) {
   const router = useRouter();
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
+  const [totpCode, setTotpCode] = useState("");
+  const [requiresTotp, setRequiresTotp] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [remember, setRemember] = useState(true);
   const [loading, setLoading] = useState(false);
@@ -49,11 +51,13 @@ export function LoginForm({ nextPath }: LoginFormProps) {
           identifier: identifier.trim(),
           password,
           remember,
+          totpCode: totpCode.trim() || undefined,
         }),
       });
-      const data = (await res.json()) as { ok?: boolean; error?: string };
+      const data = (await res.json()) as { ok?: boolean; error?: string; requiresTotp?: boolean };
 
       if (!res.ok || !data.ok) {
+        if (data.requiresTotp) setRequiresTotp(true);
         setError(data.error ?? "Gagal masuk. Periksa kembali kredensial Anda.");
         setLoading(false);
         return;
@@ -148,6 +152,27 @@ export function LoginForm({ nextPath }: LoginFormProps) {
                   </button>
                 </div>
               </div>
+
+              {requiresTotp && (
+                <div className="rdx-field">
+                  <label htmlFor="login-totp" className="rdx-label">
+                    Kode Verifikasi 2 Langkah (6 Digit Authenticator)
+                  </label>
+                  <input
+                    id="login-totp"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    required
+                    maxLength={6}
+                    className="rdx-input rdx-input-lg tabular"
+                    value={totpCode}
+                    onChange={(e) => setTotpCode(e.target.value.replace(/[^\d]/g, "").slice(0, 6))}
+                    placeholder="123456"
+                    disabled={loading}
+                  />
+                </div>
+              )}
 
               <label className="rdx-switch-row" style={{ paddingBlock: 2 }}>
                 <span className="rdx-switch-label" style={{ fontSize: 12, color: "var(--st-text-secondary)" }}>

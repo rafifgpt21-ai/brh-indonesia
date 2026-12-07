@@ -1,0 +1,312 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import type {
+  Article,
+  ArticleStatus,
+  CategoryItem,
+  EditorAccount,
+  NewsCategory,
+} from "@/lib/news-types";
+import {
+  IconArchive,
+  IconClose,
+  IconPlus,
+  IconRadio,
+  IconSearch,
+  IconTrash,
+} from "@/components/Icons";
+import { LiveBlogStudioView } from "./LiveBlogStudioView";
+import { SegmentedControl, StoryRow } from "./StudioPrimitives";
+import type { StoriesStatusFilter } from "./studioNavigation";
+
+interface StoriesHubViewProps {
+  currentUser: EditorAccount;
+  articles: Article[];
+  users: EditorAccount[];
+  categories: CategoryItem[];
+  activeView: "list" | "live";
+  statusFilter: StoriesStatusFilter;
+  scope: "all" | "mine";
+  busyArticleId: string | null;
+  onChangeView: (view: "list" | "live") => void;
+  onChangeFilter: (status: StoriesStatusFilter, scope: "all" | "mine") => void;
+  onNewArticle: () => void;
+  onPreviewArticle: (id: string) => void;
+  onEditArticle: (id: string) => void;
+  onQuickStatus: (id: string, next: ArticleStatus) => void;
+  onRestoreFromTrash: (id: string) => void;
+  onPermanentDelete: (id: string) => void;
+  onArticleCreated: (article: Article) => void;
+}
+
+export function StoriesHubView({
+  currentUser,
+  articles,
+  users,
+  categories,
+  activeView,
+  statusFilter,
+  scope,
+  busyArticleId,
+  onChangeView,
+  onChangeFilter,
+  onNewArticle,
+  onPreviewArticle,
+  onEditArticle,
+  onQuickStatus,
+  onRestoreFromTrash,
+  onPermanentDelete,
+  onArticleCreated,
+}: StoriesHubViewProps) {
+  const [search, setSearch] = useState("");
+  const [deskFilter, setDeskFilter] = useState<"ALL" | NewsCategory>("ALL");
+
+  const userNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const u of users) map.set(u.id, u.name);
+    return map;
+  }, [users]);
+
+  const activeCategoryNames = useMemo(
+    () => categories.filter((c) => c.active).map((c) => c.name),
+    [categories],
+  );
+
+  const counts = useMemo(() => {
+    const nonTrash = articles.filter((a) => !a.deletedAt);
+    return {
+      all: nonTrash.filter((a) => a.status !== "ARCHIVED").length,
+      review: nonTrash.filter((a) => a.status === "IN_REVIEW").length,
+      scheduled: nonTrash.filter((a) => a.status === "SCHEDULED").length,
+      published: nonTrash.filter((a) => a.status === "PUBLISHED").length,
+      mine: nonTrash.filter((a) => a.authorId === currentUser.id).length,
+      archived: nonTrash.filter((a) => a.status === "ARCHIVED").length,
+      trash: articles.filter((a) => Boolean(a.deletedAt)).length,
+      live: nonTrash.filter((a) => a.isLiveBlog && a.liveBlogStatus === "LIVE").length,
+    };
+  }, [articles, currentUser.id]);
+
+  const visibleArticles = useMemo(() => {
+    const needle = search.trim().toLowerCase();
+    return articles
+      .filter((art) => {
+        if (statusFilter === "trash") {
+          if (!art.deletedAt) return false;
+        } else {
+          if (art.deletedAt) return false;
+          if (scope === "mine") {
+            // Preserve legacy "Naskah Saya" semantics: includes own archived, excludes trash
+            if (art.authorId !== currentUser.id) return false;
+            if (statusFilter === "review" && art.status !== "IN_REVIEW") return false;
+            if (statusFilter === "scheduled" && art.status !== "SCHEDULED") return false;
+            if (statusFilter === "published" && art.status !== "PUBLISHED") return false;
+            if (statusFilter === "archived" && art.status !== "ARCHIVED") return false;
+          } else {
+            if (statusFilter === "all" && art.status === "ARCHIVED") return false;
+            if (statusFilter === "review" && art.status !== "IN_REVIEW") return false;
+            if (statusFilter === "scheduled" && art.status !== "SCHEDULED") return false;
+            if (statusFilter === "published" && art.status !== "PUBLISHED") return false;
+            if (statusFilter === "archived" && art.status !== "ARCHIVED") return false;
+          }
+        }
+        if (deskFilter !== "ALL" && art.category !== deskFilter) return false;
+        if (!needle) return true;
+        const authorName = (art.author?.name ?? userNameMap.get(art.authorId) ?? "").toLowerCase();
+        return (
+          art.title.toLowerCase().includes(needle) ||
+          art.category.toLowerCase().includes(needle) ||
+          art.location.toLowerCase().includes(needle) ||
+          authorName.includes(needle)
+        );
+      })
+      .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+  }, [articles, statusFilter, scope, deskFilter, search, currentUser.id, userNameMap]);
+
+  const activePillKey =
+    scope === "mine"
+      ? "mine"
+      : statusFilter === "review" ||
+          statusFilter === "scheduled" ||
+          statusFilter === "published"
+        ? statusFilter
+        : "all";
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
+      {/* Top Mode & Action Bar */}
+      <div
+        className="rdx-filter-bar"
+        style={{ justifyContent: "space-between", paddingBlock: 10, gap: 10 }}
+      >
+        <SegmentedControl
+          ariaLabel="Mode ruang naskah"
+          value={activeView}
+          onChange={onChangeView}
+          options={[
+            { id: "list", label: "Naskah", count: counts.all },
+            {
+              id: "live",
+              label: "Liputan Langsung",
+              icon: <IconRadio size={13} />,
+              count: counts.live || undefined,
+            },
+          ]}
+        />
+
+        {activeView === "list" && (
+          <button type="button" className="rdx-btn rdx-btn-primary" onClick={onNewArticle}>
+            <IconPlus size={15} />
+            <span>Tulis Berita</span>
+          </button>
+        )}
+      </div>
+
+      {activeView === "live" ? (
+        <LiveBlogStudioView
+          currentUser={currentUser}
+          articles={articles}
+          categories={categories}
+          onArticleCreated={onArticleCreated}
+        />
+      ) : (
+        <div className="rdx-os-pane rdx-scroll" style={{ gap: 12 }}>
+          {/* Fluid Status Pills + Subtle Archive/Trash Collection Toggle */}
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 10,
+              flexWrap: "wrap",
+            }}
+          >
+            <SegmentedControl
+              ariaLabel="Filter status naskah"
+              value={statusFilter === "archived" || statusFilter === "trash" ? ("none" as never) : activePillKey}
+              onChange={(val) => {
+                if (val === "mine") {
+                  onChangeFilter("all", "mine");
+                } else {
+                  onChangeFilter(val as StoriesStatusFilter, "all");
+                }
+              }}
+              options={[
+                { id: "all", label: "Semua", count: counts.all },
+                { id: "review", label: "Perlu Ditinjau", count: counts.review || undefined },
+                { id: "scheduled", label: "Terjadwal", count: counts.scheduled || undefined },
+                { id: "published", label: "Terbit", count: counts.published || undefined },
+                { id: "mine", label: "Milikku", count: counts.mine || undefined },
+              ]}
+            />
+
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+              <button
+                type="button"
+                className={
+                  statusFilter === "archived"
+                    ? "rdx-btn rdx-btn-raised rdx-btn-sm"
+                    : "rdx-btn rdx-btn-ghost rdx-btn-sm"
+                }
+                onClick={() => onChangeFilter("archived", "all")}
+              >
+                <IconArchive size={13} />
+                <span>Arsip{counts.archived > 0 ? ` (${counts.archived})` : ""}</span>
+              </button>
+              <button
+                type="button"
+                className={
+                  statusFilter === "trash"
+                    ? "rdx-btn rdx-btn-raised rdx-btn-sm"
+                    : "rdx-btn rdx-btn-ghost rdx-btn-sm"
+                }
+                onClick={() => onChangeFilter("trash", "all")}
+              >
+                <IconTrash size={13} />
+                <span>Sampah{counts.trash > 0 ? ` (${counts.trash})` : ""}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Search & Rubric Filter Strip */}
+          <div className="rdx-filter-controls">
+            <div className="rdx-search rdx-filter-search">
+              <span className="rdx-search-icon">
+                <IconSearch size={15} />
+              </span>
+              <input
+                type="search"
+                className="rdx-input"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Cari judul, rubrik, kota, atau penulis..."
+                aria-label="Cari naskah"
+              />
+              {search && (
+                <button
+                  type="button"
+                  className="rdx-btn rdx-btn-ghost rdx-btn-icon rdx-btn-xs rdx-search-clear"
+                  onClick={() => setSearch("")}
+                  aria-label="Hapus pencarian"
+                >
+                  <IconClose size={13} />
+                </button>
+              )}
+            </div>
+
+            <select
+              className="rdx-select rdx-filter-select"
+              aria-label="Filter rubrik"
+              value={deskFilter}
+              onChange={(e) => setDeskFilter(e.target.value as "ALL" | NewsCategory)}
+            >
+              <option value="ALL">Semua Rubrik</option>
+              {activeCategoryNames.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Unified Single-Mount Story Surface */}
+          {visibleArticles.length === 0 ? (
+            <div className="rdx-empty-box">
+              <p>
+                {statusFilter === "trash"
+                  ? "Tempat sampah kosong."
+                  : statusFilter === "review"
+                    ? "Tidak ada naskah yang perlu ditinjau."
+                    : "Belum ada naskah yang cocok."}
+              </p>
+              {statusFilter !== "trash" && (
+                <button type="button" className="rdx-btn rdx-btn-raised" onClick={onNewArticle}>
+                  <IconPlus size={15} />
+                  <span>Tulis Berita</span>
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="rdx-story-surface">
+              {visibleArticles.map((art) => (
+                <StoryRow
+                  key={art.id}
+                  article={art}
+                  currentUser={currentUser}
+                  authorName={art.author?.name ?? userNameMap.get(art.authorId) ?? "Redaksi"}
+                  busy={busyArticleId === art.id}
+                  isTrash={statusFilter === "trash"}
+                  onPreview={onPreviewArticle}
+                  onEdit={onEditArticle}
+                  onQuickStatus={onQuickStatus}
+                  onRestore={onRestoreFromTrash}
+                  onPermanentDelete={onPermanentDelete}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

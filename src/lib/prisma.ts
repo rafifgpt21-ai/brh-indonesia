@@ -20,7 +20,10 @@ try {
 }
 
 const globalForPrisma = globalThis as typeof globalThis & {
-  brhidPrisma?: PrismaClient;
+  brhidPrisma?: {
+    clientClass: typeof PrismaClient;
+    client: PrismaClient;
+  };
 };
 
 export function hasDatabaseConfig(): boolean {
@@ -28,7 +31,9 @@ export function hasDatabaseConfig(): boolean {
 }
 
 export function getPrisma() {
-  if (globalForPrisma.brhidPrisma) return globalForPrisma.brhidPrisma;
+  // Turbopack can reload the generated client while preserving globalThis.
+  const cached = globalForPrisma.brhidPrisma;
+  if (cached?.clientClass === PrismaClient) return cached.client;
 
   const { TURSO_DATABASE_URL: url, TURSO_AUTH_TOKEN: authToken } = process.env;
 
@@ -38,6 +43,6 @@ export function getPrisma() {
 
   const adapter = new PrismaLibSql({ url, authToken });
   const client = new PrismaClient({ adapter });
-  globalForPrisma.brhidPrisma = client;
+  globalForPrisma.brhidPrisma = { clientClass: PrismaClient, client };
   return client;
 }

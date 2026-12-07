@@ -7,6 +7,7 @@ import {
   PERMISSION_LIST,
   ROLE_DESCRIPTIONS,
   ROLE_LABELS,
+  type CategoryItem,
   type EditorAccount,
   type EditorPermissions,
   type EditorRole,
@@ -41,6 +42,7 @@ import {
 interface TeamAccountsViewProps {
   currentUser: EditorAccount;
   users: EditorAccount[];
+  categories?: CategoryItem[];
   onUsersChange: (users: EditorAccount[]) => void;
   onRefreshCurrentUser: () => Promise<void>;
 }
@@ -98,10 +100,15 @@ function suggestUsername(fullName: string): string {
 export function TeamAccountsView({
   currentUser,
   users,
+  categories,
   onUsersChange,
   onRefreshCurrentUser,
 }: TeamAccountsViewProps) {
   const actorPerms = getPermissions(currentUser);
+  const categoryNames = useMemo<string[]>(() => {
+    const active = (categories ?? []).filter((c) => c.active).map((c) => c.name);
+    return active.length > 0 ? active : [...NEWS_CATEGORIES];
+  }, [categories]);
 
   const [search, setSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState<"ALL" | EditorRole>("ALL");
@@ -122,6 +129,8 @@ export function TeamAccountsView({
   const [desk, setDesk] = useState<string>(NEWS_CATEGORIES[0]);
   const [jobTitle, setJobTitle] = useState("Reporter");
   const [bio, setBio] = useState("");
+  const [ukwLevel, setUkwLevel] = useState("");
+  const [showInMasthead, setShowInMasthead] = useState(true);
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [mustChangePassword, setMustChangePassword] = useState(true);
@@ -170,9 +179,11 @@ export function TeamAccountsView({
     setEmail("");
     setPhone("");
     setRole("REPORTER");
-    setDesk(NEWS_CATEGORIES[0]);
+    setDesk(categoryNames[0] ?? NEWS_CATEGORIES[0]);
     setJobTitle("Reporter");
     setBio("");
+    setUkwLevel("");
+    setShowInMasthead(true);
     setPassword(generateStrongPassword());
     setShowPassword(true);
     setMustChangePassword(true);
@@ -194,6 +205,8 @@ export function TeamAccountsView({
     setDesk(target.desk);
     setJobTitle(target.jobTitle);
     setBio(target.bio ?? "");
+    setUkwLevel(target.ukwLevel ?? "");
+    setShowInMasthead(target.showInMasthead ?? true);
     setPassword("");
     setShowPassword(false);
     setMustChangePassword(target.mustChangePassword);
@@ -250,6 +263,8 @@ export function TeamAccountsView({
             desk,
             jobTitle,
             bio: bio || null,
+            ukwLevel: ukwLevel.trim() || null,
+            showInMasthead,
             password,
             mustChangePassword,
             active,
@@ -283,6 +298,8 @@ export function TeamAccountsView({
           desk,
           jobTitle,
           bio: bio || null,
+          ukwLevel: ukwLevel.trim() || null,
+          showInMasthead,
           active,
           mustChangePassword,
           customPermissions: Object.keys(customPerms).length > 0 ? customPerms : null,
@@ -893,7 +910,7 @@ export function TeamAccountsView({
                         />
                         <datalist id="desk-suggestions">
                           <option value="Redaksi Utama" />
-                          {NEWS_CATEGORIES.map((c) => (
+                          {categoryNames.map((c) => (
                             <option key={c} value={c} />
                           ))}
                         </datalist>
@@ -911,6 +928,42 @@ export function TeamAccountsView({
                           onChange={(e) => setJobTitle(e.target.value)}
                           placeholder="Reporter Ekonomi"
                         />
+                      </div>
+                    </div>
+
+                    <div className="rdx-grid-2">
+                      <div className="rdx-field">
+                        <label htmlFor="u-ukw" className="rdx-label">
+                          Sertifikasi UKW (Opsional)
+                        </label>
+                        <select
+                          id="u-ukw"
+                          className="rdx-select"
+                          value={ukwLevel}
+                          onChange={(e) => setUkwLevel(e.target.value)}
+                        >
+                          <option value="">Belum diisi</option>
+                          <option value="Muda">UKW Muda</option>
+                          <option value="Madya">UKW Madya</option>
+                          <option value="Utama">UKW Utama</option>
+                        </select>
+                      </div>
+                      <div className="rdx-field" style={{ justifyContent: "flex-end" }}>
+                        <label className="rdx-switch-row" style={{ marginTop: 18 }}>
+                          <span className="rdx-switch-label" style={{ fontSize: 12 }}>
+                            Tampil di Halaman Susunan Redaksi
+                          </span>
+                          <span className="rdx-switch">
+                            <input
+                              type="checkbox"
+                              checked={showInMasthead}
+                              onChange={(e) => setShowInMasthead(e.target.checked)}
+                            />
+                            <span className="rdx-switch-track">
+                              <span className="rdx-switch-thumb" />
+                            </span>
+                          </span>
+                        </label>
                       </div>
                     </div>
 
@@ -1097,7 +1150,7 @@ export function TeamAccountsView({
                           Kosongkan agar bisa menulis di semua rubrik.
                         </span>
                         <div className="rdx-choice-grid">
-                          {NEWS_CATEGORIES.map((cat) => {
+                          {categoryNames.map((cat) => {
                             const selected = allowedCategories.includes(cat);
                             return (
                               <button

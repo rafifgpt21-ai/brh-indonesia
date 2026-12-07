@@ -1,0 +1,110 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { z } from "zod";
+import { blocksToPlainText, parseBlocksJson } from "@/lib/article-blocks";
+import { recordAuditLog } from "@/lib/audit";
+import { getClientMetadata, getCurrentSession } from "@/lib/auth";
+import { CACHE_TAGS, invalidateCacheTags } from "@/lib/cache-tags";
+import { canEditArticle } from "@/lib/permissions";
+import { getPrisma } from "@/lib/prisma";
+import { ARTICLE_PUBLIC_INCLUDE } from "@/lib/public-data";
+import { serializeArticle, serializeRevision } from "@/lib/serializers";
+import type { ArticleStatus } from "@/lib/news-types";
+
+const restoreSchema = z.object({
+  revisionId: z.string().min(1),
+});
+
+export async function GET(
+  _request: NextRequest,
+  ctx: RouteContext<"/api/articles/[id]/revisions">,
+) {
+  const session = await getCurrentSession();
+  if (!session) return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
+  const { id } = await ctx.params;
+  const prisma = getPrisma();
+  const rows = await prisma.articleRevision.findMany({
+    where: { articleId: id },
+    include: { editor: { select: { name: true } } },
+    orderBy: { versionNumber: "desc" },
+    take: 30,
+  });
+  return NextResponse.json({ ok: true, revisions: rows.map(serializeRevision) });
+}
+
+export async function POST(
+  request: NextRequest,
+  ctx: RouteContext<"/api/articles/[id]/revisions">,
+) {
+  const session = await getCurrentSession();
+  if (!session) return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
+  const { id } = await ctx.params;
+  const prisma = getPrisma();
+
+  const article = await prisma.article.findUnique({ where: { id } });
+  if (!article) return NextResponse.json({ ok: false, error: "Artikel tidak ditemukan." }, { status: 404 });
+
+  if (!canEditArticle(session.account, { authorId: article.authorId, status: article.status as ArticleStatus })) {
+    return NextResponse.json({ ok: false, error: "Anda tidak memiliki izin memulihkan versi naskah ini." }, { status: 403 });
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ ok: false, error: "Data tidak valid." }, { status: 400 });
+  }
+  const parsed = restoreSchema.safeParse(body);
+  if (!parsed.success) return NextResponse.json({ ok: false, error: "ID versi wajib diisi." }, { status: 400 });
+
+  const rev = await prisma.articleRevision.findFirst({
+    where: { id: parsed.data.revisionId, articleId: id },
+  });
+  if (!rev) return NextResponse.json({ ok: false, error: "Versi tidak ditemukan." }, { status: 404 });
+
+  const blocks = parseBlocksJson(rev.blocksJson);
+  const plain = blocksToPlainText(blocks);
+
+  const updated = await prisma.article.update({
+    where: { id: article.id },
+    data: {
+      title: rev.title,
+      summary: rev.summary,
+      blocksJson: rev.blocksJson,
+      content: plain || article.content,
+      category: rev.category,
+    },
+    include: ARTICLE_PUBLIC_INCLUDE,
+  });
+
+  const latest = await prisma.articleRevision.aggregate({
+    where: { articleId: article.id },
+    _max: { versionNumber: true },
+  });
+  await prisma.articleRevision.create({
+    data: {
+      articleId: article.id,
+      editorId: session.account.id,
+      versionNumber: (latest._max.versionNumber ?? 0) + 1,
+      title: updated.title,
+      summary: updated.summary,
+      blocksJson: updated.blocksJson,
+      category: updated.category,
+      status: updated.status,
+      changeNote: `Dipulihkan dari Versi #${rev.versionNumber}`,
+    },
+  });
+
+  const { ipAddress } = await getClientMetadata();
+  await recordAuditLog({
+    actorId: session.account.id,
+    actorName: session.account.name,
+    action: "RESTORE_REVISION",
+    entityType: "Article",
+    entityId: article.id,
+    summary: `Memulihkan berita "${article.title.slice(0, 60)}" ke Versi #${rev.versionNumber}`,
+    ipAddress,
+  });
+
+  invalidateCacheTags([CACHE_TAGS.ARTICLES, CACHE_TAGS.HOMEPAGE], [`/berita/${updated.slug}`]);
+  return NextResponse.json({ ok: true, article: serializeArticle(updated) });
+}

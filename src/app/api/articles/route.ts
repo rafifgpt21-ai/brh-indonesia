@@ -1,19 +1,19 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import {
+  ALL_BLOCK_TYPES,
   blocksToPlainText,
-  parseBlocksJson,
   sanitizeRichHtml,
 } from "@/lib/article-blocks";
-import { getCurrentSession } from "@/lib/auth";
+import { recordAuditLog } from "@/lib/audit";
+import { getClientMetadata, getCurrentSession } from "@/lib/auth";
+import { CACHE_TAGS, invalidateCacheTags } from "@/lib/cache-tags";
 import { estimateReadMinutes, slugify } from "@/lib/format";
-import { deleteUploadedMediaUrls } from "@/lib/media-storage";
-import {
-  NEWS_CATEGORIES,
-  type ArticleBlock,
-  type ArticleFormat,
-  type ArticleStatus,
-  type NewsCategory,
+import type {
+  ArticleBlock,
+  ArticleBlockType,
+  ArticleFormat,
+  ArticleStatus,
 } from "@/lib/news-types";
 import {
   canEditArticle,
@@ -21,47 +21,110 @@ import {
   getPermissions,
 } from "@/lib/permissions";
 import { getPrisma, hasDatabaseConfig } from "@/lib/prisma";
+import {
+  ARTICLE_PUBLIC_INCLUDE,
+  getPaginatedArticlesServer,
+  syncArticleSearchIndex,
+} from "@/lib/public-data";
 import { serializeArticle } from "@/lib/serializers";
+import { getIntegrationSettingsServer } from "@/lib/site-config";
 
 const blockSchema = z.object({
   id: z.string().min(1),
-  type: z.enum(["text", "image", "quote", "callout", "video", "pdf", "link", "contact"]),
+  type: z.enum(ALL_BLOCK_TYPES as [ArticleBlockType, ...ArticleBlockType[]]),
   content: z.string().default(""),
   url: z.string().optional(),
+  secondaryUrl: z.string().optional(),
   title: z.string().optional(),
   caption: z.string().optional(),
+  secondaryCaption: z.string().optional(),
   credit: z.string().optional(),
   tone: z.enum(["neutral", "accent", "info"]).optional(),
+  focalX: z.number().min(0).max(100).optional(),
+  focalY: z.number().min(0).max(100).optional(),
+  items: z
+    .array(
+      z.object({
+        url: z.string(),
+        caption: z.string().optional(),
+        credit: z.string().optional(),
+      }),
+    )
+    .optional(),
+  timeline: z
+    .array(
+      z.object({
+        date: z.string(),
+        title: z.string(),
+        description: z.string(),
+      }),
+    )
+    .optional(),
+  chartType: z.enum(["bar", "line", "table"]).optional(),
+  chartUnit: z.string().optional(),
+  chartData: z
+    .array(z.object({ label: z.string(), value: z.number() }))
+    .optional(),
+  relatedSlugs: z.array(z.string()).optional(),
+  pollId: z.string().optional(),
+  platform: z.enum(["x", "instagram", "tiktok", "threads", "other"]).optional(),
 });
 
 const saveArticleSchema = z.object({
   id: z.string().optional(),
+  slug: z.string().trim().max(180).optional(),
   title: z.string().trim().min(8, "Judul berita minimal 8 karakter.").max(220),
   summary: z.string().trim().min(12, "Ringkasan berita minimal 12 karakter.").max(500),
   blocks: z.array(blockSchema).default([]),
   content: z.string().optional().default(""),
-  category: z.enum(NEWS_CATEGORIES as [NewsCategory, ...NewsCategory[]]),
-  format: z.enum(["STANDARD", "BRIEF", "DEEP_DIVE", "OPINION"]).default("STANDARD"),
-  status: z.enum(["DRAFT", "IN_REVIEW", "PUBLISHED", "ARCHIVED"]).default("DRAFT"),
+  category: z.string().trim().min(2, "Rubrik wajib dipilih.").max(80),
+  format: z
+    .enum(["STANDARD", "BRIEF", "DEEP_DIVE", "OPINION", "ANALYSIS", "SPONSORED"])
+    .default("STANDARD"),
+  status: z
+    .enum(["DRAFT", "IN_REVIEW", "SCHEDULED", "PUBLISHED", "ARCHIVED", "RETRACTED"])
+    .default("DRAFT"),
   isLead: z.boolean().optional().default(false),
   isBreaking: z.boolean().optional().default(false),
   coverImage: z.string().optional().default(""),
   coverCaption: z.string().optional().default(""),
   coverCredit: z.string().optional().default(""),
-  tags: z.array(z.string().trim().min(1).max(40)).max(8).optional().default([]),
+  coverFocalX: z.number().int().min(0).max(100).optional().default(50),
+  coverFocalY: z.number().int().min(0).max(100).optional().default(50),
+  tags: z.array(z.string().trim().min(1).max(40)).max(10).optional().default([]),
   location: z.string().trim().max(80).optional().default("Jakarta"),
   authorId: z.string().optional(),
+  coAuthors: z
+    .array(
+      z.object({
+        accountId: z.string().min(1),
+        role: z.enum(["CO_AUTHOR", "REPORTER", "PHOTOGRAPHER", "FACT_CHECKER"]),
+      }),
+    )
+    .optional(),
   publishedAt: z.string().optional().nullable(),
+  scheduledAt: z.string().optional().nullable(),
+  unpublishAt: z.string().optional().nullable(),
+  isLiveBlog: z.boolean().optional().default(false),
+  liveBlogStatus: z.enum(["LIVE", "ENDED"]).optional().default("LIVE"),
+  keyTakeaways: z.array(z.string().trim().min(1).max(240)).max(5).optional().default([]),
+  audioUrl: z.string().trim().optional().nullable(),
+  audioDurationSec: z.number().int().min(0).optional().nullable(),
+  aiDisclosure: z.string().trim().max(240).optional().nullable(),
+  seoTitle: z.string().trim().max(120).optional().nullable(),
+  seoDescription: z.string().trim().max(260).optional().nullable(),
+  ogImage: z.string().trim().optional().nullable(),
+  canonicalUrl: z.string().trim().max(320).optional().nullable(),
+  noIndex: z.boolean().optional().default(false),
+  headlineVariantB: z.string().trim().max(220).optional().nullable(),
+  isSponsored: z.boolean().optional().default(false),
+  sponsorName: z.string().trim().max(120).optional().nullable(),
+  sponsorUrl: z.string().trim().max(320).optional().nullable(),
+  accessLevel: z.enum(["FREE", "REGISTERED", "SUPPORTER"]).optional().default("FREE"),
+  allowComments: z.boolean().optional().default(true),
+  retractionReason: z.string().trim().max(500).optional().nullable(),
+  changeNote: z.string().trim().max(200).optional(),
 });
-
-const AUTHOR_SELECT = {
-  id: true,
-  name: true,
-  desk: true,
-  jobTitle: true,
-  avatarUrl: true,
-  bio: true,
-} as const;
 
 function sanitizeBlocks(blocks: ArticleBlock[]): ArticleBlock[] {
   return blocks.map((block) => ({
@@ -71,30 +134,53 @@ function sanitizeBlocks(blocks: ArticleBlock[]): ArticleBlock[] {
         ? sanitizeRichHtml(block.content)
         : block.content.trim(),
     url: block.url?.trim() || undefined,
+    secondaryUrl: block.secondaryUrl?.trim() || undefined,
     title: block.title?.trim() || undefined,
     caption: block.caption?.trim() || undefined,
+    secondaryCaption: block.secondaryCaption?.trim() || undefined,
     credit: block.credit?.trim() || undefined,
   }));
 }
 
-function collectMediaUrls(coverImage: string | null | undefined, blocks: ArticleBlock[]): string[] {
-  const urls: string[] = [];
-  if (coverImage) urls.push(coverImage);
-  for (const b of blocks) {
-    if (b.url) urls.push(b.url);
+async function triggerOptionalPublishWebhooks(article: { title: string; slug: string; summary: string; category: string }) {
+  try {
+    const integrations = await getIntegrationSettingsServer(false);
+    if (integrations.webhookPublishUrl) {
+      void fetch(integrations.webhookPublishUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ event: "article.published", article }),
+      }).catch(() => {});
+    }
+    if (integrations.telegramBotToken && integrations.telegramChannelId) {
+      const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://brh.id";
+      const text = `📰 *${article.category}*\n\n${article.title}\n\n${article.summary}\n\n${siteUrl}/berita/${article.slug}`;
+      void fetch(`https://api.telegram.org/bot${integrations.telegramBotToken}/sendMessage`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chat_id: integrations.telegramChannelId,
+          text,
+          parse_mode: "Markdown",
+        }),
+      }).catch(() => {});
+    }
+  } catch {
+    // Never block publishing
   }
-  return urls;
 }
 
 export async function GET(request: NextRequest) {
   if (!hasDatabaseConfig()) {
-    return NextResponse.json({ ok: true, articles: [] });
+    return NextResponse.json({ ok: true, articles: [], total: 0, page: 1, totalPages: 1 });
   }
 
-  const scope = request.nextUrl.searchParams.get("scope") ?? "public";
-  const category = request.nextUrl.searchParams.get("category");
-  const status = request.nextUrl.searchParams.get("status");
-  const q = request.nextUrl.searchParams.get("q")?.trim().toLowerCase();
+  const sp = request.nextUrl.searchParams;
+  const scope = sp.get("scope") ?? "public";
+  const category = sp.get("category") ?? undefined;
+  const status = sp.get("status") ?? undefined;
+  const q = sp.get("q")?.trim() ?? undefined;
+  const trash = sp.get("trash") === "1";
 
   const prisma = getPrisma();
 
@@ -104,67 +190,61 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
     }
 
-    const where: Record<string, unknown> = {};
-    if (status && ["DRAFT", "IN_REVIEW", "PUBLISHED", "ARCHIVED"].includes(status)) {
+    const where: Record<string, unknown> = {
+      deletedAt: trash ? { not: null } : null,
+    };
+    if (
+      status &&
+      ["DRAFT", "IN_REVIEW", "SCHEDULED", "PUBLISHED", "ARCHIVED", "RETRACTED"].includes(status)
+    ) {
       where.status = status;
     }
-    if (category && NEWS_CATEGORIES.includes(category as NewsCategory)) {
+    if (category) {
       where.category = category;
     }
 
     const rows = await prisma.article.findMany({
       where,
       include: {
-        author: { select: AUTHOR_SELECT },
-        reviewedBy: { select: AUTHOR_SELECT },
+        ...ARTICLE_PUBLIC_INCLUDE,
+        lockedBy: { select: { name: true } },
       },
       orderBy: { updatedAt: "desc" },
     });
 
     let articles = rows.map(serializeArticle);
     if (q) {
+      const needle = q.toLowerCase();
       articles = articles.filter(
         (art) =>
-          art.title.toLowerCase().includes(q) ||
-          art.summary.toLowerCase().includes(q) ||
-          art.category.toLowerCase().includes(q) ||
-          art.location.toLowerCase().includes(q) ||
-          (art.author?.name.toLowerCase().includes(q) ?? false),
+          art.title.toLowerCase().includes(needle) ||
+          art.summary.toLowerCase().includes(needle) ||
+          art.category.toLowerCase().includes(needle) ||
+          art.location.toLowerCase().includes(needle) ||
+          (art.author?.name.toLowerCase().includes(needle) ?? false),
       );
     }
 
     return NextResponse.json({ ok: true, articles });
   }
 
-  // Public scope: PUBLISHED only
-  const where: Record<string, unknown> = { status: "PUBLISHED" };
-  if (category && NEWS_CATEGORIES.includes(category as NewsCategory)) {
-    where.category = category;
-  }
-
-  const rows = await prisma.article.findMany({
-    where,
-    include: {
-      author: { select: AUTHOR_SELECT },
-      reviewedBy: { select: AUTHOR_SELECT },
-    },
-    orderBy: [{ publishedAt: "desc" }, { updatedAt: "desc" }],
+  // Public paginated & searchable scope
+  const page = Number(sp.get("page") ?? "1") || 1;
+  const pageSize = Number(sp.get("pageSize") ?? "12") || 12;
+  const result = await getPaginatedArticlesServer({
+    page,
+    pageSize,
+    category,
+    categorySlug: sp.get("categorySlug") ?? undefined,
+    tagSlug: sp.get("tagSlug") ?? undefined,
+    format: sp.get("format") ?? undefined,
+    authorUsername: sp.get("author") ?? undefined,
+    dateFrom: sp.get("dateFrom") ?? undefined,
+    dateTo: sp.get("dateTo") ?? undefined,
+    q,
   });
 
-  let articles = rows.map(serializeArticle);
-  if (q) {
-    articles = articles.filter(
-      (art) =>
-        art.title.toLowerCase().includes(q) ||
-        art.summary.toLowerCase().includes(q) ||
-        art.category.toLowerCase().includes(q) ||
-        art.location.toLowerCase().includes(q) ||
-        art.tags.some((t) => t.toLowerCase().includes(q)) ||
-        (art.author?.name.toLowerCase().includes(q) ?? false),
-    );
-  }
-
-  return NextResponse.json({ ok: true, articles });
+  return NextResponse.json({ ok: true, ...result });
 }
 
 export async function POST(request: Request) {
@@ -177,7 +257,7 @@ export async function POST(request: Request) {
   try {
     body = await request.json();
   } catch {
-    return NextResponse.json({ ok: false, error: "Payload tidak valid." }, { status: 400 });
+    return NextResponse.json({ ok: false, error: "Data naskah tidak valid." }, { status: 400 });
   }
 
   const parsed = saveArticleSchema.safeParse(body);
@@ -191,11 +271,19 @@ export async function POST(request: Request) {
   const data = parsed.data;
   const account = session.account;
   const perms = getPermissions(account);
+  const prisma = getPrisma();
 
-  // Enforce desk/category access restriction
-  if (!canUseCategory(account, data.category)) {
+  // Resolve dynamic category from DB
+  const allCats = await prisma.category.findMany({ where: { active: true } });
+  const catNames = allCats.map((c) => c.name);
+  const matchedCat = allCats.find(
+    (c) => c.name.toLowerCase() === data.category.toLowerCase() || c.slug === slugify(data.category),
+  );
+  const resolvedCategoryName = matchedCat?.name ?? data.category;
+
+  if (!canUseCategory(account, resolvedCategoryName, catNames)) {
     return NextResponse.json(
-      { ok: false, error: `Akun Anda tidak memiliki akses menulis pada rubrik ${data.category}.` },
+      { ok: false, error: `Akun Anda tidak memiliki akses menulis pada rubrik ${resolvedCategoryName}.` },
       { status: 403 },
     );
   }
@@ -203,14 +291,13 @@ export async function POST(request: Request) {
   const cleanBlocks = sanitizeBlocks(data.blocks);
   const derivedPlain = blocksToPlainText(cleanBlocks) || data.content.trim();
 
-  if (data.status !== "DRAFT" && derivedPlain.length < 24 && cleanBlocks.length === 0) {
+  if (data.status !== "DRAFT" && derivedPlain.length < 24 && cleanBlocks.length === 0 && !data.isLiveBlog) {
     return NextResponse.json(
       { ok: false, error: "Tambahkan minimal satu balok isi berita sebelum mengirim atau menerbitkan." },
       { status: 400 },
     );
   }
 
-  const prisma = getPrisma();
   const existing = data.id
     ? await prisma.article.findUnique({ where: { id: data.id } })
     : null;
@@ -233,10 +320,10 @@ export async function POST(request: Request) {
   }
 
   let nextStatus: ArticleStatus = data.status;
-  if (nextStatus === "PUBLISHED" && !perms.canPublish) {
+  if ((nextStatus === "PUBLISHED" || nextStatus === "SCHEDULED") && !perms.canPublish) {
     nextStatus = "IN_REVIEW";
   }
-  if (nextStatus === "ARCHIVED" && !perms.canArchive) {
+  if ((nextStatus === "ARCHIVED" || nextStatus === "RETRACTED") && !perms.canArchive) {
     nextStatus = existing ? (existing.status as ArticleStatus) : "DRAFT";
   }
 
@@ -252,7 +339,6 @@ export async function POST(request: Request) {
     ? data.isBreaking && nextStatus === "PUBLISHED"
     : existing?.isBreaking ?? false;
 
-  // Automatic cover fallback: explicit cover -> first image block -> editorial placeholder
   const firstImageBlockUrl = cleanBlocks.find((b) => b.type === "image" && b.url)?.url;
   const resolvedCoverImage =
     data.coverImage.trim() ||
@@ -265,34 +351,71 @@ export async function POST(request: Request) {
   let parsedPublishedAt: Date | null = existing?.publishedAt ?? null;
   if (data.publishedAt) {
     const candidate = new Date(data.publishedAt);
-    if (!Number.isNaN(candidate.getTime())) {
-      parsedPublishedAt = candidate;
-    }
+    if (!Number.isNaN(candidate.getTime())) parsedPublishedAt = candidate;
   }
   if (nextStatus === "PUBLISHED" && !parsedPublishedAt) {
     parsedPublishedAt = new Date();
   }
 
-  const readMinutes = estimateReadMinutes(derivedPlain || data.summary);
-  const cleanTags = Array.from(new Set(data.tags.map((t) => t.trim()).filter(Boolean))).slice(0, 6);
+  let parsedScheduledAt: Date | null = null;
+  if (data.scheduledAt) {
+    const candidate = new Date(data.scheduledAt);
+    if (!Number.isNaN(candidate.getTime())) parsedScheduledAt = candidate;
+  }
+  if (nextStatus === "SCHEDULED" && !parsedScheduledAt) {
+    return NextResponse.json(
+      { ok: false, error: "Pilih tanggal dan jam tayang untuk menjadwalkan berita." },
+      { status: 400 },
+    );
+  }
 
-  // Unique slug generation for new articles
-  let slug = existing?.slug ?? (slugify(data.title) || `berita-${Date.now()}`);
-  if (!existing) {
+  let parsedUnpublishAt: Date | null = null;
+  if (data.unpublishAt) {
+    const candidate = new Date(data.unpublishAt);
+    if (!Number.isNaN(candidate.getTime())) parsedUnpublishAt = candidate;
+  }
+
+  const readMinutes = estimateReadMinutes(derivedPlain || data.summary);
+  const cleanTags = Array.from(new Set(data.tags.map((t) => t.trim()).filter(Boolean))).slice(0, 8);
+
+  // Slug handling + Automatic 301 Redirect if an existing published article's slug is changed!
+  let slug = existing?.slug ?? (slugify(data.slug || data.title) || `berita-${Date.now()}`);
+  if (existing && data.slug && slugify(data.slug) && slugify(data.slug) !== existing.slug) {
+    const candidate = slugify(data.slug);
+    const conflict = await prisma.article.findUnique({ where: { slug: candidate }, select: { id: true } });
+    if (conflict && conflict.id !== existing.id) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: `Alamat tautan "/berita/${candidate}" sudah dipakai berita lain. Gunakan alamat lain.`,
+        },
+        { status: 409 },
+      );
+    }
+    slug = candidate;
+    if (existing.status === "PUBLISHED") {
+      await prisma.urlRedirect
+        .upsert({
+          where: { fromPath: `/berita/${existing.slug}` },
+          create: {
+            fromPath: `/berita/${existing.slug}`,
+            toPath: `/berita/${slug}`,
+            statusCode: 301,
+            isAutoGenerated: true,
+            note: `Otomatis saat alamat berita "${existing.title.slice(0, 60)}" diubah`,
+          },
+          update: { toPath: `/berita/${slug}` },
+        })
+        .catch(() => {});
+    }
+  } else if (!existing) {
     const baseSlug = slug;
     let suffix = 2;
-    while (
-      await prisma.article.findUnique({
-        where: { slug },
-        select: { id: true },
-      })
-    ) {
-      slug = `${baseSlug}-${suffix}`;
-      suffix += 1;
+    while (await prisma.article.findUnique({ where: { slug }, select: { id: true } })) {
+      slug = `${baseSlug}-${suffix++}`;
     }
   }
 
-  // Clear previous lead/breaking flags if this article takes over
   if (resolvedIsLead) {
     await prisma.article.updateMany({
       where: existing ? { id: { not: existing.id }, isLead: true } : { isLead: true },
@@ -307,63 +430,187 @@ export async function POST(request: Request) {
   }
 
   const savePayload = {
+    slug,
     title: data.title,
     summary: data.summary,
     content: derivedPlain,
     blocksJson: JSON.stringify(cleanBlocks),
-    category: data.category,
-    format: data.format as ArticleFormat,
+    category: resolvedCategoryName,
+    categoryId: matchedCat?.id ?? null,
+    format: (data.isSponsored ? "SPONSORED" : data.format) as ArticleFormat,
     status: nextStatus,
     isLead: resolvedIsLead,
     isBreaking: resolvedIsBreaking,
     coverImage: resolvedCoverImage,
     coverCaption: resolvedCoverCaption,
     coverCredit: resolvedCoverCredit,
+    coverFocalX: data.coverFocalX,
+    coverFocalY: data.coverFocalY,
     tagsJson: JSON.stringify(cleanTags),
     location: data.location || "Jakarta",
     readMinutes,
     authorId: resolvedAuthorId,
-    reviewedById:
-      nextStatus === "PUBLISHED" ? account.id : existing?.reviewedById ?? null,
+    reviewedById: nextStatus === "PUBLISHED" ? account.id : existing?.reviewedById ?? null,
     publishedAt: parsedPublishedAt,
+    scheduledAt: parsedScheduledAt,
+    unpublishAt: parsedUnpublishAt,
+    isLiveBlog: data.isLiveBlog,
+    liveBlogStatus: data.liveBlogStatus,
+    keyTakeawaysJson: JSON.stringify(data.keyTakeaways),
+    audioUrl: data.audioUrl || null,
+    audioDurationSec: data.audioDurationSec ?? null,
+    aiDisclosure: data.aiDisclosure || null,
+    seoTitle: data.seoTitle || null,
+    seoDescription: data.seoDescription || null,
+    ogImage: data.ogImage || null,
+    canonicalUrl: data.canonicalUrl || null,
+    noIndex: data.noIndex,
+    headlineVariantB: data.headlineVariantB || null,
+    isSponsored: data.isSponsored,
+    sponsorName: data.sponsorName || null,
+    sponsorUrl: data.sponsorUrl || null,
+    accessLevel: data.accessLevel,
+    allowComments: data.allowComments,
+    retractionReason: data.retractionReason || null,
+    lockedById: null,
+    lockedAt: null,
   };
 
   let saved;
   if (existing) {
-    const oldBlocks = parseBlocksJson(existing.blocksJson, existing.content);
-    const oldUrls = collectMediaUrls(existing.coverImage, oldBlocks);
-    const newUrls = new Set(collectMediaUrls(resolvedCoverImage, cleanBlocks));
-    const orphanedUrls = oldUrls.filter((u) => !newUrls.has(u));
-
     saved = await prisma.article.update({
       where: { id: existing.id },
       data: savePayload,
       include: {
-        author: { select: AUTHOR_SELECT },
-        reviewedBy: { select: AUTHOR_SELECT },
+        ...ARTICLE_PUBLIC_INCLUDE,
+        lockedBy: { select: { name: true } },
       },
     });
-
-    if (orphanedUrls.length > 0) {
-      void deleteUploadedMediaUrls(orphanedUrls);
-    }
   } else {
     saved = await prisma.article.create({
-      data: {
-        ...savePayload,
-        slug,
-      },
+      data: savePayload,
       include: {
-        author: { select: AUTHOR_SELECT },
-        reviewedBy: { select: AUTHOR_SELECT },
+        ...ARTICLE_PUBLIC_INCLUDE,
+        lockedBy: { select: { name: true } },
       },
     });
   }
 
+  // Sync relational tags
+  await prisma.articleTag.deleteMany({ where: { articleId: saved.id } });
+  for (const tagName of cleanTags) {
+    const tSlug = slugify(tagName);
+    if (!tSlug) continue;
+    const tagRow = await prisma.tag.upsert({
+      where: { slug: tSlug },
+      create: { slug: tSlug, name: tagName },
+      update: {},
+    });
+    await prisma.articleTag
+      .create({ data: { articleId: saved.id, tagId: tagRow.id } })
+      .catch(() => {});
+  }
+
+  // Sync co-authors if provided
+  if (data.coAuthors && perms.canAssignAuthor) {
+    await prisma.articleCoAuthor.deleteMany({ where: { articleId: saved.id } });
+    for (let i = 0; i < data.coAuthors.length; i += 1) {
+      const ca = data.coAuthors[i];
+      await prisma.articleCoAuthor
+        .create({
+          data: {
+            articleId: saved.id,
+            accountId: ca.accountId,
+            role: ca.role,
+            sortOrder: i + 1,
+          },
+        })
+        .catch(() => {});
+    }
+  }
+
+  // Save automatic Revision snapshot
+  const latestRev = await prisma.articleRevision.aggregate({
+    where: { articleId: saved.id },
+    _max: { versionNumber: true },
+  });
+  await prisma.articleRevision
+    .create({
+      data: {
+        articleId: saved.id,
+        editorId: account.id,
+        versionNumber: (latestRev._max.versionNumber ?? 0) + 1,
+        title: saved.title,
+        summary: saved.summary,
+        blocksJson: saved.blocksJson,
+        category: saved.category,
+        status: saved.status,
+        changeNote: data.changeNote || (existing ? "Pembaruan naskah" : "Naskah awal"),
+      },
+    })
+    .catch(() => {});
+
+  // Sync Headline A/B Experiment if variant B provided
+  if (data.headlineVariantB && data.headlineVariantB.trim().length >= 8 && nextStatus === "PUBLISHED") {
+    await prisma.headlineExperiment
+      .upsert({
+        where: { articleId: saved.id },
+        create: {
+          articleId: saved.id,
+          variantA: saved.title,
+          variantB: data.headlineVariantB.trim(),
+          status: "RUNNING",
+        },
+        update: {
+          variantA: saved.title,
+          variantB: data.headlineVariantB.trim(),
+        },
+      })
+      .catch(() => {});
+  }
+
+  // Sync FTS5 search index
+  void syncArticleSearchIndex(saved.id);
+
+  // Trigger optional webhooks/Telegram on newly published article
+  if (nextStatus === "PUBLISHED" && existing?.status !== "PUBLISHED") {
+    void triggerOptionalPublishWebhooks({
+      title: saved.title,
+      slug: saved.slug,
+      summary: saved.summary,
+      category: saved.category,
+    });
+  }
+
+  const { ipAddress } = await getClientMetadata();
+  await recordAuditLog({
+    actorId: account.id,
+    actorName: account.name,
+    action: existing ? "UPDATE_ARTICLE" : "CREATE_ARTICLE",
+    entityType: "Article",
+    entityId: saved.id,
+    summary: `${nextStatus === "PUBLISHED" ? "Menerbitkan" : existing ? "Menyimpan perubahan" : "Membuat"} berita "${saved.title.slice(0, 80)}"`,
+    ipAddress,
+  });
+
+  invalidateCacheTags(
+    [CACHE_TAGS.ARTICLES, CACHE_TAGS.HOMEPAGE, CACHE_TAGS.TAGS, CACHE_TAGS.CATEGORIES],
+    ["/", `/berita/${saved.slug}`, "/indeks", "/cari"],
+  );
+
+  // Refetch with updated coAuthors
+  const finalRow = await prisma.article.findUnique({
+    where: { id: saved.id },
+    include: {
+      ...ARTICLE_PUBLIC_INCLUDE,
+      lockedBy: { select: { name: true } },
+    },
+  });
+
   return NextResponse.json(
     {
       ok: true,
-      article: serializeArticle(saved),
+      article: serializeArticle(finalRow ?? saved),
     },
     { status: existing ? 200 : 201 },
   );

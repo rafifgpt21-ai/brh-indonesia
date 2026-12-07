@@ -514,3 +514,234 @@ export function IconMoreHorizontal(props: IconProps) {
     </SvgIcon>
   );
 }
+
+export function IconHome(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path d="m3 10.5 9-7 9 7" />
+      <path d="M5 9.5V20h14V9.5" />
+    </SvgIcon>
+  );
+}
+
+export function IconLayout(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <rect x="3" y="3" width="18" height="18" rx="2" />
+      <path d="M3 9h18M9 9v12" />
+    </SvgIcon>
+  );
+}
+
+export function IconTag(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path d="M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82Z" />
+      <circle cx="7" cy="7" r="1" fill="currentColor" stroke="none" />
+    </SvgIcon>
+  );
+}
+
+export function IconBookmark(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1Z" />
+    </SvgIcon>
+  );
+}
+
+export function IconGlobe(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M3 12h18M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18" />
+    </SvgIcon>
+  );
+}
+
+export function IconMegaphone(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path d="m3 11 15-6v14L3 13v-2Z" />
+      <path d="M11 15.5 12.5 21" />
+    </SvgIcon>
+  );
+}
+
+export function IconBarChart(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path d="M4 20h16M7 16v-5M12 16V7M17 16v-8" />
+    </SvgIcon>
+  );
+}
+
+export function IconCalendar(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <rect x="3" y="5" width="18" height="16" rx="2" />
+      <path d="M16 3v4M8 3v4M3 10h18" />
+    </SvgIcon>
+  );
+}
+
+export function IconSettings(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+    </SvgIcon>
+  );
+}
+
+export function IconRadio(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <circle cx="12" cy="12" r="2" fill="currentColor" stroke="none" />
+      <path d="M16.24 7.76a6 6 0 0 1 0 8.48M7.76 16.24a6 6 0 0 1 0-8.48" />
+      <path d="M19.07 4.93a10 10 0 0 1 0 14.14M4.93 19.07a10 10 0 0 1 0-14.14" />
+    </SvgIcon>
+  );
+}
+
+export function IconFolder(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z" />
+    </SvgIcon>
+  );
+}
+
+export function IconMail(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <path d="m3 7 9 6 9-6" />
+    </SvgIcon>
+  );
+}
+
+export function IconBell(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+      <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+    </SvgIcon>
+  );
+}
+
+export function IconVolume(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path d="M11 5 6 9H2v6h4l5 4V5Z" />
+      <path d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14" />
+    </SvgIcon>
+  );
+}
+
+export function IconSun(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+    </SvgIcon>
+  );
+}
+
+export function IconMoon(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z" />
+    </SvgIcon>
+  );
+}
+
+export function IconShare(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <circle cx="18" cy="5" r="3" />
+      <circle cx="6" cy="12" r="3" />
+      <circle cx="18" cy="19" r="3" />
+      <path d="m8.59 13.51 6.83 3.98M15.41 6.51l-6.82 3.98" />
+    </SvgIcon>
+  );
+}
+
+export function IconDownload(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+      <path d="m7 10 5 5 5-5M12 15V3" />
+    </SvgIcon>
+  );
+}
+
+export function IconHistory(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+      <path d="M3 3v5h5M12 7v5l3 2" />
+    </SvgIcon>
+  );
+}
+
+export function IconPlay(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path d="m6 4 14 8-14 8V4Z" fill="currentColor" stroke="none" />
+    </SvgIcon>
+  );
+}
+
+export function IconPause(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none" />
+      <rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none" />
+    </SvgIcon>
+  );
+}
+
+export function IconMic(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <rect x="9" y="2" width="6" height="11" rx="3" />
+      <path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8" />
+    </SvgIcon>
+  );
+}
+
+export function IconPrinter(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path d="M6 9V3h12v6" />
+      <rect x="4" y="9" width="16" height="8" rx="2" />
+      <path d="M6 14h12v7H6z" />
+    </SvgIcon>
+  );
+}
+
+export function IconRefresh(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+      <path d="M21 3v6h-6" />
+    </SvgIcon>
+  );
+}
+
+export function IconFlag(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path d="M4 21V4h12l-2 4 2 4H4" />
+    </SvgIcon>
+  );
+}
+
+export function IconWifiOff(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path d="m2 2 20 20M8.5 16.5a5 5 0 0 1 7 0M5 12.85a10 10 0 0 1 5.17-2.69M19 12.85a10 10 0 0 0-2.01-1.68M12 20h.01" />
+    </SvgIcon>
+  );
+}

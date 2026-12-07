@@ -1,4 +1,29 @@
-import type { ArticleBlock, ArticleBlockType } from "./news-types";
+import type {
+  ArticleBlock,
+  ArticleBlockType,
+  ChartDataPoint,
+  GallerySlideItem,
+  TimelineEntryItem,
+} from "./news-types";
+
+export const ALL_BLOCK_TYPES: ArticleBlockType[] = [
+  "text",
+  "image",
+  "quote",
+  "callout",
+  "video",
+  "pdf",
+  "link",
+  "contact",
+  "gallery",
+  "comparison",
+  "chart",
+  "timeline",
+  "social",
+  "audio",
+  "related",
+  "poll",
+];
 
 export function createBlockId(): string {
   return `blk-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -21,6 +46,87 @@ export function createEmptyBlock(type: ArticleBlockType): ArticleBlock {
         content: "",
         title: "",
         caption: "",
+      };
+    case "gallery":
+      return {
+        id: createBlockId(),
+        type: "gallery",
+        title: "Galeri Foto Liputan",
+        content: "",
+        items: [],
+      };
+    case "comparison":
+      return {
+        id: createBlockId(),
+        type: "comparison",
+        title: "Perbandingan Sebelum & Sesudah",
+        content: "",
+        url: "",
+        secondaryUrl: "",
+        caption: "Sebelum",
+        secondaryCaption: "Sesudah",
+        credit: "BRH Indonesia",
+      };
+    case "chart":
+      return {
+        id: createBlockId(),
+        type: "chart",
+        title: "Grafik Data",
+        content: "",
+        caption: "Sumber: Data Redaksi BRH Indonesia",
+        chartType: "bar",
+        chartUnit: "%",
+        chartData: [
+          { label: "2024", value: 45 },
+          { label: "2025", value: 62 },
+          { label: "2026", value: 78 },
+        ],
+      };
+    case "timeline":
+      return {
+        id: createBlockId(),
+        type: "timeline",
+        title: "Linimasa Peristiwa",
+        content: "",
+        timeline: [
+          { date: "Tahap 1", title: "Awal Peristiwa", description: "Ringkasan kronologi pertama." },
+        ],
+      };
+    case "social":
+      return {
+        id: createBlockId(),
+        type: "social",
+        title: "Unggahan Media Sosial",
+        url: "",
+        caption: "",
+        content: "",
+        platform: "x",
+      };
+    case "audio":
+      return {
+        id: createBlockId(),
+        type: "audio",
+        title: "Rekaman Suara / Podcast",
+        url: "",
+        caption: "",
+        credit: "BRH Indonesia",
+        content: "",
+      };
+    case "related":
+      return {
+        id: createBlockId(),
+        type: "related",
+        title: "Baca Juga",
+        content: "",
+        relatedSlugs: [],
+      };
+    case "poll":
+      return {
+        id: createBlockId(),
+        type: "poll",
+        title: "Jajak Pendapat Pembaca",
+        content: "",
+        pollId: "",
       };
     default:
       return {
@@ -96,10 +202,6 @@ function sanitizeHref(raw: string): string | null {
   return null;
 }
 
-/**
- * Strict, lightweight HTML sanitizer for Tiptap-generated rich text.
- * Strips scripts, iframes, event handlers, and non-allowlisted tags/attributes.
- */
 export function sanitizeRichHtml(input: string): string {
   if (!input) return "";
 
@@ -150,9 +252,6 @@ export function sanitizeRichHtml(input: string): string {
   });
 }
 
-/**
- * Converts legacy markdown article body into modular ArticleBlock[].
- */
 export function markdownToBlocks(markdown: string): ArticleBlock[] {
   const chunks = markdown
     .split(/\r?\n\s*\r?\n/)
@@ -216,6 +315,39 @@ export function markdownToBlocks(markdown: string): ArticleBlock[] {
   return blocks;
 }
 
+function parseGalleryItems(raw: unknown): GallerySlideItem[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return raw
+    .filter((i): i is Record<string, unknown> => Boolean(i && typeof i === "object"))
+    .map((i) => ({
+      url: typeof i.url === "string" ? i.url : "",
+      caption: typeof i.caption === "string" ? i.caption : undefined,
+      credit: typeof i.credit === "string" ? i.credit : undefined,
+    }))
+    .filter((i) => i.url.trim().length > 0);
+}
+
+function parseTimelineItems(raw: unknown): TimelineEntryItem[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return raw
+    .filter((i): i is Record<string, unknown> => Boolean(i && typeof i === "object"))
+    .map((i) => ({
+      date: typeof i.date === "string" ? i.date : "",
+      title: typeof i.title === "string" ? i.title : "",
+      description: typeof i.description === "string" ? i.description : "",
+    }));
+}
+
+function parseChartData(raw: unknown): ChartDataPoint[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return raw
+    .filter((i): i is Record<string, unknown> => Boolean(i && typeof i === "object"))
+    .map((i) => ({
+      label: typeof i.label === "string" ? i.label : "",
+      value: typeof i.value === "number" ? i.value : Number(i.value) || 0,
+    }));
+}
+
 export function parseBlocksJson(
   blocksJson: string | null | undefined,
   fallbackMarkdown?: string,
@@ -229,25 +361,47 @@ export function parseBlocksJson(
           .map((item) => ({
             id: typeof item.id === "string" && item.id ? item.id : createBlockId(),
             type: (
-              ["text", "image", "quote", "callout", "video", "pdf", "link", "contact"].includes(
-                String(item.type),
-              )
+              ALL_BLOCK_TYPES.includes(String(item.type) as ArticleBlockType)
                 ? String(item.type)
                 : "text"
             ) as ArticleBlockType,
             content: typeof item.content === "string" ? item.content : "",
             url: typeof item.url === "string" ? item.url : undefined,
+            secondaryUrl: typeof item.secondaryUrl === "string" ? item.secondaryUrl : undefined,
             title: typeof item.title === "string" ? item.title : undefined,
             caption: typeof item.caption === "string" ? item.caption : undefined,
+            secondaryCaption: typeof item.secondaryCaption === "string" ? item.secondaryCaption : undefined,
             credit: typeof item.credit === "string" ? item.credit : undefined,
             tone:
               item.tone === "accent" || item.tone === "info" || item.tone === "neutral"
                 ? item.tone
                 : undefined,
+            focalX: typeof item.focalX === "number" ? item.focalX : undefined,
+            focalY: typeof item.focalY === "number" ? item.focalY : undefined,
+            items: parseGalleryItems(item.items),
+            timeline: parseTimelineItems(item.timeline),
+            chartType:
+              item.chartType === "bar" || item.chartType === "line" || item.chartType === "table"
+                ? item.chartType
+                : undefined,
+            chartUnit: typeof item.chartUnit === "string" ? item.chartUnit : undefined,
+            chartData: parseChartData(item.chartData),
+            relatedSlugs: Array.isArray(item.relatedSlugs)
+              ? item.relatedSlugs.filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+              : undefined,
+            pollId: typeof item.pollId === "string" ? item.pollId : undefined,
+            platform:
+              item.platform === "x" ||
+              item.platform === "instagram" ||
+              item.platform === "tiktok" ||
+              item.platform === "threads" ||
+              item.platform === "other"
+                ? item.platform
+                : undefined,
           }));
       }
     } catch {
-      // Fall through to markdown fallback
+      // Fall through
     }
   }
 
@@ -276,7 +430,29 @@ export function blocksToPlainText(blocks: ArticleBlock[]): string {
       if (heading || body) {
         parts.push([heading, body].filter(Boolean).join("\n"));
       }
-    } else if (block.type === "image" || block.type === "video" || block.type === "pdf" || block.type === "link") {
+    } else if (block.type === "timeline" && block.timeline?.length) {
+      parts.push(
+        block.timeline
+          .map((t) => `${t.date}: ${t.title} — ${t.description}`)
+          .join("\n"),
+      );
+    } else if (block.type === "chart" && block.chartData?.length) {
+      parts.push(
+        [
+          block.title,
+          ...block.chartData.map((d) => `${d.label}: ${d.value}${block.chartUnit ?? ""}`),
+        ]
+          .filter(Boolean)
+          .join("\n"),
+      );
+    } else if (
+      block.type === "image" ||
+      block.type === "video" ||
+      block.type === "pdf" ||
+      block.type === "link" ||
+      block.type === "audio" ||
+      block.type === "comparison"
+    ) {
       const meta = [block.title?.trim(), block.caption?.trim()].filter(Boolean).join(" — ");
       if (meta) parts.push(meta);
     }
@@ -337,11 +513,41 @@ export function getVideoEmbedUrl(rawUrl?: string | null): string | null {
   return null;
 }
 
+export function detectSocialPlatform(rawUrl?: string | null): {
+  platform: "x" | "instagram" | "tiktok" | "threads" | "other";
+  label: string;
+  safeUrl: string | null;
+} {
+  if (!rawUrl) return { platform: "other", label: "Media Sosial", safeUrl: null };
+  try {
+    const u = new URL(rawUrl.trim());
+    if (u.protocol !== "http:" && u.protocol !== "https:") {
+      return { platform: "other", label: "Media Sosial", safeUrl: null };
+    }
+    const host = u.hostname.replace(/^www\./, "").toLowerCase();
+    if (host === "x.com" || host === "twitter.com") {
+      return { platform: "x", label: "Unggahan X (Twitter)", safeUrl: u.toString() };
+    }
+    if (host === "instagram.com" || host.endsWith(".instagram.com")) {
+      return { platform: "instagram", label: "Unggahan Instagram", safeUrl: u.toString() };
+    }
+    if (host === "tiktok.com" || host.endsWith(".tiktok.com")) {
+      return { platform: "tiktok", label: "Video TikTok", safeUrl: u.toString() };
+    }
+    if (host === "threads.net" || host === "threads.com") {
+      return { platform: "threads", label: "Unggahan Threads", safeUrl: u.toString() };
+    }
+    return { platform: "other", label: host, safeUrl: u.toString() };
+  } catch {
+    return { platform: "other", label: "Media Sosial", safeUrl: null };
+  }
+}
+
 export interface ArticleTemplate {
   id: string;
   label: string;
   description: string;
-  format: "STANDARD" | "BRIEF" | "DEEP_DIVE" | "OPINION";
+  format: "STANDARD" | "BRIEF" | "DEEP_DIVE" | "OPINION" | "ANALYSIS" | "SPONSORED";
   blocks: () => ArticleBlock[];
 }
 
@@ -402,7 +608,7 @@ export const ARTICLE_TEMPLATES: ArticleTemplate[] = [
   {
     id: "deep-dive",
     label: "Liputan Mendalam",
-    description: "Teras panjang, kotak fakta kunci, kutipan sorotan, dan tautan sumber data.",
+    description: "Kotak fakta kunci, grafik data, kronologi linimasa, kutipan, dan rujukan.",
     format: "DEEP_DIVE",
     blocks: () => [
       {
@@ -417,6 +623,20 @@ export const ARTICLE_TEMPLATES: ArticleTemplate[] = [
         type: "text",
         content:
           "<p>Buka laporan mendalam dengan adegan atau data kunci yang menggambarkan skala persoalan.</p><h2>Temuan di Lapangan</h2><p>Jabarkan bukti dokumen, wawancara, dan perbandingan data secara runtut.</p>",
+      },
+      {
+        id: createBlockId(),
+        type: "chart",
+        title: "Perbandingan Data Utama",
+        content: "",
+        caption: "Sumber: Penelusuran Data BRH Indonesia",
+        chartType: "bar",
+        chartUnit: "%",
+        chartData: [
+          { label: "2024", value: 42 },
+          { label: "2025", value: 58 },
+          { label: "2026", value: 74 },
+        ],
       },
       {
         id: createBlockId(),

@@ -79,7 +79,15 @@ export function MyAccountView({
   const [desk, setDesk] = useState(account.desk);
   const [jobTitle, setJobTitle] = useState(account.jobTitle);
   const [bio, setBio] = useState(account.bio ?? "");
+  const [ukwLevel, setUkwLevel] = useState(account.ukwLevel ?? "");
+  const [ukwNumber, setUkwNumber] = useState(account.ukwNumber ?? "");
+  const [showInMasthead, setShowInMasthead] = useState(account.showInMasthead ?? true);
   const [avatarUrl, setAvatarUrl] = useState(account.avatarUrl ?? "");
+  const [totpEnabled, setTotpEnabled] = useState(Boolean(account.totpEnabled));
+  const [totpSetup, setTotpSetup] = useState<{ secret: string; otpauthUri: string } | null>(null);
+  const [totpCode, setTotpCode] = useState("");
+  const [totpMsg, setTotpMsg] = useState<string | null>(null);
+  const [totpBusy, setTotpBusy] = useState(false);
   const [avatarUploading, setAvatarUploading] = useState(false);
   const [avatarInfo, setAvatarInfo] = useState<string | null>(null);
   const [profileSaving, setProfileSaving] = useState(false);
@@ -171,6 +179,9 @@ export function MyAccountView({
           jobTitle,
           bio: bio || null,
           avatarUrl: avatarUrl || null,
+          ukwLevel: ukwLevel || null,
+          ukwNumber: ukwNumber || null,
+          showInMasthead,
         }),
       });
       const data = (await res.json()) as {
@@ -473,6 +484,47 @@ export function MyAccountView({
                     />
                   </div>
 
+                  <div className="rdx-grid-2">
+                    <div className="rdx-field">
+                      <label htmlFor="me-ukw-lvl" className="rdx-label">
+                        Tingkat UKW Dewan Pers (Opsional)
+                      </label>
+                      <select
+                        id="me-ukw-lvl"
+                        className="rdx-select"
+                        value={ukwLevel}
+                        onChange={(e) => setUkwLevel(e.target.value)}
+                      >
+                        <option value="">Belum diisi</option>
+                        <option value="Muda">Wartawan Muda</option>
+                        <option value="Madya">Wartawan Madya</option>
+                        <option value="Utama">Wartawan Utama</option>
+                      </select>
+                    </div>
+                    <div className="rdx-field">
+                      <label htmlFor="me-ukw-num" className="rdx-label">
+                        Nomor Sertifikat UKW
+                      </label>
+                      <input
+                        id="me-ukw-num"
+                        type="text"
+                        className="rdx-input"
+                        value={ukwNumber}
+                        onChange={(e) => setUkwNumber(e.target.value)}
+                        placeholder="Opsional"
+                      />
+                    </div>
+                  </div>
+
+                  <label className="rdx-toggle-row" style={{ cursor: "pointer" }}>
+                    <span style={{ fontSize: 13 }}>Tampilkan profil saya di halaman Box Redaksi (/redaksi-kami)</span>
+                    <input
+                      type="checkbox"
+                      checked={showInMasthead}
+                      onChange={(e) => setShowInMasthead(e.target.checked)}
+                    />
+                  </label>
+
                   <div style={{ display: "flex", justifyContent: "flex-end" }}>
                     <button type="submit" className="rdx-btn rdx-btn-primary" disabled={profileSaving}>
                       {profileSaving ? "Menyimpan..." : "Simpan Profil"}
@@ -639,6 +691,114 @@ export function MyAccountView({
                     );
                   })}
                 </div>
+              </div>
+            </section>
+
+            {/* 2FA Authenticator Security */}
+            <section className="rdx-card">
+              <div className="rdx-card-head">
+                <h2 className="rdx-card-title">
+                  <IconShield size={16} />
+                  <span>Verifikasi 2 Langkah (2FA Authenticator)</span>
+                </h2>
+                <span className="rdx-pill" data-tone={totpEnabled ? "success" : "neutral"}>
+                  {totpEnabled ? "Aktif" : "Belum Aktif"}
+                </span>
+              </div>
+              <div className="rdx-card-body">
+                <p className="rdx-hint" style={{ margin: 0 }}>
+                  Lindungi akun redaksi Anda dengan kode 6 digit dari Google Authenticator atau Authy.
+                </p>
+                {totpMsg && <div className="rdx-banner" data-tone="success">{totpMsg}</div>}
+                {totpEnabled ? (
+                  <button
+                    type="button"
+                    className="rdx-btn rdx-btn-danger rdx-btn-sm"
+                    disabled={totpBusy}
+                    onClick={async () => {
+                      setTotpBusy(true);
+                      try {
+                        const res = await fetch("/api/account/totp", { method: "DELETE" });
+                        if (res.ok) {
+                          setTotpEnabled(false);
+                          setTotpSetup(null);
+                          setTotpMsg("Verifikasi 2 langkah dinonaktifkan.");
+                        }
+                      } finally {
+                        setTotpBusy(false);
+                      }
+                    }}
+                  >
+                    Nonaktifkan 2FA
+                  </button>
+                ) : totpSetup ? (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                    <div style={{ padding: 10, background: "var(--st-panel)", borderRadius: 6, fontSize: 12 }}>
+                      Masukkan kunci rahasia ini di aplikasi Google Authenticator / Authy:
+                      <div style={{ fontWeight: 600, fontSize: 14, marginTop: 4, letterSpacing: "0.08em", wordBreak: "break-all" }}>
+                        {totpSetup.secret}
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <input
+                        className="rdx-input tabular"
+                        maxLength={6}
+                        value={totpCode}
+                        onChange={(e) => setTotpCode(e.target.value.replace(/[^\d]/g, "").slice(0, 6))}
+                        placeholder="Masukkan 6 digit kode..."
+                      />
+                      <button
+                        type="button"
+                        className="rdx-btn rdx-btn-primary"
+                        disabled={totpBusy || totpCode.length !== 6}
+                        onClick={async () => {
+                          setTotpBusy(true);
+                          setTotpMsg(null);
+                          try {
+                            const res = await fetch("/api/account/totp", {
+                              method: "PATCH",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({ code: totpCode }),
+                            });
+                            const d = (await res.json()) as { ok?: boolean; error?: string };
+                            if (res.ok && d.ok) {
+                              setTotpEnabled(true);
+                              setTotpSetup(null);
+                              setTotpCode("");
+                              setTotpMsg("Verifikasi 2 langkah berhasil diaktifkan!");
+                            } else {
+                              setTotpMsg(d.error ?? "Kode tidak sesuai.");
+                            }
+                          } finally {
+                            setTotpBusy(false);
+                          }
+                        }}
+                      >
+                        Verifikasi &amp; Aktifkan
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="rdx-btn rdx-btn-raised rdx-btn-sm"
+                    disabled={totpBusy}
+                    onClick={async () => {
+                      setTotpBusy(true);
+                      try {
+                        const res = await fetch("/api/account/totp", { method: "POST" });
+                        const d = (await res.json()) as { ok?: boolean; secret?: string; otpauthUri?: string };
+                        if (res.ok && d.ok && d.secret && d.otpauthUri) {
+                          setTotpSetup({ secret: d.secret, otpauthUri: d.otpauthUri });
+                        }
+                      } finally {
+                        setTotpBusy(false);
+                      }
+                    }}
+                  >
+                    Aktifkan 2FA Sekarang
+                  </button>
+                )}
               </div>
             </section>
 

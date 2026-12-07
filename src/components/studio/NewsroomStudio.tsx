@@ -6,99 +6,215 @@ import { useRouter } from "next/navigation";
 import {
   NEWS_CATEGORIES,
   ROLE_LABELS,
-  STATUS_LABELS,
   type Article,
   type ArticleStatus,
+  type CategoryItem,
   type ContactOption,
   type EditorAccount,
-  type NewsCategory,
 } from "@/lib/news-types";
-import { canEditArticle, getPermissions } from "@/lib/permissions";
-import { formatShortDateWib, getInitials } from "@/lib/format";
+import { getPermissions } from "@/lib/permissions";
+import { getInitials } from "@/lib/format";
 import { BrandWordmark } from "@/components/BrandWordmark";
 import {
   IconAlertCircle,
-  IconArchive,
   IconArrowUpRight,
-  IconCheck,
-  IconCheckCircle,
+  IconCalendar,
   IconChevronDown,
-  IconClose,
   IconFileText,
+  IconHome,
+  IconImage,
   IconInbox,
-  IconLock,
+  IconLayout,
   IconLogOut,
-  IconPen,
-  IconPlus,
+  IconMegaphone,
+  IconMessageCircle,
+  IconRadio,
   IconSearch,
+  IconSettings,
   IconUser,
   IconUsers,
 } from "@/components/Icons";
 import { ArticleComposer } from "./ArticleComposer";
-import { MyAccountView } from "./MyAccountView";
-import { PublishProgressProvider } from "./PublishProgressProvider";
-import { StudioImage } from "./StudioImage";
-import { TeamAccountsView } from "./TeamAccountsView";
-
-type StudioSection =
-  | "all"
-  | "review"
-  | "published"
-  | "mine"
-  | "archived"
-  | "team"
-  | "account";
+import { AudienceHubView } from "./AudienceHubView";
+import { MediaLibraryView } from "./MediaLibraryView";
+import { PortalHubView } from "./PortalHubView";
+import { PublishProgressProvider, usePublishProgress } from "./PublishProgressProvider";
+import { SettingsHubView } from "./SettingsHubView";
+import { StoriesHubView } from "./StoriesHubView";
+import { CommandPalette, StoryPreviewDrawer } from "./StudioPrimitives";
+import { TodayView } from "./TodayView";
+import {
+  getDesktopNavItems,
+  getMobileBottomNavItems,
+  resolveStudioRoute,
+  routeToQueryString,
+  type AdvancedPanelId,
+  type NavSlot,
+  type PortalSubView,
+  type PreferencesSubView,
+  type ReadersSubView,
+  type StudioRoute,
+  type StudioTab,
+} from "./studioNavigation";
 
 interface NewsroomStudioProps {
   initialUser: EditorAccount;
   initialArticles: Article[];
   initialUsers: EditorAccount[];
   initialContacts: ContactOption[];
-  initialEditId?: string;
-  initialSection?: StudioSection;
+  initialCategories: CategoryItem[];
+  initialRoute: StudioRoute;
+  initialWasLegacyAlias?: boolean;
+  initialFallbackNotice?: string;
 }
 
-function statusTone(status: ArticleStatus): "published" | "review" | "archived" | "draft" {
-  switch (status) {
-    case "PUBLISHED":
-      return "published";
-    case "IN_REVIEW":
-      return "review";
-    case "ARCHIVED":
-      return "archived";
-    default:
-      return "draft";
+function renderSlotIcon(icon: NavSlot["icon"], size = 17) {
+  switch (icon) {
+    case "today":
+      return <IconHome size={size} />;
+    case "stories":
+      return <IconFileText size={size} />;
+    case "portal":
+      return <IconLayout size={size} />;
+    case "media":
+      return <IconImage size={size} />;
+    case "readers":
+      return <IconUsers size={size} />;
+    case "agenda":
+      return <IconCalendar size={size} />;
+    case "live":
+      return <IconRadio size={size} />;
+    case "ads":
+      return <IconMegaphone size={size} />;
+    case "inbox":
+      return <IconInbox size={size} />;
+    case "comments":
+      return <IconMessageCircle size={size} />;
+    case "preferences":
+      return <IconSettings size={size} />;
   }
 }
+
+const TAB_TITLES: Record<StudioTab, string> = {
+  today: "Hari Ini",
+  stories: "Naskah",
+  portal: "Portal",
+  media: "Media",
+  readers: "Pembaca",
+  preferences: "Pengaturan",
+};
 
 function StudioInner({
   initialUser,
   initialArticles,
   initialUsers,
   initialContacts,
-  initialEditId,
-  initialSection,
+  initialCategories,
+  initialRoute,
+  initialWasLegacyAlias = false,
+  initialFallbackNotice,
 }: NewsroomStudioProps) {
   const router = useRouter();
+  const { notify } = usePublishProgress();
+
   const [currentUser, setCurrentUser] = useState<EditorAccount>(initialUser);
   const [articles, setArticles] = useState<Article[]>(initialArticles);
   const [users, setUsers] = useState<EditorAccount[]>(initialUsers);
   const [contacts, setContacts] = useState<ContactOption[]>(initialContacts);
+  const [categories, setCategories] = useState<CategoryItem[]>(initialCategories);
 
-  const [section, setSection] = useState<StudioSection>(
-    initialSection ?? (initialUser.mustChangePassword ? "account" : "all"),
+  const [route, setRoute] = useState<StudioRoute>(initialRoute);
+  const [composerOpen, setComposerOpen] = useState<boolean>(Boolean(initialRoute.edit));
+  const [editingId, setEditingId] = useState<string | null>(initialRoute.edit ?? null);
+  const [composerSessionKey, setComposerSessionKey] = useState<string>(
+    initialRoute.edit ? `edit-${initialRoute.edit}` : "session-init",
   );
-  const [composerOpen, setComposerOpen] = useState(Boolean(initialEditId));
-  const [editingId, setEditingId] = useState<string | null>(initialEditId ?? null);
-  const [search, setSearch] = useState("");
-  const [deskFilter, setDeskFilter] = useState<"ALL" | NewsCategory>("ALL");
+  const sessionSeqRef = useRef(1);
+
+  const [cmdOpen, setCmdOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [busyArticleId, setBusyArticleId] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<{ type: "ok" | "error"; text: string } | null>(null);
   const accountDockRef = useRef<HTMLDivElement>(null);
 
   const perms = getPermissions(currentUser);
 
+  const activeCategoryNames = useMemo<string[]>(() => {
+    const active = categories.filter((c) => c.active).map((c) => c.name);
+    return active.length > 0 ? active : [...NEWS_CATEGORIES];
+  }, [categories]);
+
+  const userNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const u of users) map.set(u.id, u.name);
+    return map;
+  }, [users]);
+
+  const composerOpenRef = useRef(composerOpen);
+  useEffect(() => {
+    composerOpenRef.current = composerOpen;
+  }, [composerOpen]);
+
+  const syncUrl = useCallback((nextRoute: StudioRoute, replace = false) => {
+    if (typeof window === "undefined") return;
+    const qs = routeToQueryString(nextRoute);
+    const targetUrl = `/redaksi${qs}`;
+    if (window.location.pathname + window.location.search === targetUrl) return;
+    if (replace) {
+      window.history.replaceState(null, "", targetUrl);
+    } else {
+      window.history.pushState(null, "", targetUrl);
+    }
+  }, []);
+
+  // Normalize legacy ?tab= alias URL cleanly on first load without breaking Back button
+  useEffect(() => {
+    if (initialWasLegacyAlias) {
+      syncUrl(initialRoute, true);
+    }
+    if (initialFallbackNotice) {
+      const t = window.setTimeout(() => {
+        notify({ tone: "neutral", message: initialFallbackNotice });
+      }, 100);
+      return () => window.clearTimeout(t);
+    }
+  }, [initialWasLegacyAlias, initialRoute, initialFallbackNotice, syncUrl, notify]);
+
+  // Listen to browser Back / Forward navigation
+  useEffect(() => {
+    const onPopState = () => {
+      const sp = new URLSearchParams(window.location.search);
+      const record: Record<string, string> = {};
+      sp.forEach((v, k) => {
+        record[k] = v;
+      });
+      const resolved = resolveStudioRoute(record, currentUser);
+      setRoute(resolved.route);
+      if (resolved.route.edit) {
+        setComposerSessionKey(`edit-${resolved.route.edit}`);
+        setEditingId(resolved.route.edit);
+        setComposerOpen(true);
+      } else {
+        setComposerOpen(false);
+        setEditingId(null);
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [currentUser]);
+
+  // Global ⌘K / Ctrl+K Spotlight Command Palette shortcut
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCmdOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  // Account popover click-outside
   useEffect(() => {
     if (!accountMenuOpen) return;
     const onPointerDown = (e: MouseEvent) => {
@@ -116,6 +232,90 @@ function StudioInner({
       document.removeEventListener("keydown", onKeyDown);
     };
   }, [accountMenuOpen]);
+
+  const navigate = useCallback(
+    (next: StudioRoute, options?: { replace?: boolean }) => {
+      const resolved = resolveStudioRoute(
+        {
+          tab: next.tab,
+          view: next.view,
+          status: next.status,
+          scope: next.scope,
+          panel: next.panel,
+          story: next.story,
+          edit: next.edit,
+        },
+        currentUser,
+      );
+      setRoute(resolved.route);
+      if (!resolved.route.edit) {
+        setComposerOpen(false);
+        setEditingId(null);
+      }
+      syncUrl(resolved.route, options?.replace ?? false);
+      if (resolved.fallbackNotice) {
+        notify({ tone: "neutral", message: resolved.fallbackNotice });
+      }
+    },
+    [currentUser, syncUrl, notify],
+  );
+
+  const openPreview = useCallback(
+    (articleId: string) => {
+      const next: StudioRoute = { ...route, story: articleId, edit: undefined };
+      setRoute(next);
+      syncUrl(next, false);
+    },
+    [route, syncUrl],
+  );
+
+  const closePreview = useCallback(() => {
+    const next: StudioRoute = { ...route, story: undefined };
+    setRoute(next);
+    syncUrl(next, true);
+  }, [route, syncUrl]);
+
+  const openPreviewBySlug = useCallback(
+    (slug: string) => {
+      const found = articles.find((a) => a.slug === slug && !a.deletedAt);
+      if (found) {
+        openPreview(found.id);
+      } else {
+        notify({ tone: "neutral", message: "Berita terkait tidak ditemukan di daftar aktif" });
+      }
+    },
+    [articles, openPreview, notify],
+  );
+
+  const openNewComposer = useCallback(() => {
+    const key = `new-${sessionSeqRef.current++}`;
+    setComposerSessionKey(key);
+    setEditingId(null);
+    setComposerOpen(true);
+    const next: StudioRoute = { ...route, story: undefined, edit: undefined };
+    setRoute(next);
+    syncUrl(next, true);
+  }, [route, syncUrl]);
+
+  const openEditComposer = useCallback(
+    (id: string) => {
+      setComposerSessionKey(`edit-${id}`);
+      setEditingId(id);
+      setComposerOpen(true);
+      const next: StudioRoute = { ...route, story: undefined, edit: id };
+      setRoute(next);
+      syncUrl(next, false);
+    },
+    [route, syncUrl],
+  );
+
+  const closeComposer = useCallback(() => {
+    setComposerOpen(false);
+    setEditingId(null);
+    const next: StudioRoute = { ...route, edit: undefined };
+    setRoute(next);
+    syncUrl(next, true);
+  }, [route, syncUrl]);
 
   const refreshCurrentUser = useCallback(async () => {
     try {
@@ -147,6 +347,18 @@ function StudioInner({
     }
   }, []);
 
+  const refreshArticles = useCallback(async () => {
+    try {
+      const res = await fetch("/api/articles?scope=all&trash=1");
+      const data = (await res.json()) as { ok?: boolean; articles?: Article[] };
+      if (data.ok && Array.isArray(data.articles)) {
+        setArticles(data.articles);
+      }
+    } catch {
+      // Ignore
+    }
+  }, []);
+
   const handleLogout = useCallback(async () => {
     try {
       await fetch("/api/auth/logout", { method: "POST" });
@@ -156,152 +368,176 @@ function StudioInner({
     }
   }, [router]);
 
-  const counts = useMemo(() => {
-    return {
-      all: articles.filter((a) => a.status !== "ARCHIVED").length,
-      review: articles.filter((a) => a.status === "IN_REVIEW").length,
-      published: articles.filter((a) => a.status === "PUBLISHED").length,
-      mine: articles.filter((a) => a.authorId === currentUser.id).length,
-      archived: articles.filter((a) => a.status === "ARCHIVED").length,
-      activeAccounts: users.filter((u) => u.active).length,
-    };
-  }, [articles, users, currentUser.id]);
+  const handleQuickStatus = useCallback(
+    async (articleId: string, nextStatus: ArticleStatus) => {
+      setBusyArticleId(articleId);
+      try {
+        const res = await fetch(`/api/articles/${articleId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: nextStatus }),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          error?: string;
+          article?: Article;
+        };
+        if (!res.ok || !data.ok || !data.article) {
+          notify({
+            tone: "danger",
+            message: data.error ?? "Gagal mengubah status naskah.",
+          });
+          return;
+        }
+        const saved = data.article;
+        setArticles((prev) => prev.map((a) => (a.id === saved.id ? saved : a)));
+        notify({
+          tone: "success",
+          message:
+            nextStatus === "PUBLISHED"
+              ? "Berita diterbitkan"
+              : nextStatus === "IN_REVIEW"
+                ? "Diajukan untuk ditinjau"
+                : "Status diperbarui",
+          actionLabel: nextStatus === "PUBLISHED" ? "Lihat" : undefined,
+          href: nextStatus === "PUBLISHED" ? `/berita/${saved.slug}` : undefined,
+        });
+      } catch {
+        notify({ tone: "danger", message: "Koneksi gagal saat memperbarui status." });
+      } finally {
+        setBusyArticleId(null);
+      }
+    },
+    [notify],
+  );
 
-  const visibleArticles = useMemo(() => {
-    const needle = search.trim().toLowerCase();
-    return articles
-      .filter((art) => {
-        if (section === "all" && art.status === "ARCHIVED") return false;
-        if (section === "review" && art.status !== "IN_REVIEW") return false;
-        if (section === "published" && art.status !== "PUBLISHED") return false;
-        if (section === "mine" && art.authorId !== currentUser.id) return false;
-        if (section === "archived" && art.status !== "ARCHIVED") return false;
-        if (deskFilter !== "ALL" && art.category !== deskFilter) return false;
-        if (!needle) return true;
-        const authorName =
-          art.author?.name.toLowerCase() ??
-          users.find((u) => u.id === art.authorId)?.name.toLowerCase() ??
-          "";
-        return (
-          art.title.toLowerCase().includes(needle) ||
-          art.category.toLowerCase().includes(needle) ||
-          art.location.toLowerCase().includes(needle) ||
-          authorName.includes(needle)
-        );
-      })
-      .sort(
-        (a, b) =>
-          new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+  const handleRestoreFromTrash = useCallback(
+    async (articleId: string) => {
+      setBusyArticleId(articleId);
+      try {
+        const res = await fetch(`/api/articles/${articleId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ restoreFromTrash: true }),
+        });
+        const data = (await res.json()) as { ok?: boolean; error?: string; article?: Article };
+        if (!res.ok || !data.ok || !data.article) {
+          notify({ tone: "danger", message: data.error ?? "Gagal memulihkan naskah." });
+          return;
+        }
+        const saved = data.article;
+        setArticles((prev) => prev.map((a) => (a.id === saved.id ? saved : a)));
+        notify({
+          tone: "success",
+          message: "Dipulihkan ke draf",
+          actionLabel: "Buka",
+          onAction: () => openEditComposer(saved.id),
+        });
+      } finally {
+        setBusyArticleId(null);
+      }
+    },
+    [notify, openEditComposer],
+  );
+
+  const handlePermanentDelete = useCallback(
+    async (articleId: string) => {
+      if (!window.confirm("Hapus naskah ini secara permanen? Tindakan ini tidak bisa dibatalkan.")) {
+        return;
+      }
+      setBusyArticleId(articleId);
+      try {
+        const res = await fetch(`/api/articles/${articleId}?permanent=1`, { method: "DELETE" });
+        const data = (await res.json()) as { ok?: boolean; error?: string };
+        if (!res.ok || !data.ok) {
+          notify({ tone: "danger", message: data.error ?? "Gagal menghapus permanen." });
+          return;
+        }
+        setArticles((prev) => prev.filter((a) => a.id !== articleId));
+        notify({ tone: "neutral", message: "Naskah dihapus permanen" });
+      } finally {
+        setBusyArticleId(null);
+      }
+    },
+    [notify],
+  );
+
+  const handleArticleSaved = useCallback(
+    (saved: Article) => {
+      setArticles((prev) => {
+        const exists = prev.some((a) => a.id === saved.id);
+        const cleaned = prev.map((item) => {
+          if (item.id === saved.id) return saved;
+          return {
+            ...item,
+            isLead: saved.isLead ? false : item.isLead,
+            isBreaking: saved.isBreaking ? false : item.isBreaking,
+          };
+        });
+        return exists ? cleaned : [saved, ...cleaned];
+      });
+      // Only sync ?edit= when the composer is still active (never hijack route after background publish!)
+      if (composerOpenRef.current) {
+        setEditingId(saved.id);
+        const next: StudioRoute = { ...route, edit: saved.id };
+        setRoute(next);
+        syncUrl(next, true);
+      }
+    },
+    [route, syncUrl],
+  );
+
+  const handleArticleDeleted = useCallback(
+    (articleId: string) => {
+      setArticles((prev) =>
+        prev.map((a) =>
+          a.id === articleId
+            ? { ...a, deletedAt: new Date().toISOString(), status: "ARCHIVED", isLead: false, isBreaking: false }
+            : a,
+        ),
       );
-  }, [articles, section, deskFilter, search, currentUser.id, users]);
+      closeComposer();
+      notify({
+        tone: "neutral",
+        message: "Dipindahkan ke Sampah",
+        actionLabel: "Pulihkan",
+        onAction: () => void handleRestoreFromTrash(articleId),
+      });
+    },
+    [closeComposer, notify, handleRestoreFromTrash],
+  );
+
+  const navCounts = useMemo(() => {
+    const active = articles.filter((a) => !a.deletedAt);
+    return {
+      review: active.filter((a) => a.status === "IN_REVIEW").length,
+      live: active.filter((a) => a.isLiveBlog && a.liveBlogStatus === "LIVE").length,
+    };
+  }, [articles]);
+
+  const desktopNav = useMemo(
+    () => getDesktopNavItems(currentUser, navCounts),
+    [currentUser, navCounts],
+  );
+
+  const mobileNav = useMemo(
+    () => getMobileBottomNavItems(currentUser, navCounts),
+    [currentUser, navCounts],
+  );
 
   const editingArticle = useMemo<Article | null>(
     () => (editingId ? (articles.find((a) => a.id === editingId) ?? null) : null),
     [articles, editingId],
   );
 
-  const openNewComposer = () => {
-    setEditingId(null);
-    setComposerOpen(true);
-    setFeedback(null);
-  };
-
-  const openEditComposer = (id: string) => {
-    setEditingId(id);
-    setComposerOpen(true);
-    setFeedback(null);
-  };
-
-  const handleQuickStatus = async (articleId: string, nextStatus: ArticleStatus) => {
-    setBusyArticleId(articleId);
-    setFeedback(null);
-    try {
-      const res = await fetch(`/api/articles/${articleId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: nextStatus }),
-      });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        error?: string;
-        article?: Article;
-      };
-      if (!res.ok || !data.ok || !data.article) {
-        setFeedback({ type: "error", text: data.error ?? "Gagal mengubah status naskah." });
-        return;
-      }
-      setArticles((prev) => prev.map((a) => (a.id === data.article!.id ? data.article! : a)));
-      setFeedback({
-        type: "ok",
-        text:
-          nextStatus === "PUBLISHED"
-            ? "Berita diterbitkan ke portal publik."
-            : nextStatus === "IN_REVIEW"
-              ? "Naskah dikirim ke antrean review redaksi."
-              : "Status naskah diperbarui.",
-      });
-    } catch {
-      setFeedback({ type: "error", text: "Koneksi gagal saat mengubah status." });
-    } finally {
-      setBusyArticleId(null);
-    }
-  };
-
-  const handleArticleSaved = useCallback((saved: Article) => {
-    setArticles((prev) => {
-      const exists = prev.some((a) => a.id === saved.id);
-      const cleaned = prev.map((item) => {
-        if (item.id === saved.id) return saved;
-        return {
-          ...item,
-          isLead: saved.isLead ? false : item.isLead,
-          isBreaking: saved.isBreaking ? false : item.isBreaking,
-        };
-      });
-      return exists ? cleaned : [saved, ...cleaned];
-    });
-    setEditingId(saved.id);
-  }, []);
-
-  const handleArticleDeleted = useCallback((articleId: string) => {
-    setArticles((prev) => prev.filter((a) => a.id !== articleId));
-    setComposerOpen(false);
-    setEditingId(null);
-    setFeedback({ type: "ok", text: "Naskah berhasil dihapus." });
-  }, []);
-
-  const sectionTitle: Record<StudioSection, string> = {
-    all: "Semua Naskah",
-    review: "Antrean Review",
-    published: "Terbit",
-    mine: "Naskah Saya",
-    archived: "Arsip",
-    team: "Tim & Akses",
-    account: "Akun Saya",
-  };
-
-  const isArticleSection =
-    section === "all" ||
-    section === "review" ||
-    section === "published" ||
-    section === "mine" ||
-    section === "archived";
-
-  const isMobileNaskahTab =
-    section === "all" ||
-    section === "published" ||
-    section === "mine" ||
-    section === "archived";
-
-  const navigateSection = (target: StudioSection) => {
-    setSection(target);
-    setComposerOpen(false);
-    setFeedback(null);
-  };
+  const previewArticle = useMemo<Article | null>(
+    () => (route.story ? (articles.find((a) => a.id === route.story && !a.deletedAt) ?? null) : null),
+    [articles, route.story],
+  );
 
   return (
     <div className="rdx-shell">
-      {/* Desktop Left Navigation Rail (Shell Layer 1) */}
+      {/* Slim Apple-Clean Desktop Left Rail (5 Main Spaces + Bottom Pengaturan) */}
       <aside className="rdx-sidebar" aria-label="Navigasi ruang redaksi">
         <div className="rdx-sidebar-head">
           <BrandWordmark href="/redaksi" suffix="Redaksi" />
@@ -315,57 +551,56 @@ function StudioInner({
           </Link>
         </div>
 
-        <nav className="rdx-nav rdx-scroll" aria-label="Menu redaksi">
-          <div className="rdx-nav-group-label">Naskah</div>
-          {(
-            [
-              { id: "all", label: "Semua Naskah", count: counts.all, icon: <IconFileText size={16} /> },
-              { id: "review", label: "Antrean Review", count: counts.review, icon: <IconInbox size={16} /> },
-              { id: "published", label: "Terbit", count: counts.published, icon: <IconCheck size={16} /> },
-              { id: "mine", label: "Naskah Saya", count: counts.mine, icon: <IconPen size={16} /> },
-              { id: "archived", label: "Arsip", count: counts.archived, icon: <IconArchive size={16} /> },
-            ] as const
-          ).map((item) => (
+        <div style={{ padding: "10px 10px 4px" }}>
+          <button
+            type="button"
+            className="rdx-cmd-trigger"
+            onClick={() => setCmdOpen(true)}
+            aria-label="Cari dan lompat cepat"
+          >
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+              <IconSearch size={14} />
+              <span>Cari &amp; lompat...</span>
+            </span>
+          </button>
+        </div>
+
+        <nav className="rdx-nav rdx-scroll" aria-label="Ruang utama">
+          {desktopNav.map((item) => (
             <button
               key={item.id}
               type="button"
               className="rdx-nav-item"
-              data-active={!composerOpen && section === item.id ? "true" : undefined}
-              onClick={() => navigateSection(item.id)}
+              data-active={!composerOpen && item.isActive(route) ? "true" : undefined}
+              onClick={() => navigate(item.target)}
             >
               <span className="rdx-nav-left">
-                {item.icon}
+                {renderSlotIcon(item.icon, 16)}
                 <span>{item.label}</span>
               </span>
-              <span className="rdx-nav-count tabular">{item.count}</span>
+              {typeof item.badgeCount === "number" && (
+                <span className="rdx-nav-count tabular">{item.badgeCount}</span>
+              )}
             </button>
           ))}
+        </nav>
 
-          <div className="rdx-divider" style={{ margin: "10px 6px" }} />
-          <div className="rdx-nav-group-label">Redaksi</div>
-
+        {/* Bottom Docked Settings + Calm Account Pill */}
+        <div style={{ padding: "6px 10px 4px", borderTop: "1px solid var(--st-seam)" }}>
           <button
             type="button"
             className="rdx-nav-item"
-            data-active={!composerOpen && section === "team" ? "true" : undefined}
-            onClick={() => navigateSection("team")}
+            data-active={!composerOpen && route.tab === "preferences" ? "true" : undefined}
+            onClick={() =>
+              navigate({
+                tab: "preferences",
+                view: currentUser.mustChangePassword ? "account" : perms.canManageSettings ? "site" : "account",
+              })
+            }
           >
             <span className="rdx-nav-left">
-              <IconUsers size={16} />
-              <span>Tim &amp; Akses</span>
-            </span>
-            <span className="rdx-nav-count tabular">{counts.activeAccounts}</span>
-          </button>
-
-          <button
-            type="button"
-            className="rdx-nav-item"
-            data-active={!composerOpen && section === "account" ? "true" : undefined}
-            onClick={() => navigateSection("account")}
-          >
-            <span className="rdx-nav-left">
-              <IconUser size={16} />
-              <span>Akun Saya</span>
+              <IconSettings size={16} />
+              <span>Pengaturan</span>
             </span>
             {currentUser.mustChangePassword && (
               <span
@@ -375,9 +610,9 @@ function StudioInner({
               />
             )}
           </button>
-        </nav>
+        </div>
 
-        <div className="rdx-account-dock" ref={accountDockRef}>
+        <div className="rdx-account-dock" ref={accountDockRef} style={{ borderTop: 0, paddingTop: 4 }}>
           <div className="rdx-popover-anchor" style={{ width: "100%" }}>
             <button
               type="button"
@@ -415,12 +650,12 @@ function StudioInner({
                   className="rdx-popover-item"
                   onClick={() => {
                     setAccountMenuOpen(false);
-                    navigateSection("account");
+                    navigate({ tab: "preferences", view: "account" });
                   }}
                 >
                   <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
                     <IconUser size={15} />
-                    <span>Profil &amp; Sandi</span>
+                    <span>Akun &amp; Keamanan</span>
                   </span>
                 </button>
                 <Link
@@ -459,34 +694,38 @@ function StudioInner({
       {/* Main Content Stage */}
       {composerOpen ? (
         <ArticleComposer
-          key={editingId ?? "new-article"}
+          key={composerSessionKey}
           article={editingArticle}
           currentUser={currentUser}
           authors={users}
           contacts={contacts}
-          onBack={() => {
-            setComposerOpen(false);
-            setEditingId(null);
-          }}
+          availableCategories={activeCategoryNames}
+          onBack={closeComposer}
           onSaved={handleArticleSaved}
           onDeleted={handleArticleDeleted}
         />
       ) : (
         <div className="rdx-main">
-          {/* Top App Bar (Shell Layer 1) */}
+          {/* Calm Top App Bar */}
           <header className="rdx-topbar">
             <div className="rdx-topbar-left">
               <span className="rdx-mobile-only">
                 <BrandWordmark href="/redaksi" compact />
               </span>
               <span className="rdx-topbar-sep rdx-mobile-only" aria-hidden="true" />
-              <h1 className="rdx-view-title">{sectionTitle[section]}</h1>
-              {isArticleSection && (
-                <span className="rdx-view-count tabular">{visibleArticles.length}</span>
-              )}
+              <h1 className="rdx-view-title">{TAB_TITLES[route.tab]}</h1>
             </div>
 
             <div className="rdx-topbar-right">
+              <button
+                type="button"
+                className="rdx-btn rdx-btn-ghost rdx-btn-icon rdx-mobile-only"
+                onClick={() => setCmdOpen(true)}
+                aria-label="Cari dan lompat cepat"
+              >
+                <IconSearch size={16} />
+              </button>
+
               <Link
                 href="/"
                 className="rdx-btn rdx-btn-ghost rdx-btn-sm rdx-desktop-only"
@@ -495,41 +734,155 @@ function StudioInner({
                 <IconArrowUpRight size={14} />
               </Link>
 
-              <Link
-                href="/"
+              <button
+                type="button"
                 className="rdx-btn rdx-btn-ghost rdx-btn-icon rdx-mobile-only"
-                title="Buka portal publik"
-                aria-label="Buka portal publik"
+                onClick={() => navigate({ tab: "preferences", view: "account" })}
+                aria-label="Akun dan pengaturan"
+                style={{ padding: 0 }}
               >
-                <IconArrowUpRight size={16} />
-              </Link>
-
-              {isArticleSection && (
-                <button
-                  type="button"
-                  className="rdx-btn rdx-btn-primary rdx-desktop-only"
-                  onClick={openNewComposer}
-                >
-                  <IconPlus size={15} />
-                  <span>Tulis Berita</span>
-                </button>
-              )}
+                <span className="rdx-avatar" style={{ width: 28, height: 28, fontSize: 11 }}>
+                  {currentUser.avatarUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={currentUser.avatarUrl} alt={currentUser.name} />
+                  ) : (
+                    getInitials(currentUser.name)
+                  )}
+                </span>
+              </button>
             </div>
           </header>
 
-          {section === "team" ? (
-            <TeamAccountsView
+          {currentUser.mustChangePassword && route.tab !== "preferences" && (
+            <div
+              className="rdx-banner"
+              data-tone="warning"
+              role="alert"
+              style={{ borderRadius: 0, borderLeft: 0, borderRight: 0, borderTop: 0 }}
+            >
+              <IconAlertCircle size={15} />
+              <span style={{ flex: 1 }}>
+                Kata sandi sementara masih aktif. Segera ganti di Pengaturan → Akun.
+              </span>
+              <button
+                type="button"
+                className="rdx-btn rdx-btn-raised rdx-btn-xs"
+                onClick={() => navigate({ tab: "preferences", view: "account" })}
+              >
+                Ganti Sandi
+              </button>
+            </div>
+          )}
+
+          {/* Active Workspace */}
+          {route.tab === "today" && (
+            <TodayView
+              currentUser={currentUser}
+              articles={articles}
+              users={users}
+              categories={categories}
+              activeView={route.view === "agenda" ? "agenda" : "today"}
+              busyArticleId={busyArticleId}
+              onChangeView={(view) =>
+                navigate({ tab: "today", view: view === "agenda" ? "agenda" : undefined })
+              }
+              onNewArticle={openNewComposer}
+              onPreviewArticle={openPreview}
+              onEditArticle={openEditComposer}
+              onQuickStatus={(id, status) => void handleQuickStatus(id, status)}
+              onNavigate={(target) => navigate(target)}
+              onOpenAssignmentArticle={async (articleId, createdArticle) => {
+                if (createdArticle) {
+                  setArticles((prev) => {
+                    const exists = prev.some((a) => a.id === createdArticle.id);
+                    return exists
+                      ? prev.map((a) => (a.id === createdArticle.id ? createdArticle : a))
+                      : [createdArticle, ...prev];
+                  });
+                } else {
+                  await refreshArticles();
+                }
+                openEditComposer(articleId);
+              }}
+            />
+          )}
+
+          {route.tab === "stories" && (
+            <StoriesHubView
+              currentUser={currentUser}
+              articles={articles}
+              users={users}
+              categories={categories}
+              activeView={route.view === "live" ? "live" : "list"}
+              statusFilter={route.status ?? "all"}
+              scope={route.scope ?? "all"}
+              busyArticleId={busyArticleId}
+              onChangeView={(view) =>
+                navigate(
+                  view === "live"
+                    ? { tab: "stories", view: "live" }
+                    : { tab: "stories", status: route.status ?? "all", scope: route.scope },
+                )
+              }
+              onChangeFilter={(status, scope) =>
+                navigate({ tab: "stories", status, scope: scope === "mine" ? "mine" : undefined })
+              }
+              onNewArticle={openNewComposer}
+              onPreviewArticle={openPreview}
+              onEditArticle={openEditComposer}
+              onQuickStatus={(id, status) => void handleQuickStatus(id, status)}
+              onRestoreFromTrash={(id) => void handleRestoreFromTrash(id)}
+              onPermanentDelete={(id) => void handlePermanentDelete(id)}
+              onArticleCreated={handleArticleSaved}
+            />
+          )}
+
+          {route.tab === "portal" && (
+            <PortalHubView
+              currentUser={currentUser}
+              articles={articles}
+              users={users}
+              categories={categories}
+              activeView={(route.view as PortalSubView | undefined) ?? "home"}
+              onChangeView={(view) => navigate({ tab: "portal", view })}
+              onCategoriesChange={setCategories}
+              onPreviewArticle={openPreview}
+            />
+          )}
+
+          {route.tab === "media" && perms.canUploadMedia && (
+            <MediaLibraryView onPreviewArticle={openPreview} />
+          )}
+
+          {route.tab === "readers" && (
+            <AudienceHubView
+              currentUser={currentUser}
+              articles={articles}
+              activeView={(route.view as ReadersSubView | undefined) ?? "stats"}
+              onChangeView={(view) => navigate({ tab: "readers", view })}
+              onPreviewArticle={openPreview}
+              onPreviewArticleBySlug={openPreviewBySlug}
+              onOpenAgenda={() => navigate({ tab: "today", view: "agenda" })}
+            />
+          )}
+
+          {route.tab === "preferences" && (
+            <SettingsHubView
               currentUser={currentUser}
               users={users}
+              articles={articles}
+              categories={categories}
+              activeView={(route.view as PreferencesSubView | undefined) ?? "account"}
+              activePanel={route.panel}
+              onChangeView={(view, panel?: AdvancedPanelId) =>
+                navigate({ tab: "preferences", view, panel })
+              }
               onUsersChange={(next) => {
                 setUsers(next);
                 void refreshContacts();
               }}
+              onCategoriesChange={setCategories}
               onRefreshCurrentUser={refreshCurrentUser}
-            />
-          ) : section === "account" ? (
-            <MyAccountView
-              account={currentUser}
               onAccountUpdated={(updated) => {
                 setCurrentUser(updated);
                 setUsers((prev) =>
@@ -538,453 +891,63 @@ function StudioInner({
                 void refreshContacts();
               }}
               onLogout={handleLogout}
+              onOpenPortalPages={() => navigate({ tab: "portal", view: "pages" })}
             />
-          ) : (
-            <div className="rdx-hub-pane rdx-scroll">
-              {/* Mobile Horizontal Status Strip (when browsing Naskah hub) */}
-              {isMobileNaskahTab && (
-                <div className="rdx-mobile-status-strip" role="tablist" aria-label="Filter naskah">
-                  {(
-                    [
-                      { id: "all", label: "Semua", count: counts.all },
-                      { id: "published", label: "Terbit", count: counts.published },
-                      { id: "mine", label: "Naskah Saya", count: counts.mine },
-                      { id: "archived", label: "Arsip", count: counts.archived },
-                    ] as const
-                  ).map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={section === tab.id}
-                      className="rdx-mobile-pill-tab"
-                      data-active={section === tab.id ? "true" : undefined}
-                      onClick={() => navigateSection(tab.id)}
-                    >
-                      <span>{tab.label}</span>
-                      <span className="tabular" style={{ opacity: 0.72 }}>
-                        {tab.count}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {/* Filter Bar (Panel Layer 2) */}
-              <div className="rdx-filter-bar">
-                <div className="rdx-filter-controls">
-                  <div className="rdx-search rdx-filter-search">
-                    <span className="rdx-search-icon">
-                      <IconSearch size={15} />
-                    </span>
-                    <input
-                      type="search"
-                      className="rdx-input"
-                      value={search}
-                      onChange={(e) => setSearch(e.target.value)}
-                      placeholder="Cari judul, rubrik, kota, atau penulis..."
-                      aria-label="Cari naskah"
-                    />
-                    {search && (
-                      <button
-                        type="button"
-                        className="rdx-btn rdx-btn-ghost rdx-btn-icon rdx-btn-xs rdx-search-clear"
-                        onClick={() => setSearch("")}
-                        aria-label="Hapus pencarian"
-                      >
-                        <IconClose size={13} />
-                      </button>
-                    )}
-                  </div>
-
-                  <select
-                    className="rdx-select rdx-filter-select"
-                    aria-label="Filter rubrik"
-                    value={deskFilter}
-                    onChange={(e) =>
-                      setDeskFilter(e.target.value as "ALL" | NewsCategory)
-                    }
-                  >
-                    <option value="ALL">Semua Rubrik</option>
-                    {NEWS_CATEGORIES.map((cat) => (
-                      <option key={cat} value={cat}>
-                        {cat}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              {/* Scrollable Hub Workspace */}
-              <div className="rdx-hub-scroll rdx-scroll">
-                {currentUser.mustChangePassword && (
-                  <div className="rdx-banner" data-tone="warning" role="alert">
-                    <IconAlertCircle size={15} />
-                    <span style={{ flex: 1 }}>
-                      Kata sandi sementara masih aktif. Segera ganti di menu Akun Saya.
-                    </span>
-                    <button
-                      type="button"
-                      className="rdx-btn rdx-btn-raised rdx-btn-sm"
-                      onClick={() => navigateSection("account")}
-                    >
-                      Ganti Sandi
-                    </button>
-                  </div>
-                )}
-
-                {feedback && (
-                  <div
-                    className="rdx-banner"
-                    data-tone={feedback.type === "error" ? "danger" : "success"}
-                    role={feedback.type === "error" ? "alert" : "status"}
-                  >
-                    {feedback.type === "error" ? (
-                      <IconAlertCircle size={15} />
-                    ) : (
-                      <IconCheckCircle size={15} />
-                    )}
-                    <span style={{ flex: 1 }}>{feedback.text}</span>
-                    <button
-                      type="button"
-                      className="rdx-btn rdx-btn-ghost rdx-btn-icon rdx-btn-xs"
-                      onClick={() => setFeedback(null)}
-                      aria-label="Tutup"
-                    >
-                      <IconClose size={13} />
-                    </button>
-                  </div>
-                )}
-
-                {visibleArticles.length === 0 ? (
-                  <div className="rdx-empty-box">
-                    <p>Belum ada naskah di bagian ini.</p>
-                    <button
-                      type="button"
-                      className="rdx-btn rdx-btn-primary"
-                      onClick={openNewComposer}
-                    >
-                      <IconPlus size={15} />
-                      <span>Tulis Berita</span>
-                    </button>
-                  </div>
-                ) : (
-                  <>
-                    {/* Desktop Crisp Paper Table Sheet */}
-                    <div className="rdx-sheet-table">
-                      <table className="rdx-table">
-                        <thead>
-                          <tr>
-                            <th>Naskah</th>
-                            <th>Status</th>
-                            <th>Diperbarui</th>
-                            <th style={{ textAlign: "right" }}>Aksi</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {visibleArticles.map((art) => {
-                            const authorName =
-                              art.author?.name ??
-                              users.find((u) => u.id === art.authorId)?.name ??
-                              "Redaksi";
-                            const editable = canEditArticle(currentUser, art);
-                            const isBusy = busyArticleId === art.id;
-                            return (
-                              <tr key={art.id}>
-                                <td style={{ maxWidth: 540 }}>
-                                  <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                                    <div className="rdx-row-thumb">
-                                      <StudioImage
-                                        src={art.coverImage}
-                                        alt={art.title}
-                                        compact
-                                      />
-                                    </div>
-                                    <div style={{ minWidth: 0 }}>
-                                      <button
-                                        type="button"
-                                        className="rdx-row-title"
-                                        onClick={() => openEditComposer(art.id)}
-                                      >
-                                        {art.title}
-                                      </button>
-                                      <div className="rdx-row-meta">
-                                        <span>{art.category}</span>
-                                        <span aria-hidden="true">·</span>
-                                        <span>{authorName}</span>
-                                        <span aria-hidden="true">·</span>
-                                        <span className="tabular">{art.blocks.length || 1} balok</span>
-                                        {art.isLead && (
-                                          <>
-                                            <span aria-hidden="true">·</span>
-                                            <span className="rdx-row-flag">Headline</span>
-                                          </>
-                                        )}
-                                        {art.isBreaking && (
-                                          <>
-                                            <span aria-hidden="true">·</span>
-                                            <span className="rdx-row-flag">Kilas</span>
-                                          </>
-                                        )}
-                                      </div>
-                                    </div>
-                                  </div>
-                                </td>
-
-                                <td>
-                                  <span
-                                    className="rdx-status"
-                                    data-tone={statusTone(art.status)}
-                                  >
-                                    <span className="rdx-dot" aria-hidden="true" />
-                                    <span>{STATUS_LABELS[art.status]}</span>
-                                  </span>
-                                </td>
-
-                                <td
-                                  className="tabular"
-                                  style={{
-                                    whiteSpace: "nowrap",
-                                    color: "var(--st-text-muted)",
-                                    fontSize: 12,
-                                  }}
-                                >
-                                  {formatShortDateWib(art.updatedAt)}
-                                </td>
-
-                                <td>
-                                  <div className="rdx-row-actions">
-                                    {perms.canPublish && art.status === "IN_REVIEW" && (
-                                      <button
-                                        type="button"
-                                        className="rdx-btn rdx-btn-raised rdx-btn-sm"
-                                        disabled={isBusy}
-                                        onClick={() => void handleQuickStatus(art.id, "PUBLISHED")}
-                                      >
-                                        Terbitkan
-                                      </button>
-                                    )}
-
-                                    {!perms.canPublish &&
-                                      art.status === "DRAFT" &&
-                                      art.authorId === currentUser.id && (
-                                        <button
-                                          type="button"
-                                          className="rdx-btn rdx-btn-raised rdx-btn-sm"
-                                          disabled={isBusy}
-                                          onClick={() => void handleQuickStatus(art.id, "IN_REVIEW")}
-                                        >
-                                          Kirim Review
-                                        </button>
-                                      )}
-
-                                    <button
-                                      type="button"
-                                      className="rdx-btn rdx-btn-ghost rdx-btn-sm"
-                                      onClick={() => openEditComposer(art.id)}
-                                    >
-                                      {editable ? (
-                                        <span>Sunting</span>
-                                      ) : (
-                                        <>
-                                          <IconLock size={13} />
-                                          <span>Lihat</span>
-                                        </>
-                                      )}
-                                    </button>
-
-                                    {art.status === "PUBLISHED" && (
-                                      <Link
-                                        href={`/berita/${art.slug}`}
-                                        className="rdx-btn rdx-btn-ghost rdx-btn-icon rdx-btn-sm"
-                                        title="Buka di portal"
-                                        aria-label={`Buka ${art.title} di portal`}
-                                      >
-                                        <IconArrowUpRight size={15} />
-                                      </Link>
-                                    )}
-                                  </div>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-
-                    {/* Dedicated Mobile Touch-First Cards */}
-                    <div className="rdx-mobile-cards">
-                      {visibleArticles.map((art) => {
-                        const authorName =
-                          art.author?.name ??
-                          users.find((u) => u.id === art.authorId)?.name ??
-                          "Redaksi";
-                        const editable = canEditArticle(currentUser, art);
-                        const isBusy = busyArticleId === art.id;
-                        return (
-                          <article key={art.id} className="rdx-mobile-card">
-                            <div
-                              className="rdx-mobile-article-top"
-                              onClick={() => openEditComposer(art.id)}
-                              role="button"
-                              tabIndex={0}
-                              onKeyDown={(e) => {
-                                if (e.key === "Enter" || e.key === " ") {
-                                  e.preventDefault();
-                                  openEditComposer(art.id);
-                                }
-                              }}
-                            >
-                              <div className="rdx-mobile-thumb">
-                                <StudioImage
-                                  src={art.coverImage}
-                                  alt={art.title}
-                                  compact
-                                />
-                              </div>
-                              <div style={{ minWidth: 0, flex: 1 }}>
-                                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                                  <span className="rdx-manuscript-desk" style={{ fontSize: 11 }}>
-                                    {art.category}
-                                  </span>
-                                  <span
-                                    className="rdx-status"
-                                    data-tone={statusTone(art.status)}
-                                  >
-                                    <span className="rdx-dot" />
-                                    <span>{STATUS_LABELS[art.status]}</span>
-                                  </span>
-                                </div>
-                                <h3 className="rdx-mobile-card-title">{art.title}</h3>
-                                <div className="rdx-row-meta" style={{ marginTop: 4 }}>
-                                  <span>{authorName}</span>
-                                  <span>·</span>
-                                  <span className="tabular">{formatShortDateWib(art.updatedAt)}</span>
-                                </div>
-                              </div>
-                            </div>
-
-                            <div className="rdx-mobile-card-foot">
-                              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                                <button
-                                  type="button"
-                                  className="rdx-btn rdx-btn-raised rdx-btn-sm"
-                                  onClick={() => openEditComposer(art.id)}
-                                >
-                                  {editable ? "Sunting" : "Lihat"}
-                                </button>
-                                {perms.canPublish && art.status === "IN_REVIEW" && (
-                                  <button
-                                    type="button"
-                                    className="rdx-btn rdx-btn-primary rdx-btn-sm"
-                                    disabled={isBusy}
-                                    onClick={() => void handleQuickStatus(art.id, "PUBLISHED")}
-                                  >
-                                    Terbitkan
-                                  </button>
-                                )}
-                                {!perms.canPublish &&
-                                  art.status === "DRAFT" &&
-                                  art.authorId === currentUser.id && (
-                                    <button
-                                      type="button"
-                                      className="rdx-btn rdx-btn-raised rdx-btn-sm"
-                                      disabled={isBusy}
-                                      onClick={() => void handleQuickStatus(art.id, "IN_REVIEW")}
-                                    >
-                                      Kirim Review
-                                    </button>
-                                  )}
-                              </div>
-
-                              {art.status === "PUBLISHED" && (
-                                <Link
-                                  href={`/berita/${art.slug}`}
-                                  className="rdx-btn rdx-btn-ghost rdx-btn-sm"
-                                >
-                                  <span>Portal</span>
-                                  <IconArrowUpRight size={14} />
-                                </Link>
-                              )}
-                            </div>
-                          </article>
-                        );
-                      })}
-                    </div>
-                  </>
-                )}
-              </div>
-            </div>
           )}
 
-          {/* Dedicated Mobile Thumb-Zone Bottom Navigation Bar */}
-          <nav className="rdx-mobile-bottom-nav" aria-label="Navigasi utama ponsel">
-            <button
-              type="button"
-              className="rdx-bnav-item"
-              data-active={isMobileNaskahTab ? "true" : undefined}
-              onClick={() => navigateSection("all")}
-            >
-              <IconFileText size={18} />
-              <span>Naskah</span>
-            </button>
-
-            <button
-              type="button"
-              className="rdx-bnav-item"
-              data-active={section === "review" ? "true" : undefined}
-              onClick={() => navigateSection("review")}
-            >
-              <IconInbox size={18} />
-              <span>Review</span>
-              {counts.review > 0 && (
-                <span className="rdx-bnav-badge tabular">{counts.review}</span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              className="rdx-bnav-create"
-              onClick={openNewComposer}
-              aria-label="Tulis berita baru"
-            >
-              <IconPlus size={16} />
-              <span>Tulis</span>
-            </button>
-
-            <button
-              type="button"
-              className="rdx-bnav-item"
-              data-active={section === "team" ? "true" : undefined}
-              onClick={() => navigateSection("team")}
-            >
-              <IconUsers size={18} />
-              <span>Tim</span>
-            </button>
-
-            <button
-              type="button"
-              className="rdx-bnav-item"
-              data-active={section === "account" ? "true" : undefined}
-              onClick={() => navigateSection("account")}
-            >
-              <IconUser size={18} />
-              <span>Akun</span>
-              {currentUser.mustChangePassword && (
-                <span
-                  className="rdx-dot"
-                  style={{
-                    position: "absolute",
-                    top: 6,
-                    right: "calc(50% - 14px)",
-                    background: "var(--st-warning)",
-                  }}
-                />
-              )}
-            </button>
+          {/* Clean Role-Tailored 5-Slot Mobile Bottom Dock (ZERO 14-Tile Drawer!) */}
+          <nav
+            className="rdx-mobile-bottom-nav"
+            aria-label="Navigasi utama ponsel"
+            style={{ gridTemplateColumns: `repeat(${mobileNav.length}, minmax(0, 1fr))` }}
+          >
+            {mobileNav.map((slot) => (
+              <button
+                key={slot.id}
+                type="button"
+                className="rdx-bnav-item"
+                data-active={slot.isActive(route) ? "true" : undefined}
+                onClick={() => navigate(slot.target)}
+              >
+                {renderSlotIcon(slot.icon, 18)}
+                <span>{slot.label}</span>
+                {typeof slot.badgeCount === "number" && (
+                  <span className="rdx-bnav-badge tabular">{slot.badgeCount}</span>
+                )}
+              </button>
+            ))}
           </nav>
         </div>
       )}
+
+      {/* Unified Slide-Over Story Preview Drawer */}
+      <StoryPreviewDrawer
+        article={previewArticle}
+        currentUser={currentUser}
+        suppressEscape={cmdOpen}
+        authorName={
+          previewArticle
+            ? (previewArticle.author?.name ?? userNameMap.get(previewArticle.authorId) ?? "Redaksi")
+            : "Redaksi"
+        }
+        busy={previewArticle ? busyArticleId === previewArticle.id : false}
+        onClose={closePreview}
+        onEdit={openEditComposer}
+        onQuickStatus={(id, status) => void handleQuickStatus(id, status)}
+      />
+
+      {/* ⌘K Spotlight Command Palette */}
+      <CommandPalette
+        open={cmdOpen}
+        currentUser={currentUser}
+        articles={articles}
+        categories={categories}
+        counts={navCounts}
+        onClose={() => setCmdOpen(false)}
+        onNavigate={(target) => navigate(target)}
+        onNewArticle={openNewComposer}
+        onPreviewArticle={openPreview}
+      />
     </div>
   );
 }

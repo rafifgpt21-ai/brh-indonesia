@@ -1,0 +1,409 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { compressImage, formatFileSize } from "@/lib/image-compression";
+import type { MediaAssetItem } from "@/lib/news-types";
+import { IconClose, IconSearch, IconTrash, IconUpload } from "@/components/Icons";
+import { StudioSheet } from "./StudioPrimitives";
+
+interface MediaLibraryViewProps {
+  pickerMode?: boolean;
+  onSelectAsset?: (asset: MediaAssetItem) => void;
+  onClosePicker?: () => void;
+  onPreviewArticle?: (articleId: string) => void;
+}
+
+export function MediaLibraryView({
+  pickerMode = false,
+  onSelectAsset,
+  onClosePicker,
+  onPreviewArticle,
+}: MediaLibraryViewProps) {
+  const [assets, setAssets] = useState<MediaAssetItem[]>([]);
+  const [selected, setSelected] = useState<MediaAssetItem | null>(null);
+  const [search, setSearch] = useState("");
+  const [kindFilter, setKindFilter] = useState("");
+  const [uploading, setUploading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState<{ type: "ok" | "error"; text: string } | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  // Editable metadata for selected asset
+  const [altText, setAltText] = useState("");
+  const [caption, setCaption] = useState("");
+  const [credit, setCredit] = useState("");
+  const [folder, setFolder] = useState("Umum");
+  const [licenseType, setLicenseType] = useState<MediaAssetItem["licenseType"]>("ORIGINAL");
+  const [licenseExpiresAt, setLicenseExpiresAt] = useState("");
+  const [focalX, setFocalX] = useState(50);
+  const [focalY, setFocalY] = useState(50);
+
+  const loadAssets = useCallback(async () => {
+    const params = new URLSearchParams();
+    if (search.trim()) params.set("q", search.trim());
+    if (kindFilter) params.set("kind", kindFilter);
+    const res = await fetch(`/api/media/assets?${params.toString()}`);
+    const data = (await res.json()) as { ok?: boolean; assets?: MediaAssetItem[] };
+    if (data.ok && Array.isArray(data.assets)) {
+      setAssets(data.assets);
+    }
+  }, [search, kindFilter]);
+
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      void loadAssets();
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, [loadAssets]);
+
+  const pickItem = (item: MediaAssetItem) => {
+    setSelected(item);
+    setAltText(item.altText);
+    setCaption(item.caption);
+    setCredit(item.credit);
+    setFolder(item.folder);
+    setLicenseType(item.licenseType);
+    setLicenseExpiresAt(item.licenseExpiresAt ? item.licenseExpiresAt.slice(0, 10) : "");
+    setFocalX(item.focalX);
+    setFocalY(item.focalY);
+    setMsg(null);
+  };
+
+  const handleUploadFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setUploading(true);
+    setMsg(null);
+    let okCount = 0;
+    let firstErr: string | null = null;
+    try {
+      for (const rawFile of Array.from(files)) {
+        let uploadFile = rawFile;
+        let kind: "image" | "pdf" | "audio" = "image";
+        if (rawFile.type === "application/pdf") {
+          kind = "pdf";
+        } else if (rawFile.type.startsWith("audio/")) {
+          kind = "audio";
+        } else if (rawFile.type.startsWith("image/")) {
+          const compressed = await compressImage(rawFile, "content");
+          uploadFile = compressed.file;
+        }
+        const fd = new FormData();
+        fd.append("file", uploadFile);
+        fd.append("kind", kind);
+        fd.append("folder", "Umum");
+        const res = await fetch("/api/media/upload", { method: "POST", body: fd });
+        const data = (await res.json()) as { ok?: boolean; error?: string };
+        if (!res.ok || !data.ok) {
+          if (!firstErr) firstErr = data.error ?? `Gagal mengunggah ${rawFile.name}`;
+        } else {
+          okCount += 1;
+        }
+      }
+      await loadAssets();
+      if (firstErr) {
+        setMsg({
+          type: "error",
+          text: okCount > 0 ? `${okCount} berkas terunggah; sebagian gagal: ${firstErr}` : firstErr,
+        });
+      } else if (okCount > 0) {
+        setMsg({ type: "ok", text: `${okCount} berkas diunggah ke Galeri Media.` });
+      }
+    } finally {
+      setUploading(false);
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  };
+
+  const handleFocalClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = Math.min(100, Math.max(0, Math.round(((e.clientX - rect.left) / rect.width) * 100)));
+    const y = Math.min(100, Math.max(0, Math.round(((e.clientY - rect.top) / rect.height) * 100)));
+    setFocalX(x);
+    setFocalY(y);
+  };
+
+  const saveMetadata = async () => {
+    if (!selected) return;
+    setSaving(true);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/media/assets", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: selected.id,
+          focalX,
+          focalY,
+          altText,
+          caption,
+          credit,
+          folder,
+          licenseType,
+          licenseExpiresAt: licenseExpiresAt || null,
+        }),
+      });
+      const data = (await res.json()) as { ok?: boolean; asset?: MediaAssetItem; error?: string };
+      if (!res.ok || !data.ok || !data.asset) {
+        setMsg({ type: "error", text: data.error ?? "Gagal menyimpan detail media." });
+        return;
+      }
+      setAssets((prev) => prev.map((a) => (a.id === data.asset!.id ? { ...a, ...data.asset! } : a)));
+      setSelected((prev) => (prev ? { ...prev, ...data.asset! } : null));
+      setMsg({ type: "ok", text: "Detail & titik fokus foto disimpan." });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const deleteAsset = async (asset: MediaAssetItem, force = false) => {
+    const res = await fetch(
+      `/api/media/assets?id=${encodeURIComponent(asset.id)}${force ? "&force=1" : ""}`,
+      { method: "DELETE" },
+    );
+    const data = (await res.json()) as { ok?: boolean; error?: string; inUse?: boolean };
+    if (!res.ok || !data.ok) {
+      setMsg({ type: "error", text: data.error ?? "Gagal menghapus media." });
+      return;
+    }
+    setAssets((prev) => prev.filter((a) => a.id !== asset.id));
+    if (selected?.id === asset.id) setSelected(null);
+    setMsg({ type: "ok", text: "Berkas media dihapus." });
+  };
+
+  return (
+    <div className="rdx-os-pane rdx-scroll">
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", justifyContent: "space-between" }}>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, flex: 1 }}>
+          <div className="rdx-search" style={{ flex: "1 1 200px", maxWidth: 360 }}>
+            <span className="rdx-search-icon"><IconSearch size={14} /></span>
+            <input
+              type="search"
+              className="rdx-input"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Cari nama foto, kredit, keterangan..."
+            />
+          </div>
+          <select className="rdx-select" value={kindFilter} onChange={(e) => setKindFilter(e.target.value)}>
+            <option value="">Semua Tipe</option>
+            <option value="cover">Foto Sampul</option>
+            <option value="image">Foto Isi</option>
+            <option value="pdf">Dokumen PDF</option>
+            <option value="audio">Audio</option>
+          </select>
+        </div>
+
+        <div style={{ display: "flex", gap: 8 }}>
+          <input
+            ref={fileRef}
+            type="file"
+            multiple
+            accept="image/*,application/pdf,audio/*"
+            style={{ display: "none" }}
+            onChange={(e) => void handleUploadFiles(e.target.files)}
+          />
+          <button type="button" className="rdx-btn rdx-btn-primary" disabled={uploading} onClick={() => fileRef.current?.click()}>
+            <IconUpload size={14} />
+            <span>{uploading ? "Mengunggah..." : "Unggah Media"}</span>
+          </button>
+          {pickerMode && onClosePicker && (
+            <button type="button" className="rdx-btn rdx-btn-ghost rdx-btn-icon" onClick={onClosePicker} aria-label="Tutup">
+              <IconClose size={16} />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {msg && (
+        <div className="rdx-banner" data-tone={msg.type === "error" ? "danger" : "success"}>
+          <span style={{ flex: 1 }}>{msg.text}</span>
+          <button type="button" className="rdx-btn rdx-btn-ghost rdx-btn-xs" onClick={() => setMsg(null)}>Tutup</button>
+        </div>
+      )}
+
+      <div className="rdx-media-grid">
+        {assets.map((asset) => {
+          const isImg = asset.mimeType.startsWith("image/");
+          return (
+            <button
+              key={asset.id}
+              type="button"
+              className="rdx-media-tile"
+              data-selected={selected?.id === asset.id ? "true" : undefined}
+              onClick={() => pickItem(asset)}
+            >
+              <div className="rdx-media-thumb">
+                {isImg ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={asset.url}
+                    alt={asset.altText || asset.originalName}
+                    style={{ objectPosition: `${asset.focalX}% ${asset.focalY}%` }}
+                    loading="lazy"
+                  />
+                ) : (
+                  <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 600, fontSize: 12, color: "var(--st-text-muted)" }}>
+                    {asset.kind.toUpperCase()}
+                  </div>
+                )}
+              </div>
+              <div style={{ padding: "8px 10px" }}>
+                <div style={{ fontSize: 12, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {asset.caption || asset.originalName}
+                </div>
+                <div style={{ fontSize: 11, color: "var(--st-text-muted)" }}>
+                  {asset.folder} · Dipakai {asset.usageCount ?? 0}x
+                </div>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      <StudioSheet
+        open={selected !== null}
+        onClose={() => setSelected(null)}
+        title="Detail & Titik Fokus Media"
+        subtitle={selected ? `${selected.originalName} · ${formatFileSize(selected.sizeBytes)}` : undefined}
+        width="md"
+        footer={
+          selected ? (
+            <>
+              <button
+                type="button"
+                className="rdx-btn rdx-btn-danger-ghost"
+                style={{ marginRight: "auto" }}
+                onClick={() => void deleteAsset(selected, false)}
+              >
+                <IconTrash size={14} />
+                <span>Hapus</span>
+              </button>
+              <button
+                type="button"
+                className={pickerMode ? "rdx-btn rdx-btn-raised" : "rdx-btn rdx-btn-primary"}
+                disabled={saving}
+                onClick={() => void saveMetadata()}
+              >
+                {saving ? "Menyimpan..." : "Simpan Detail"}
+              </button>
+              {pickerMode && onSelectAsset && (
+                <button
+                  type="button"
+                  className="rdx-btn rdx-btn-primary"
+                  onClick={() => onSelectAsset({ ...selected, focalX, focalY, caption, credit, altText })}
+                >
+                  Pakai Media Ini
+                </button>
+              )}
+            </>
+          ) : undefined
+        }
+      >
+        {selected && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            {selected.mimeType.startsWith("image/") && (
+              <>
+                <div style={{ fontSize: 12, color: "var(--st-text-muted)" }}>
+                  Ketuk bagian terpenting foto (mis. wajah narasumber) agar tidak terpotong di HP:
+                </div>
+                <div className="rdx-focal-stage" onClick={handleFocalClick}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={selected.url} alt={selected.altText} />
+                  <span className="rdx-focal-dot" style={{ left: `${focalX}%`, top: `${focalY}%` }} />
+                </div>
+                <div style={{ fontSize: 11, color: "var(--st-text-muted)" }} className="tabular">
+                  Titik Fokus: X {focalX}% · Y {focalY}%
+                </div>
+              </>
+            )}
+
+            {!pickerMode && (selected.usedInArticles?.length ?? 0) > 0 && (
+              <div className="rdx-inset-box" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                <span style={{ fontSize: 12, fontWeight: 600 }}>
+                  Dipakai di {selected.usageCount ?? selected.usedInArticles?.length} berita
+                </span>
+                {selected.usedInArticles?.map((art) => (
+                  <button
+                    key={art.id}
+                    type="button"
+                    className="rdx-btn rdx-btn-ghost rdx-btn-sm"
+                    style={{ justifyContent: "space-between", width: "100%", height: "auto", padding: "6px 8px", textAlign: "left" }}
+                    onClick={() => onPreviewArticle?.(art.id)}
+                  >
+                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {art.title}
+                    </span>
+                    <span className="rdx-hint" style={{ flexShrink: 0 }}>{art.category}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <label className="rdx-field">
+              <span className="rdx-label">Keterangan Foto (Caption)</span>
+              <input className="rdx-input" value={caption} onChange={(e) => setCaption(e.target.value)} />
+            </label>
+            <label className="rdx-field">
+              <span className="rdx-label">Teks Alt (Aksesibilitas &amp; Google Image)</span>
+              <input className="rdx-input" value={altText} onChange={(e) => setAltText(e.target.value)} />
+            </label>
+            <div className="rdx-os-grid-2">
+              <label className="rdx-field">
+                <span className="rdx-label">Kredit / Fotografer</span>
+                <input className="rdx-input" value={credit} onChange={(e) => setCredit(e.target.value)} />
+              </label>
+              <label className="rdx-field">
+                <span className="rdx-label">Folder / Rubrik</span>
+                <input className="rdx-input" value={folder} onChange={(e) => setFolder(e.target.value)} />
+              </label>
+            </div>
+            <div className="rdx-os-grid-2">
+              <label className="rdx-field">
+                <span className="rdx-label">Sumber Lisensi</span>
+                <select className="rdx-select" value={licenseType} onChange={(e) => setLicenseType(e.target.value as MediaAssetItem["licenseType"])}>
+                  <option value="ORIGINAL">Milik Redaksi BRH</option>
+                  <option value="AGENCY">Agensi Berita</option>
+                  <option value="CONTRIBUTOR">Kontributor</option>
+                  <option value="PUBLIC_DOMAIN">Domain Publik / CC</option>
+                </select>
+              </label>
+              <label className="rdx-field">
+                <span className="rdx-label">Masa Berlaku Lisensi</span>
+                <input type="date" className="rdx-input" value={licenseExpiresAt} onChange={(e) => setLicenseExpiresAt(e.target.value)} />
+              </label>
+            </div>
+          </div>
+        )}
+      </StudioSheet>
+    </div>
+  );
+}
+
+export function MediaPickerModal({
+  open,
+  onSelect,
+  onClose,
+}: {
+  open: boolean;
+  onSelect: (asset: MediaAssetItem) => void;
+  onClose: () => void;
+}) {
+  if (!open) return null;
+  return (
+    <div className="rdx-modal-backdrop" role="dialog" aria-modal="true" aria-label="Pilih dari Galeri Media" onClick={onClose}>
+      <div
+        className="rdx-modal"
+        style={{ maxWidth: 960, width: "96vw", height: "85dvh", display: "flex", flexDirection: "column" }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="rdx-modal-head">
+          <strong>Pilih Foto / Berkas dari Galeri Media</strong>
+          <button type="button" className="rdx-btn rdx-btn-ghost rdx-btn-icon rdx-btn-sm" onClick={onClose}>
+            <IconClose size={15} />
+          </button>
+        </div>
+        <MediaLibraryView pickerMode onSelectAsset={onSelect} onClosePicker={onClose} />
+      </div>
+    </div>
+  );
+}

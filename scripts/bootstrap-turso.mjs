@@ -29,6 +29,16 @@ async function hashPassword(plain) {
   return `scrypt$16384$8$1$${salt}$${Buffer.from(derived).toString("hex")}`;
 }
 
+function slugify(input) {
+  return String(input || "")
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^\w\s-]/g, "")
+    .trim()
+    .replace(/[\s_-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
 function escapeHtml(value) {
   return value
     .replace(/&/g, "&amp;")
@@ -97,6 +107,202 @@ function markdownToBlocks(markdown, prefix) {
   flushHtml();
   return blocks;
 }
+
+const DEFAULT_CATEGORIES = [
+  { id: "cat-nasional", slug: "nasional", name: "Nasional", description: "Berita kebijakan publik, pemerintahan, hukum, dan peristiwa utama tingkat nasional.", accentColor: "#bf091c", sortOrder: 1 },
+  { id: "cat-ekonomi", slug: "ekonomi", name: "Ekonomi", description: "Perkembangan bisnis, pasar keuangan, UMKM, logistik, dan kebijakan fiskal.", accentColor: "#0f766e", sortOrder: 2 },
+  { id: "cat-teknologi", slug: "teknologi", name: "Teknologi", description: "Inovasi digital, kecerdasan buatan, keamanan siber, dan ekosistem teknologi.", accentColor: "#1d4ed8", sortOrder: 3 },
+  { id: "cat-kota-daerah", slug: "kota-daerah", name: "Kota & Daerah", description: "Liputan daerah, tata kota, transportasi publik, dan layanan warga di seluruh Indonesia.", accentColor: "#b45309", sortOrder: 4 },
+  { id: "cat-global", slug: "global", name: "Global", description: "Dinamika kawasan ASEAN, geopolitik dunia, dan ekonomi internasional.", accentColor: "#4338ca", sortOrder: 5 },
+  { id: "cat-investigasi", slug: "investigasi", name: "Investigasi", description: "Liputan mendalam berbasis data lapangan, dokumen resmi, dan penelusuran panjang.", accentColor: "#991b1b", sortOrder: 6 },
+  { id: "cat-opini", slug: "opini", name: "Opini", description: "Esai, kolom pakar, dan sudut pandang redaksi mengenai isu strategis publik.", accentColor: "#334155", sortOrder: 7 },
+];
+
+const DEFAULT_LOCATIONS = [
+  { name: "Jakarta", province: "DKI Jakarta", sortOrder: 1 },
+  { name: "Surabaya", province: "Jawa Timur", sortOrder: 2 },
+  { name: "Bandung", province: "Jawa Barat", sortOrder: 3 },
+  { name: "Semarang", province: "Jawa Tengah", sortOrder: 4 },
+  { name: "Yogyakarta", province: "DI Yogyakarta", sortOrder: 5 },
+  { name: "Medan", province: "Sumatera Utara", sortOrder: 6 },
+  { name: "Makassar", province: "Sulawesi Selatan", sortOrder: 7 },
+  { name: "Denpasar", province: "Bali", sortOrder: 8 },
+  { name: "Batam", province: "Kepulauan Riau", sortOrder: 9 },
+  { name: "Nusantara", province: "Kalimantan Timur", sortOrder: 10 },
+  { name: "Purwakarta", province: "Jawa Barat", sortOrder: 11 },
+  { name: "Singapura", province: "Internasional", sortOrder: 12 },
+];
+
+const DEFAULT_STATIC_PAGES = [
+  {
+    id: "pg-tentang",
+    slug: "tentang",
+    title: "Tentang BRH Indonesia",
+    summary: "Mengenal visi jurnalisme independen, standar verifikasi, dan layanan informasi publik BRH Indonesia.",
+    contentHtml: `<p><strong>BRH Indonesia</strong> adalah portal berita digital independen yang menghadirkan liputan faktual, berimbang, dan terverifikasi mengenai kebijakan publik, ekonomi, teknologi, kota & daerah, global, serta laporan investigasi mendalam.</p><h2>Prinsip Jurnalisme Kami</h2><ul><li><strong>Verifikasi di atas kecepatan:</strong> Setiap laporan melewati pemeriksaan fakta dan meja redaksi sebelum tayang.</li><li><strong>Independen & transparan:</strong> Pemisahan tegas antara konten redaksi, opini, dan konten bersponsor/advertorial.</li><li><strong>Terbuka terhadap koreksi:</strong> Kami melayani Hak Jawab dan Hak Koreksi secara gratis dan cepat sesuai UU Pers.</li></ul>`,
+    isSystem: 1,
+    showInFooter: 1,
+  },
+  {
+    id: "pg-pedoman-media-siber",
+    slug: "pedoman-media-siber",
+    title: "Pedoman Pemberitaan Media Siber",
+    summary: "Pedoman operasional pemberitaan BRH Indonesia mengacu pada Peraturan Dewan Pers Nomor 1/Peraturan-DP/III/2012.",
+    contentHtml: `<p>Kemerdekaan berpendapat, kemerdekaan berekspresi, dan kemerdekaan pers adalah hak asasi manusia yang dilindungi Pancasila, Undang-Undang Dasar 1945, dan Deklarasi Universal Hak Asasi Manusia PBB. BRH Indonesia tunduk dan berpedoman penuh pada <strong>Undang-Undang Nomor 40 Tahun 1999 tentang Pers</strong> serta <strong>Pedoman Pemberitaan Media Siber Dewan Pers</strong>.</p><h2>1. Verifikasi dan Keberimbangan Berita</h2><p>Pada prinsipnya setiap berita wajib melalui verifikasi. Berita yang dapat merugikan pihak lain memerlukan verifikasi pada berita yang sama untuk memenuhi prinsip akurasi dan keberimbangan.</p><h2>2. Ralat, Koreksi, dan Hak Jawab</h2><p>Ralat, koreksi, dan hak jawab merujuk pada UU Pers, Kode Etik Jurnalistik, dan Pedoman Hak Jawab Dewan Pers. Ralat, koreksi, dan/atau hak jawab wajib ditautkan (<em>hyperlink</em>) pada berita yang diralat, dikoreksi, atau yang diberi hak jawab disertai waktu pemuatan tanpa dipungut biaya.</p><h2>3. Pencabutan Berita</h2><p>Berita yang sudah dipublikasikan tidak dapat dicabut karena alasan penyensoran dari pihak luar redaksi, kecuali terkait masalah SARA, kesusilaan, masa depan anak, pengalaman traumatik korban, atau pertimbangan khusus lain yang ditetapkan Dewan Pers. Pencabutan berita wajib disertai alasan pencabutan dan diumumkan kepada publik.</p><h2>4. Iklan & Konten Bersponsor</h2><p>BRH Indonesia membedakan secara tegas antara produk berita dan iklan/advertorial dengan penandaan eksplisit pada setiap konten komersial.</p>`,
+    isSystem: 1,
+    showInFooter: 1,
+  },
+  {
+    id: "pg-kode-etik",
+    slug: "kode-etik",
+    title: "Kode Etik Jurnalistik & Kebijakan AI",
+    summary: "Standar etika wartawan BRH Indonesia, perlindungan narasumber, dan aturan transparansi penggunaan teknologi AI.",
+    contentHtml: `<p>Seluruh wartawan, redaktur, dan kontributor BRH Indonesia wajib mematuhi <strong>Kode Etik Jurnalistik (KEJ)</strong> yang ditetapkan Dewan Pers.</p><h2>Komitmen Etika Utama</h2><ul><li>Menghasilkan berita yang akurat, berimbang, dan tidak beritikad buruk.</li><li>Selalu menguji informasi, memberitakan secara berimbang, tidak mencampurkan fakta dan opini yang menghakimi, serta menerapkan asas praduga tak bersalah.</li><li>Tidak menerima suap dan menolak segala bentuk intervensi komersial terhadap independensi redaksi.</li><li>Melindungi identitas korban kejahatan susila dan anak di bawah umur yang menjadi pelaku maupun korban.</li></ul><h2>Transparansi Penggunaan AI</h2><p>Teknologi kecerdasan buatan (AI) di Ruang Redaksi BRH Indonesia hanya digunakan sebagai alat bantu administratif (seperti transkripsi wawancara, pengecekan ejaan, dan usulan ringkasan) di bawah pengawasan penuh editor manusia. BRH Indonesia tidak menerbitkan berita otomatis tanpa verifikasi jurnalis dan mencantumkan label transparansi apabila AI digunakan dalam penyusunan elemen tertentu.</p>`,
+    isSystem: 1,
+    showInFooter: 1,
+  },
+  {
+    id: "pg-info-iklan",
+    slug: "info-iklan",
+    title: "Info Iklan & Kerja Sama Media",
+    summary: "Pilihan slot iklan banner berstandar nyaman, konten advertorial transparan, dan kerja sama liputan bersama BRH Indonesia.",
+    contentHtml: `<p>BRH Indonesia menawarkan ruang penayangan iklan digital yang bersih, terukur, dan menjaga kenyamanan pembaca tanpa pop-up mengganggu.</p><h2>Pilihan Kerja Sama</h2><ul><li><strong>Banner Display (Desktop & Mobile):</strong> Penempatan strategis di puncak halaman, rail samping, dan sisipan dalam artikel dengan laporan tayang & klik transparan.</li><li><strong>Konten Bersponsor (Advertorial):</strong> Artikel informasi mitra yang disusun profesional dengan label <em>Advertorial</em> resmi.</li><li><strong>Sponsor Liputan Khusus & Buletin:</strong> Dukungan untuk seri liputan tematik atau buletin harian.</li></ul><p>Hubungi tim bisnis kami melalui formulir di halaman <a href="/kirim-laporan">Kontak & Pengajuan</a> atau email resmi yang tertera pada <a href="/redaksi-kami">Box Redaksi</a>.</p>`,
+    isSystem: 1,
+    showInFooter: 1,
+  },
+  {
+    id: "pg-kebijakan-privasi",
+    slug: "kebijakan-privasi",
+    title: "Kebijakan Privasi",
+    summary: "Penjelasan mengenai pengumpulan, penggunaan, dan perlindungan data pribadi pembaca BRH Indonesia.",
+    contentHtml: `<p>BRH Indonesia menghormati privasi pembaca dan mematuhi ketentuan perlindungan data pribadi yang berlaku di Indonesia (UU PDP).</p><h2>Data yang Kami Kumpulkan</h2><ul><li><strong>Tanpa akun:</strong> Preferensi tampilan (ukuran teks, mode baca) dan daftar baca tersimpan disimpan secara lokal di perangkat Anda.</li><li><strong>Dengan akun / buletin / formulir:</strong> Nama dan alamat email yang Anda berikan secara sukarela hanya digunakan untuk layanan yang Anda pilih (buletin, sinkronisasi simpanan, atau tindak lanjut Hak Jawab).</li><li><strong>Analitik agregat:</strong> Kami mengukur statistik pembacaan secara agregat untuk meningkatkan kualitas berita tanpa menjual data pribadi Anda kepada pihak ketiga.</li></ul>`,
+    isSystem: 1,
+    showInFooter: 1,
+  },
+  {
+    id: "pg-syarat-ketentuan",
+    slug: "syarat-ketentuan",
+    title: "Syarat & Ketentuan",
+    summary: "Ketentuan penggunaan layanan, hak cipta konten, dan aturan partisipasi pembaca pada portal BRH Indonesia.",
+    contentHtml: `<p>Dengan mengakses situs BRH Indonesia, Anda menyetujui ketentuan penggunaan layanan berikut.</p><h2>Hak Cipta Konten</h2><p>Seluruh teks, foto, video, dan grafis karya redaksi BRH Indonesia dilindungi Undang-Undang Hak Cipta. Pengutipan sebagian materi untuk kepentingan jurnalistik atau edukasi wajib mencantumkan sumber <strong>BRH Indonesia</strong> beserta tautan aktif ke halaman asli.</p><h2>Partisipasi Pembaca</h2><p>Pembaca yang mengirim komentar, laporan warga, atau pengajuan hak jawab bertanggung jawab penuh atas kebenaran informasi yang dikirimkan dan dilarang memuat ujaran kebencian, fitnah, atau pelanggaran privasi.</p>`,
+    isSystem: 1,
+    showInFooter: 1,
+  },
+];
+
+const DEFAULT_AD_SLOTS = [
+  { id: "slot-header-top", code: "HEADER_TOP", name: "Banner Atas Beranda", placement: "HEADER_TOP", afterParagraph: 0, enabledDesktop: 1, enabledMobile: 1, active: 0 },
+  { id: "slot-sidebar-rail", code: "SIDEBAR_RAIL", name: "Rail Samping Beranda", placement: "SIDEBAR_RAIL", afterParagraph: 0, enabledDesktop: 1, enabledMobile: 0, active: 0 },
+  { id: "slot-in-article", code: "IN_ARTICLE", name: "Sisipan Dalam Artikel", placement: "IN_ARTICLE", afterParagraph: 3, enabledDesktop: 1, enabledMobile: 1, active: 0 },
+  { id: "slot-article-bottom", code: "ARTICLE_BOTTOM", name: "Bawah Artikel", placement: "ARTICLE_BOTTOM", afterParagraph: 0, enabledDesktop: 1, enabledMobile: 1, active: 0 },
+  { id: "slot-index-native", code: "INDEX_NATIVE", name: "Kartu Sponsor Indeks", placement: "INDEX_NATIVE", afterParagraph: 4, enabledDesktop: 1, enabledMobile: 1, active: 0 },
+];
+
+const DEFAULT_SITE_SETTINGS = [
+  {
+    key: "brand",
+    group: "general",
+    valueJson: JSON.stringify({
+      siteName: "BRH Indonesia",
+      tagline: "Jurnalisme Independen & Terverifikasi",
+      logoUrl: "",
+      logoDarkUrl: "",
+      faviconUrl: "",
+      accentColor: "#bf091c",
+      timezone: "WIB",
+      footerNote: "BRH Indonesia · Jurnalisme Independen",
+    }),
+  },
+  {
+    key: "company",
+    group: "company",
+    valueJson: JSON.stringify({
+      legalEntity: "PT Berita Rakyat Harapan Indonesia",
+      address: "Jl. Kebon Sirih Raya No. 42, Jakarta Pusat 10340, Indonesia",
+      phone: "+62 21 5000 1234",
+      whatsapp: "6281100000000",
+      editorialEmail: "redaksi@brh.id",
+      complaintsEmail: "hakjawab@brh.id",
+      advertisingEmail: "iklan@brh.id",
+      dewanPersStatus: "Dalam Proses / Terdaftar Standar Media Siber Dewan Pers",
+      dewanPersCertUrl: "",
+      socialX: "",
+      socialInstagram: "",
+      socialFacebook: "",
+      socialYoutube: "",
+      socialTiktok: "",
+      socialTelegram: "",
+      socialWhatsappChannel: "",
+    }),
+  },
+  {
+    key: "seo",
+    group: "seo",
+    valueJson: JSON.stringify({
+      titleTemplate: "%s — BRH Indonesia",
+      defaultTitle: "BRH Indonesia — Portal Berita Independen & Terverifikasi",
+      defaultDescription: "Portal berita nasional independen BRH Indonesia: kebijakan publik, ekonomi, teknologi, kota & daerah, global, dan investigasi mendalam.",
+      defaultOgImage: "/api/media/placeholders/jakarta-transit.jpg",
+      siteUrl: "https://brh.id",
+      googleVerification: "",
+      bingVerification: "",
+      allowSearchIndexing: true,
+      allowAiCrawlers: false,
+      customRobotsRules: "",
+    }),
+  },
+  {
+    key: "features",
+    group: "features",
+    valueJson: JSON.stringify({
+      readerThemeToggle: true,
+      audioTts: true,
+      commentsEnabled: true,
+      commentsAutoApprove: false,
+      reactionsEnabled: true,
+      readerAccountsEnabled: true,
+      newsletterEnabled: true,
+      webPushEnabled: true,
+      adsEnabled: false,
+      supporterEnabled: false,
+      supporterTitle: "Dukung Jurnalisme Independen BRH Indonesia",
+      supporterDescription: "Kontribusi pembaca membantu kami menjaga liputan mendalam bebas tekanan dan iklan berlebihan.",
+      supporterPaymentUrl: "",
+      aiCopilotEnabled: true,
+      maintenanceMode: false,
+      maintenanceMessage: "Portal BRH Indonesia sedang melakukan pembaruan sistem singkat. Kami akan segera kembali.",
+    }),
+  },
+  {
+    key: "integrations",
+    group: "integrations",
+    isSecret: 1,
+    valueJson: JSON.stringify({
+      ga4MeasurementId: "",
+      plausibleDomain: "",
+      adsensePublisherId: "",
+      resendApiKey: "",
+      newsletterFromEmail: "buletin@brh.id",
+      telegramBotToken: "",
+      telegramChannelId: "",
+      webhookPublishUrl: "",
+      aiProvider: "builtin",
+      aiApiKey: "",
+      aiModel: "gemini-2.5-flash",
+      vapidPublicKey: "",
+      vapidPrivateKey: "",
+      cronSecret: "",
+    }),
+  },
+];
+
+const DEFAULT_HOMEPAGE_SECTIONS = [
+  { id: "sec-broadsheet", type: "BROADSHEET_HERO", title: "Berita Utama & Pilihan", enabled: true, sourceMode: "HYBRID", categorySlug: "", format: "", limit: 4, pinnedArticleIds: [], pinExpiresAt: null, deduplicate: true },
+  { id: "sec-special", type: "SPECIAL_SERIES_BANNER", title: "Liputan Khusus", enabled: true, sourceMode: "AUTO", categorySlug: "", format: "", limit: 1, pinnedArticleIds: [], pinExpiresAt: null, deduplicate: false },
+  { id: "sec-spotlight", type: "SPOTLIGHT_DEEP_OPINION", title: "Laporan Mendalam & Kolom Opini", enabled: true, sourceMode: "AUTO", categorySlug: "", format: "", limit: 2, pinnedArticleIds: [], pinExpiresAt: null, deduplicate: true },
+  { id: "sec-index", type: "INDEX_FEED", title: "Indeks Berita", enabled: true, sourceMode: "AUTO", categorySlug: "", format: "", limit: 8, pinnedArticleIds: [], pinExpiresAt: null, deduplicate: true },
+  { id: "sec-briefing", type: "DAILY_BRIEFING", title: "Ringkasan Hari Ini", enabled: true, sourceMode: "AUTO", categorySlug: "", format: "", limit: 4, pinnedArticleIds: [], pinExpiresAt: null, deduplicate: false },
+];
 
 const SEED_ARTICLES = [
   {
@@ -383,83 +589,37 @@ async function main() {
   }
 
   const client = createClient({ url, authToken });
+  const nowIso = new Date().toISOString();
 
-  // 1. Ensure base tables exist
-  await client.execute(`
-    CREATE TABLE IF NOT EXISTS "EditorAccount" (
+  // 1. Base tables
+  const createStatements = [
+    `CREATE TABLE IF NOT EXISTS "EditorAccount" (
       "id" TEXT NOT NULL PRIMARY KEY,
       "name" TEXT NOT NULL,
+      "username" TEXT NOT NULL DEFAULT '',
       "email" TEXT NOT NULL,
+      "passwordHash" TEXT NOT NULL DEFAULT '',
+      "phone" TEXT,
+      "avatarUrl" TEXT,
+      "bio" TEXT,
       "role" TEXT NOT NULL DEFAULT 'REPORTER',
       "desk" TEXT NOT NULL DEFAULT 'Nasional',
       "jobTitle" TEXT NOT NULL DEFAULT 'Reporter',
       "active" BOOLEAN NOT NULL DEFAULT true,
+      "mustChangePassword" BOOLEAN NOT NULL DEFAULT false,
+      "permissionsJson" TEXT,
+      "allowedCategoriesJson" TEXT,
+      "showInMasthead" BOOLEAN NOT NULL DEFAULT true,
+      "mastheadOrder" INTEGER NOT NULL DEFAULT 100,
+      "ukwLevel" TEXT,
+      "ukwNumber" TEXT,
+      "totpSecretEncrypted" TEXT,
+      "totpEnabled" BOOLEAN NOT NULL DEFAULT false,
+      "lastLoginAt" DATETIME,
       "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-    )
-  `);
-
-  await client.execute(`
-    CREATE TABLE IF NOT EXISTS "Article" (
-      "id" TEXT NOT NULL PRIMARY KEY,
-      "slug" TEXT NOT NULL,
-      "title" TEXT NOT NULL,
-      "summary" TEXT NOT NULL,
-      "content" TEXT NOT NULL,
-      "category" TEXT NOT NULL,
-      "format" TEXT NOT NULL DEFAULT 'STANDARD',
-      "status" TEXT NOT NULL DEFAULT 'DRAFT',
-      "isLead" BOOLEAN NOT NULL DEFAULT false,
-      "isBreaking" BOOLEAN NOT NULL DEFAULT false,
-      "coverImage" TEXT,
-      "coverCaption" TEXT,
-      "coverCredit" TEXT,
-      "tagsJson" TEXT NOT NULL DEFAULT '[]',
-      "location" TEXT NOT NULL DEFAULT 'Jakarta',
-      "readMinutes" INTEGER NOT NULL DEFAULT 3,
-      "views" INTEGER NOT NULL DEFAULT 0,
-      "authorId" TEXT NOT NULL,
-      "reviewedById" TEXT,
-      "publishedAt" DATETIME,
-      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      CONSTRAINT "Article_authorId_fkey" FOREIGN KEY ("authorId") REFERENCES "EditorAccount" ("id") ON DELETE RESTRICT ON UPDATE CASCADE,
-      CONSTRAINT "Article_reviewedById_fkey" FOREIGN KEY ("reviewedById") REFERENCES "EditorAccount" ("id") ON DELETE SET NULL ON UPDATE CASCADE
-    )
-  `);
-
-  await client.execute(`
-    CREATE TABLE IF NOT EXISTS "EditorialNote" (
-      "id" TEXT NOT NULL PRIMARY KEY,
-      "articleId" TEXT NOT NULL,
-      "authorId" TEXT NOT NULL,
-      "message" TEXT NOT NULL,
-      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      CONSTRAINT "EditorialNote_articleId_fkey" FOREIGN KEY ("articleId") REFERENCES "Article" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
-      CONSTRAINT "EditorialNote_authorId_fkey" FOREIGN KEY ("authorId") REFERENCES "EditorAccount" ("id") ON DELETE CASCADE ON UPDATE CASCADE
-    )
-  `);
-
-  // 2. Apply auth, profile, granular RBAC & modular block columns idempotently
-  await ensureColumns(client, "EditorAccount", [
-    ["username", "TEXT NOT NULL DEFAULT ''"],
-    ["passwordHash", "TEXT NOT NULL DEFAULT ''"],
-    ["phone", "TEXT"],
-    ["avatarUrl", "TEXT"],
-    ["bio", "TEXT"],
-    ["mustChangePassword", "BOOLEAN NOT NULL DEFAULT false"],
-    ["permissionsJson", "TEXT"],
-    ["allowedCategoriesJson", "TEXT"],
-    ["lastLoginAt", "DATETIME"],
-  ]);
-
-  await ensureColumns(client, "Article", [
-    ["blocksJson", "TEXT NOT NULL DEFAULT '[]'"],
-  ]);
-
-  // 3. Create EditorSession & LoginRateLimit tables
-  await client.execute(`
-    CREATE TABLE IF NOT EXISTS "EditorSession" (
+    )`,
+    `CREATE TABLE IF NOT EXISTS "EditorSession" (
       "id" TEXT NOT NULL PRIMARY KEY,
       "tokenHash" TEXT NOT NULL,
       "accountId" TEXT NOT NULL,
@@ -469,20 +629,536 @@ async function main() {
       "lastUsedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       CONSTRAINT "EditorSession_accountId_fkey" FOREIGN KEY ("accountId") REFERENCES "EditorAccount" ("id") ON DELETE CASCADE ON UPDATE CASCADE
-    )
-  `);
-
-  await client.execute(`
-    CREATE TABLE IF NOT EXISTS "LoginRateLimit" (
+    )`,
+    `CREATE TABLE IF NOT EXISTS "LoginRateLimit" (
       "id" TEXT NOT NULL PRIMARY KEY,
       "identifier" TEXT NOT NULL,
       "attempts" INTEGER NOT NULL DEFAULT 1,
       "expiresAt" DATETIME NOT NULL,
       "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-    )
-  `);
+    )`,
+    `CREATE TABLE IF NOT EXISTS "Category" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "slug" TEXT NOT NULL,
+      "name" TEXT NOT NULL,
+      "description" TEXT NOT NULL DEFAULT '',
+      "accentColor" TEXT NOT NULL DEFAULT '#bf091c',
+      "coverImage" TEXT,
+      "layoutMode" TEXT NOT NULL DEFAULT 'BROADSHEET',
+      "parentId" TEXT,
+      "leadEditorId" TEXT,
+      "showInNav" BOOLEAN NOT NULL DEFAULT true,
+      "sortOrder" INTEGER NOT NULL DEFAULT 0,
+      "active" BOOLEAN NOT NULL DEFAULT true,
+      "seoTitle" TEXT,
+      "seoDescription" TEXT,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS "Tag" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "slug" TEXT NOT NULL,
+      "name" TEXT NOT NULL,
+      "description" TEXT NOT NULL DEFAULT '',
+      "bannerImage" TEXT,
+      "isTrending" BOOLEAN NOT NULL DEFAULT false,
+      "sortOrder" INTEGER NOT NULL DEFAULT 0,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS "Article" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "slug" TEXT NOT NULL,
+      "title" TEXT NOT NULL,
+      "summary" TEXT NOT NULL,
+      "content" TEXT NOT NULL,
+      "blocksJson" TEXT NOT NULL DEFAULT '[]',
+      "category" TEXT NOT NULL,
+      "categoryId" TEXT,
+      "format" TEXT NOT NULL DEFAULT 'STANDARD',
+      "status" TEXT NOT NULL DEFAULT 'DRAFT',
+      "isLead" BOOLEAN NOT NULL DEFAULT false,
+      "isBreaking" BOOLEAN NOT NULL DEFAULT false,
+      "coverImage" TEXT,
+      "coverCaption" TEXT,
+      "coverCredit" TEXT,
+      "coverFocalX" INTEGER NOT NULL DEFAULT 50,
+      "coverFocalY" INTEGER NOT NULL DEFAULT 50,
+      "tagsJson" TEXT NOT NULL DEFAULT '[]',
+      "location" TEXT NOT NULL DEFAULT 'Jakarta',
+      "readMinutes" INTEGER NOT NULL DEFAULT 3,
+      "views" INTEGER NOT NULL DEFAULT 0,
+      "authorId" TEXT NOT NULL,
+      "reviewedById" TEXT,
+      "publishedAt" DATETIME,
+      "scheduledAt" DATETIME,
+      "unpublishAt" DATETIME,
+      "deletedAt" DATETIME,
+      "isLiveBlog" BOOLEAN NOT NULL DEFAULT false,
+      "liveBlogStatus" TEXT NOT NULL DEFAULT 'LIVE',
+      "keyTakeawaysJson" TEXT NOT NULL DEFAULT '[]',
+      "audioUrl" TEXT,
+      "audioDurationSec" INTEGER,
+      "aiDisclosure" TEXT,
+      "seoTitle" TEXT,
+      "seoDescription" TEXT,
+      "ogImage" TEXT,
+      "canonicalUrl" TEXT,
+      "noIndex" BOOLEAN NOT NULL DEFAULT false,
+      "headlineVariantB" TEXT,
+      "isSponsored" BOOLEAN NOT NULL DEFAULT false,
+      "sponsorName" TEXT,
+      "sponsorUrl" TEXT,
+      "accessLevel" TEXT NOT NULL DEFAULT 'FREE',
+      "lockedById" TEXT,
+      "lockedAt" DATETIME,
+      "allowComments" BOOLEAN NOT NULL DEFAULT true,
+      "retractionReason" TEXT,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS "ArticleTag" (
+      "articleId" TEXT NOT NULL,
+      "tagId" TEXT NOT NULL,
+      PRIMARY KEY ("articleId", "tagId")
+    )`,
+    `CREATE TABLE IF NOT EXISTS "ArticleCoAuthor" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "articleId" TEXT NOT NULL,
+      "accountId" TEXT NOT NULL,
+      "role" TEXT NOT NULL DEFAULT 'CO_AUTHOR',
+      "sortOrder" INTEGER NOT NULL DEFAULT 0
+    )`,
+    `CREATE TABLE IF NOT EXISTS "ArticleRevision" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "articleId" TEXT NOT NULL,
+      "editorId" TEXT,
+      "versionNumber" INTEGER NOT NULL,
+      "title" TEXT NOT NULL,
+      "summary" TEXT NOT NULL,
+      "blocksJson" TEXT NOT NULL,
+      "category" TEXT NOT NULL,
+      "status" TEXT NOT NULL,
+      "changeNote" TEXT,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS "ArticleCorrection" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "articleId" TEXT NOT NULL,
+      "type" TEXT NOT NULL DEFAULT 'CORRECTION',
+      "summary" TEXT NOT NULL,
+      "linkedArticleId" TEXT,
+      "createdById" TEXT,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS "LiveBlogEntry" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "articleId" TEXT NOT NULL,
+      "authorId" TEXT NOT NULL,
+      "title" TEXT NOT NULL DEFAULT '',
+      "content" TEXT NOT NULL,
+      "blocksJson" TEXT NOT NULL DEFAULT '[]',
+      "status" TEXT NOT NULL DEFAULT 'PUBLISHED',
+      "isPinned" BOOLEAN NOT NULL DEFAULT false,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS "EditorialNote" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "articleId" TEXT NOT NULL,
+      "authorId" TEXT NOT NULL,
+      "message" TEXT NOT NULL,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS "SpecialSeries" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "slug" TEXT NOT NULL,
+      "title" TEXT NOT NULL,
+      "summary" TEXT NOT NULL DEFAULT '',
+      "coverImage" TEXT,
+      "accentColor" TEXT NOT NULL DEFAULT '#bf091c',
+      "showOnHome" BOOLEAN NOT NULL DEFAULT false,
+      "active" BOOLEAN NOT NULL DEFAULT true,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS "SpecialSeriesArticle" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "seriesId" TEXT NOT NULL,
+      "articleId" TEXT NOT NULL,
+      "sortOrder" INTEGER NOT NULL DEFAULT 0,
+      "chapterLabel" TEXT
+    )`,
+    `CREATE TABLE IF NOT EXISTS "LocationPreset" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "name" TEXT NOT NULL,
+      "province" TEXT NOT NULL DEFAULT '',
+      "sortOrder" INTEGER NOT NULL DEFAULT 0
+    )`,
+    `CREATE TABLE IF NOT EXISTS "ArticleTemplate" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "name" TEXT NOT NULL,
+      "description" TEXT NOT NULL DEFAULT '',
+      "format" TEXT NOT NULL DEFAULT 'STANDARD',
+      "blocksJson" TEXT NOT NULL DEFAULT '[]',
+      "isDefault" BOOLEAN NOT NULL DEFAULT false,
+      "createdById" TEXT,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS "MediaAsset" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "r2Key" TEXT NOT NULL,
+      "url" TEXT NOT NULL,
+      "originalName" TEXT NOT NULL,
+      "mimeType" TEXT NOT NULL,
+      "kind" TEXT NOT NULL DEFAULT 'image',
+      "width" INTEGER,
+      "height" INTEGER,
+      "sizeBytes" INTEGER NOT NULL DEFAULT 0,
+      "focalX" INTEGER NOT NULL DEFAULT 50,
+      "focalY" INTEGER NOT NULL DEFAULT 50,
+      "altText" TEXT NOT NULL DEFAULT '',
+      "caption" TEXT NOT NULL DEFAULT '',
+      "credit" TEXT NOT NULL DEFAULT 'BRH Indonesia',
+      "licenseType" TEXT NOT NULL DEFAULT 'ORIGINAL',
+      "licenseExpiresAt" DATETIME,
+      "folder" TEXT NOT NULL DEFAULT 'Umum',
+      "uploadedById" TEXT,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS "SiteSetting" (
+      "key" TEXT NOT NULL PRIMARY KEY,
+      "group" TEXT NOT NULL DEFAULT 'general',
+      "valueJson" TEXT NOT NULL DEFAULT '{}',
+      "isSecret" BOOLEAN NOT NULL DEFAULT false,
+      "updatedById" TEXT,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS "HomepageLayout" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "name" TEXT NOT NULL DEFAULT 'Beranda Utama',
+      "status" TEXT NOT NULL DEFAULT 'DRAFT',
+      "preset" TEXT NOT NULL DEFAULT 'BROADSHEET',
+      "sectionsJson" TEXT NOT NULL DEFAULT '[]',
+      "breakingConfigJson" TEXT NOT NULL DEFAULT '{}',
+      "announcementConfigJson" TEXT NOT NULL DEFAULT '{}',
+      "publishedById" TEXT,
+      "publishedAt" DATETIME,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS "NavigationItem" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "menuLocation" TEXT NOT NULL DEFAULT 'HEADER',
+      "label" TEXT NOT NULL,
+      "href" TEXT NOT NULL,
+      "targetType" TEXT NOT NULL DEFAULT 'CATEGORY',
+      "targetSlug" TEXT,
+      "parentId" TEXT,
+      "sortOrder" INTEGER NOT NULL DEFAULT 0,
+      "openInNewTab" BOOLEAN NOT NULL DEFAULT false,
+      "active" BOOLEAN NOT NULL DEFAULT true,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS "StaticPage" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "slug" TEXT NOT NULL,
+      "title" TEXT NOT NULL,
+      "summary" TEXT NOT NULL DEFAULT '',
+      "contentHtml" TEXT NOT NULL DEFAULT '',
+      "blocksJson" TEXT NOT NULL DEFAULT '[]',
+      "seoTitle" TEXT,
+      "seoDescription" TEXT,
+      "showInFooter" BOOLEAN NOT NULL DEFAULT true,
+      "published" BOOLEAN NOT NULL DEFAULT true,
+      "isSystem" BOOLEAN NOT NULL DEFAULT false,
+      "updatedById" TEXT,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS "UrlRedirect" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "fromPath" TEXT NOT NULL,
+      "toPath" TEXT NOT NULL,
+      "statusCode" INTEGER NOT NULL DEFAULT 301,
+      "hitCount" INTEGER NOT NULL DEFAULT 0,
+      "isAutoGenerated" BOOLEAN NOT NULL DEFAULT false,
+      "note" TEXT NOT NULL DEFAULT '',
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS "ReaderAccount" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "email" TEXT NOT NULL,
+      "name" TEXT NOT NULL,
+      "passwordHash" TEXT NOT NULL,
+      "avatarUrl" TEXT,
+      "isSupporter" BOOLEAN NOT NULL DEFAULT false,
+      "supporterUntil" DATETIME,
+      "preferencesJson" TEXT NOT NULL DEFAULT '{}',
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS "ReaderSession" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "tokenHash" TEXT NOT NULL,
+      "readerId" TEXT NOT NULL,
+      "expiresAt" DATETIME NOT NULL,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS "ReaderBookmark" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "readerId" TEXT NOT NULL,
+      "articleId" TEXT NOT NULL,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS "ReaderFollow" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "readerId" TEXT NOT NULL,
+      "targetType" TEXT NOT NULL,
+      "targetKey" TEXT NOT NULL,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS "ArticleComment" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "articleId" TEXT NOT NULL,
+      "readerId" TEXT,
+      "authorName" TEXT NOT NULL,
+      "authorEmail" TEXT NOT NULL DEFAULT '',
+      "body" TEXT NOT NULL,
+      "status" TEXT NOT NULL DEFAULT 'PENDING',
+      "parentId" TEXT,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS "ArticleReaction" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "articleId" TEXT NOT NULL,
+      "reactionType" TEXT NOT NULL,
+      "count" INTEGER NOT NULL DEFAULT 0
+    )`,
+    `CREATE TABLE IF NOT EXISTS "Poll" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "question" TEXT NOT NULL,
+      "optionsJson" TEXT NOT NULL DEFAULT '[]',
+      "active" BOOLEAN NOT NULL DEFAULT true,
+      "closesAt" DATETIME,
+      "createdById" TEXT,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS "PollVote" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "pollId" TEXT NOT NULL,
+      "optionId" TEXT NOT NULL,
+      "voterHash" TEXT NOT NULL,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS "PublicSubmission" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "type" TEXT NOT NULL DEFAULT 'GENERAL',
+      "name" TEXT NOT NULL,
+      "email" TEXT NOT NULL,
+      "phone" TEXT,
+      "organization" TEXT,
+      "subject" TEXT NOT NULL,
+      "message" TEXT NOT NULL,
+      "articleUrl" TEXT,
+      "attachmentUrl" TEXT,
+      "status" TEXT NOT NULL DEFAULT 'NEW',
+      "assignedToId" TEXT,
+      "resolutionNote" TEXT,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS "NewsletterSubscriber" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "email" TEXT NOT NULL,
+      "name" TEXT NOT NULL DEFAULT '',
+      "channelsJson" TEXT NOT NULL DEFAULT '["daily"]',
+      "active" BOOLEAN NOT NULL DEFAULT true,
+      "unsubscribeToken" TEXT NOT NULL,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS "NewsletterCampaign" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "subject" TEXT NOT NULL,
+      "previewText" TEXT NOT NULL DEFAULT '',
+      "introHtml" TEXT NOT NULL DEFAULT '',
+      "articleIdsJson" TEXT NOT NULL DEFAULT '[]',
+      "channel" TEXT NOT NULL DEFAULT 'daily',
+      "status" TEXT NOT NULL DEFAULT 'DRAFT',
+      "scheduledAt" DATETIME,
+      "sentAt" DATETIME,
+      "recipientCount" INTEGER NOT NULL DEFAULT 0,
+      "createdById" TEXT,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS "PushSubscription" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "endpoint" TEXT NOT NULL,
+      "p256dh" TEXT NOT NULL,
+      "auth" TEXT NOT NULL,
+      "topicsJson" TEXT NOT NULL DEFAULT '["breaking"]',
+      "active" BOOLEAN NOT NULL DEFAULT true,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS "PushBroadcast" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "title" TEXT NOT NULL,
+      "body" TEXT NOT NULL,
+      "url" TEXT NOT NULL DEFAULT '/',
+      "topic" TEXT NOT NULL DEFAULT 'breaking',
+      "sentCount" INTEGER NOT NULL DEFAULT 0,
+      "sentById" TEXT,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS "AdSlot" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "code" TEXT NOT NULL,
+      "name" TEXT NOT NULL,
+      "placement" TEXT NOT NULL,
+      "afterParagraph" INTEGER NOT NULL DEFAULT 3,
+      "enabledDesktop" BOOLEAN NOT NULL DEFAULT true,
+      "enabledMobile" BOOLEAN NOT NULL DEFAULT true,
+      "active" BOOLEAN NOT NULL DEFAULT true,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS "AdCampaign" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "slotId" TEXT NOT NULL,
+      "name" TEXT NOT NULL,
+      "advertiser" TEXT NOT NULL DEFAULT '',
+      "kind" TEXT NOT NULL DEFAULT 'DIRECT_BANNER',
+      "desktopImageUrl" TEXT,
+      "mobileImageUrl" TEXT,
+      "targetUrl" TEXT,
+      "altText" TEXT NOT NULL DEFAULT '',
+      "programmaticUnitId" TEXT,
+      "targetCategoriesJson" TEXT NOT NULL DEFAULT '[]',
+      "startAt" DATETIME,
+      "endAt" DATETIME,
+      "active" BOOLEAN NOT NULL DEFAULT true,
+      "impressions" INTEGER NOT NULL DEFAULT 0,
+      "clicks" INTEGER NOT NULL DEFAULT 0,
+      "createdById" TEXT,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS "ArticleAnalyticsDaily" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "articleId" TEXT NOT NULL,
+      "dateKey" TEXT NOT NULL,
+      "views" INTEGER NOT NULL DEFAULT 0,
+      "completions" INTEGER NOT NULL DEFAULT 0,
+      "totalReadSeconds" INTEGER NOT NULL DEFAULT 0,
+      "sourceSearch" INTEGER NOT NULL DEFAULT 0,
+      "sourceDiscover" INTEGER NOT NULL DEFAULT 0,
+      "sourceSocial" INTEGER NOT NULL DEFAULT 0,
+      "sourceDirect" INTEGER NOT NULL DEFAULT 0,
+      "sourceNewsletter" INTEGER NOT NULL DEFAULT 0
+    )`,
+    `CREATE TABLE IF NOT EXISTS "HeadlineExperiment" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "articleId" TEXT NOT NULL,
+      "variantA" TEXT NOT NULL,
+      "variantB" TEXT NOT NULL,
+      "impressionsA" INTEGER NOT NULL DEFAULT 0,
+      "clicksA" INTEGER NOT NULL DEFAULT 0,
+      "impressionsB" INTEGER NOT NULL DEFAULT 0,
+      "clicksB" INTEGER NOT NULL DEFAULT 0,
+      "status" TEXT NOT NULL DEFAULT 'RUNNING',
+      "winner" TEXT,
+      "startedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "endedAt" DATETIME
+    )`,
+    `CREATE TABLE IF NOT EXISTS "EditorialAssignment" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "title" TEXT NOT NULL,
+      "brief" TEXT NOT NULL DEFAULT '',
+      "category" TEXT NOT NULL DEFAULT 'Nasional',
+      "status" TEXT NOT NULL DEFAULT 'PITCH',
+      "priority" TEXT NOT NULL DEFAULT 'NORMAL',
+      "dueDate" DATETIME,
+      "assigneeId" TEXT,
+      "createdById" TEXT,
+      "linkedArticleId" TEXT,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS "AuditLog" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "actorId" TEXT,
+      "actorName" TEXT NOT NULL,
+      "action" TEXT NOT NULL,
+      "entityType" TEXT NOT NULL,
+      "entityId" TEXT,
+      "summary" TEXT NOT NULL,
+      "detailJson" TEXT NOT NULL DEFAULT '{}',
+      "ipAddress" TEXT,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+  ];
 
-  // 4. Create indexes idempotently
+  for (const sql of createStatements) {
+    await client.execute(sql);
+  }
+
+  // 2. Ensure new columns on pre-existing tables idempotently
+  await ensureColumns(client, "EditorAccount", [
+    ["username", "TEXT NOT NULL DEFAULT ''"],
+    ["passwordHash", "TEXT NOT NULL DEFAULT ''"],
+    ["phone", "TEXT"],
+    ["avatarUrl", "TEXT"],
+    ["bio", "TEXT"],
+    ["mustChangePassword", "BOOLEAN NOT NULL DEFAULT false"],
+    ["permissionsJson", "TEXT"],
+    ["allowedCategoriesJson", "TEXT"],
+    ["showInMasthead", "BOOLEAN NOT NULL DEFAULT true"],
+    ["mastheadOrder", "INTEGER NOT NULL DEFAULT 100"],
+    ["ukwLevel", "TEXT"],
+    ["ukwNumber", "TEXT"],
+    ["totpSecretEncrypted", "TEXT"],
+    ["totpEnabled", "BOOLEAN NOT NULL DEFAULT false"],
+    ["lastLoginAt", "DATETIME"],
+  ]);
+
+  await ensureColumns(client, "Article", [
+    ["blocksJson", "TEXT NOT NULL DEFAULT '[]'"],
+    ["categoryId", "TEXT"],
+    ["coverFocalX", "INTEGER NOT NULL DEFAULT 50"],
+    ["coverFocalY", "INTEGER NOT NULL DEFAULT 50"],
+    ["scheduledAt", "DATETIME"],
+    ["unpublishAt", "DATETIME"],
+    ["deletedAt", "DATETIME"],
+    ["isLiveBlog", "BOOLEAN NOT NULL DEFAULT false"],
+    ["liveBlogStatus", "TEXT NOT NULL DEFAULT 'LIVE'"],
+    ["keyTakeawaysJson", "TEXT NOT NULL DEFAULT '[]'"],
+    ["audioUrl", "TEXT"],
+    ["audioDurationSec", "INTEGER"],
+    ["aiDisclosure", "TEXT"],
+    ["seoTitle", "TEXT"],
+    ["seoDescription", "TEXT"],
+    ["ogImage", "TEXT"],
+    ["canonicalUrl", "TEXT"],
+    ["noIndex", "BOOLEAN NOT NULL DEFAULT false"],
+    ["headlineVariantB", "TEXT"],
+    ["isSponsored", "BOOLEAN NOT NULL DEFAULT false"],
+    ["sponsorName", "TEXT"],
+    ["sponsorUrl", "TEXT"],
+    ["accessLevel", "TEXT NOT NULL DEFAULT 'FREE'"],
+    ["lockedById", "TEXT"],
+    ["lockedAt", "DATETIME"],
+    ["allowComments", "BOOLEAN NOT NULL DEFAULT true"],
+    ["retractionReason", "TEXT"],
+  ]);
+
+  // 3. Indexes
   const indexes = [
     `CREATE UNIQUE INDEX IF NOT EXISTS "EditorAccount_email_key" ON "EditorAccount"("email")`,
     `CREATE UNIQUE INDEX IF NOT EXISTS "EditorAccount_username_key" ON "EditorAccount"("username")`,
@@ -492,18 +1168,81 @@ async function main() {
     `CREATE INDEX IF NOT EXISTS "EditorSession_expiresAt_idx" ON "EditorSession"("expiresAt")`,
     `CREATE UNIQUE INDEX IF NOT EXISTS "LoginRateLimit_identifier_key" ON "LoginRateLimit"("identifier")`,
     `CREATE INDEX IF NOT EXISTS "LoginRateLimit_expiresAt_idx" ON "LoginRateLimit"("expiresAt")`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "Category_slug_key" ON "Category"("slug")`,
+    `CREATE INDEX IF NOT EXISTS "Category_active_showInNav_sortOrder_idx" ON "Category"("active", "showInNav", "sortOrder")`,
+    `CREATE INDEX IF NOT EXISTS "Category_parentId_idx" ON "Category"("parentId")`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "Tag_slug_key" ON "Tag"("slug")`,
+    `CREATE INDEX IF NOT EXISTS "Tag_isTrending_sortOrder_idx" ON "Tag"("isTrending", "sortOrder")`,
     `CREATE UNIQUE INDEX IF NOT EXISTS "Article_slug_key" ON "Article"("slug")`,
     `CREATE INDEX IF NOT EXISTS "Article_status_publishedAt_idx" ON "Article"("status", "publishedAt")`,
+    `CREATE INDEX IF NOT EXISTS "Article_status_scheduledAt_idx" ON "Article"("status", "scheduledAt")`,
     `CREATE INDEX IF NOT EXISTS "Article_category_status_idx" ON "Article"("category", "status")`,
+    `CREATE INDEX IF NOT EXISTS "Article_categoryId_status_idx" ON "Article"("categoryId", "status")`,
     `CREATE INDEX IF NOT EXISTS "Article_authorId_updatedAt_idx" ON "Article"("authorId", "updatedAt")`,
+    `CREATE INDEX IF NOT EXISTS "Article_deletedAt_idx" ON "Article"("deletedAt")`,
+    `CREATE INDEX IF NOT EXISTS "Article_isLiveBlog_status_idx" ON "Article"("isLiveBlog", "status")`,
+    `CREATE INDEX IF NOT EXISTS "ArticleTag_tagId_idx" ON "ArticleTag"("tagId")`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "ArticleCoAuthor_articleId_accountId_role_key" ON "ArticleCoAuthor"("articleId", "accountId", "role")`,
+    `CREATE INDEX IF NOT EXISTS "ArticleRevision_articleId_versionNumber_idx" ON "ArticleRevision"("articleId", "versionNumber")`,
+    `CREATE INDEX IF NOT EXISTS "ArticleCorrection_articleId_createdAt_idx" ON "ArticleCorrection"("articleId", "createdAt")`,
+    `CREATE INDEX IF NOT EXISTS "LiveBlogEntry_articleId_status_createdAt_idx" ON "LiveBlogEntry"("articleId", "status", "createdAt")`,
     `CREATE INDEX IF NOT EXISTS "EditorialNote_articleId_createdAt_idx" ON "EditorialNote"("articleId", "createdAt")`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "SpecialSeries_slug_key" ON "SpecialSeries"("slug")`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "SpecialSeriesArticle_seriesId_articleId_key" ON "SpecialSeriesArticle"("seriesId", "articleId")`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "LocationPreset_name_key" ON "LocationPreset"("name")`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "MediaAsset_r2Key_key" ON "MediaAsset"("r2Key")`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "MediaAsset_url_key" ON "MediaAsset"("url")`,
+    `CREATE INDEX IF NOT EXISTS "MediaAsset_kind_createdAt_idx" ON "MediaAsset"("kind", "createdAt")`,
+    `CREATE INDEX IF NOT EXISTS "SiteSetting_group_idx" ON "SiteSetting"("group")`,
+    `CREATE INDEX IF NOT EXISTS "HomepageLayout_status_updatedAt_idx" ON "HomepageLayout"("status", "updatedAt")`,
+    `CREATE INDEX IF NOT EXISTS "NavigationItem_menuLocation_active_sortOrder_idx" ON "NavigationItem"("menuLocation", "active", "sortOrder")`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "StaticPage_slug_key" ON "StaticPage"("slug")`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "UrlRedirect_fromPath_key" ON "UrlRedirect"("fromPath")`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "ReaderAccount_email_key" ON "ReaderAccount"("email")`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "ReaderSession_tokenHash_key" ON "ReaderSession"("tokenHash")`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "ReaderBookmark_readerId_articleId_key" ON "ReaderBookmark"("readerId", "articleId")`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "ReaderFollow_readerId_targetType_targetKey_key" ON "ReaderFollow"("readerId", "targetType", "targetKey")`,
+    `CREATE INDEX IF NOT EXISTS "ArticleComment_articleId_status_createdAt_idx" ON "ArticleComment"("articleId", "status", "createdAt")`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "ArticleReaction_articleId_reactionType_key" ON "ArticleReaction"("articleId", "reactionType")`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "PollVote_pollId_voterHash_key" ON "PollVote"("pollId", "voterHash")`,
+    `CREATE INDEX IF NOT EXISTS "PublicSubmission_type_status_createdAt_idx" ON "PublicSubmission"("type", "status", "createdAt")`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "NewsletterSubscriber_email_key" ON "NewsletterSubscriber"("email")`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "NewsletterSubscriber_unsubscribeToken_key" ON "NewsletterSubscriber"("unsubscribeToken")`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "PushSubscription_endpoint_key" ON "PushSubscription"("endpoint")`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "AdSlot_code_key" ON "AdSlot"("code")`,
+    `CREATE INDEX IF NOT EXISTS "AdCampaign_slotId_active_idx" ON "AdCampaign"("slotId", "active")`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "ArticleAnalyticsDaily_articleId_dateKey_key" ON "ArticleAnalyticsDaily"("articleId", "dateKey")`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "HeadlineExperiment_articleId_key" ON "HeadlineExperiment"("articleId")`,
+    `CREATE INDEX IF NOT EXISTS "EditorialAssignment_status_dueDate_idx" ON "EditorialAssignment"("status", "dueDate")`,
+    `CREATE INDEX IF NOT EXISTS "AuditLog_createdAt_idx" ON "AuditLog"("createdAt")`,
+    `CREATE INDEX IF NOT EXISTS "AuditLog_entityType_entityId_idx" ON "AuditLog"("entityType", "entityId")`,
   ];
   for (const sql of indexes) {
     await client.execute(sql);
   }
-  console.log("✓ Turso schema & indexes synchronized.");
 
-  // 5. Seed Master Admin if no SUPER_ADMIN exists
+  // 4. Optional SQLite FTS5 virtual table for instant full-text search
+  try {
+    await client.execute(`
+      CREATE VIRTUAL TABLE IF NOT EXISTS "ArticleFts" USING fts5(
+        articleId UNINDEXED,
+        title,
+        summary,
+        content,
+        category,
+        tags,
+        location,
+        authorName
+      )
+    `);
+    console.log("✓ SQLite FTS5 search index ready.");
+  } catch (err) {
+    console.warn("! FTS5 unavailable, falling back to SQL LIKE search:", err.message);
+  }
+
+  console.log("✓ Turso complete schema & indexes synchronized.");
+
+  // 5. Seed Master Admin
   const masterUsername = process.env.MASTER_ADMIN_USERNAME || "masteradmin";
   const masterEmail = process.env.MASTER_ADMIN_EMAIL || "master@brh.id";
   const masterPassword = process.env.MASTER_ADMIN_PASSWORD || "BrhMaster#2026!";
@@ -514,8 +1253,6 @@ async function main() {
   });
 
   let masterId;
-  const nowIso = new Date().toISOString();
-
   if (existingMaster.rows.length === 0) {
     masterId = "ed-master-admin";
     const passwordHash = await hashPassword(masterPassword);
@@ -524,8 +1261,8 @@ async function main() {
         INSERT INTO "EditorAccount" (
           "id", "name", "username", "email", "passwordHash", "phone", "bio",
           "role", "desk", "jobTitle", "active", "mustChangePassword",
-          "createdAt", "updatedAt"
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'SUPER_ADMIN', ?, ?, 1, 0, ?, ?)
+          "showInMasthead", "mastheadOrder", "ukwLevel", "createdAt", "updatedAt"
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'SUPER_ADMIN', ?, ?, 1, 0, 1, 1, 'Utama', ?, ?)
       `,
       args: [
         masterId,
@@ -541,30 +1278,176 @@ async function main() {
         nowIso,
       ],
     });
-    console.log(`✓ Created Master Admin account: username=${masterUsername}, email=${masterEmail}`);
+    console.log(`✓ Created Master Admin account: username=${masterUsername}`);
   } else {
     masterId = String(existingMaster.rows[0].id);
-    console.log(
-      `✓ Master Admin already exists (id=${masterId}, username=${existingMaster.rows[0].username}, email=${existingMaster.rows[0].email})`,
-    );
   }
 
-  // 6. Seed initial rich modular articles if Article table is empty
-  const artCountRes = await client.execute(`SELECT COUNT(*) AS c FROM "Article"`);
-  const artCount = Number(artCountRes.rows[0].c);
+  // 6. Seed Default Categories (Rubrik Dinamis)
+  const categoryNameToId = new Map();
+  for (const cat of DEFAULT_CATEGORIES) {
+    const existing = await client.execute({
+      sql: `SELECT "id" FROM "Category" WHERE "slug" = ? OR "name" = ? LIMIT 1`,
+      args: [cat.slug, cat.name],
+    });
+    if (existing.rows.length === 0) {
+      await client.execute({
+        sql: `
+          INSERT INTO "Category" (
+            "id", "slug", "name", "description", "accentColor", "layoutMode",
+            "leadEditorId", "showInNav", "sortOrder", "active", "createdAt", "updatedAt"
+          ) VALUES (?, ?, ?, ?, ?, 'BROADSHEET', ?, 1, ?, 1, ?, ?)
+        `,
+        args: [cat.id, cat.slug, cat.name, cat.description, cat.accentColor, masterId, cat.sortOrder, nowIso, nowIso],
+      });
+      categoryNameToId.set(cat.name, cat.id);
+    } else {
+      categoryNameToId.set(cat.name, String(existing.rows[0].id));
+    }
+  }
+  console.log(`✓ Default rubrics synced (${DEFAULT_CATEGORIES.length}).`);
 
-  if (artCount === 0) {
+  // 7. Seed Default Locations
+  for (const loc of DEFAULT_LOCATIONS) {
+    await client.execute({
+      sql: `INSERT OR IGNORE INTO "LocationPreset" ("id", "name", "province", "sortOrder") VALUES (?, ?, ?, ?)`,
+      args: [`loc-${slugify(loc.name)}`, loc.name, loc.province, loc.sortOrder],
+    });
+  }
+
+  // 8. Seed Default Static Pages (Dewan Pers)
+  for (const pg of DEFAULT_STATIC_PAGES) {
+    await client.execute({
+      sql: `
+        INSERT OR IGNORE INTO "StaticPage" (
+          "id", "slug", "title", "summary", "contentHtml", "showInFooter",
+          "published", "isSystem", "updatedById", "createdAt", "updatedAt"
+        ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+      `,
+      args: [pg.id, pg.slug, pg.title, pg.summary, pg.contentHtml, pg.showInFooter, pg.isSystem, masterId, nowIso, nowIso],
+    });
+  }
+  console.log(`✓ Default Dewan Pers static pages synced (${DEFAULT_STATIC_PAGES.length}).`);
+
+  // 9. Seed Default Site Settings
+  for (const setting of DEFAULT_SITE_SETTINGS) {
+    await client.execute({
+      sql: `
+        INSERT OR IGNORE INTO "SiteSetting" ("key", "group", "valueJson", "isSecret", "updatedById", "updatedAt")
+        VALUES (?, ?, ?, ?, ?, ?)
+      `,
+      args: [setting.key, setting.group, setting.valueJson, setting.isSecret ?? 0, masterId, nowIso],
+    });
+  }
+  console.log("✓ Default SiteSetting entries synced.");
+
+  // 10. Seed Default Navigation Menus if empty
+  const navCountRes = await client.execute(`SELECT COUNT(*) AS c FROM "NavigationItem"`);
+  if (Number(navCountRes.rows[0].c) === 0) {
+    let order = 1;
+    for (const cat of DEFAULT_CATEGORIES) {
+      await client.execute({
+        sql: `
+          INSERT INTO "NavigationItem" (
+            "id", "menuLocation", "label", "href", "targetType", "targetSlug",
+            "sortOrder", "openInNewTab", "active", "createdAt", "updatedAt"
+          ) VALUES (?, 'HEADER', ?, ?, 'CATEGORY', ?, ?, 0, 1, ?, ?)
+        `,
+        args: [`nav-h-${cat.slug}`, cat.name, `/rubrik/${cat.slug}`, cat.slug, order++, nowIso, nowIso],
+      });
+    }
+    const footerInfo = [
+      { id: "nav-f-tentang", label: "Tentang Kami", href: "/tentang", targetType: "PAGE", targetSlug: "tentang" },
+      { id: "nav-f-redaksi", label: "Susunan Redaksi", href: "/redaksi-kami", targetType: "ROUTE", targetSlug: "redaksi-kami" },
+      { id: "nav-f-pedoman", label: "Pedoman Media Siber", href: "/pedoman-media-siber", targetType: "PAGE", targetSlug: "pedoman-media-siber" },
+      { id: "nav-f-etik", label: "Kode Etik & AI", href: "/kode-etik", targetType: "PAGE", targetSlug: "kode-etik" },
+    ];
+    order = 1;
+    for (const item of footerInfo) {
+      await client.execute({
+        sql: `
+          INSERT INTO "NavigationItem" (
+            "id", "menuLocation", "label", "href", "targetType", "targetSlug",
+            "sortOrder", "openInNewTab", "active", "createdAt", "updatedAt"
+          ) VALUES (?, 'FOOTER_INFO', ?, ?, ?, ?, ?, 0, 1, ?, ?)
+        `,
+        args: [item.id, item.label, item.href, item.targetType, item.targetSlug, order++, nowIso, nowIso],
+      });
+    }
+    const footerLayanan = [
+      { id: "nav-fl-indeks", label: "Indeks Berita", href: "/indeks", targetType: "ROUTE", targetSlug: "indeks" },
+      { id: "nav-fl-hakjawab", label: "Hak Jawab & Koreksi", href: "/hak-jawab", targetType: "ROUTE", targetSlug: "hak-jawab" },
+      { id: "nav-fl-laporan", label: "Kirim Laporan Warga", href: "/kirim-laporan", targetType: "ROUTE", targetSlug: "kirim-laporan" },
+      { id: "nav-fl-buletin", label: "Buletin Harian", href: "/buletin", targetType: "ROUTE", targetSlug: "buletin" },
+      { id: "nav-fl-iklan", label: "Info Iklan", href: "/info-iklan", targetType: "PAGE", targetSlug: "info-iklan" },
+      { id: "nav-fl-privasi", label: "Kebijakan Privasi", href: "/kebijakan-privasi", targetType: "PAGE", targetSlug: "kebijakan-privasi" },
+    ];
+    order = 1;
+    for (const item of footerLayanan) {
+      await client.execute({
+        sql: `
+          INSERT INTO "NavigationItem" (
+            "id", "menuLocation", "label", "href", "targetType", "targetSlug",
+            "sortOrder", "openInNewTab", "active", "createdAt", "updatedAt"
+          ) VALUES (?, 'FOOTER_LAYANAN', ?, ?, ?, ?, ?, 0, 1, ?, ?)
+        `,
+        args: [item.id, item.label, item.href, item.targetType, item.targetSlug, order++, nowIso, nowIso],
+      });
+    }
+    console.log("✓ Default navigation menus seeded.");
+  }
+
+  // 11. Seed Default Published Homepage Layout if empty
+  const layoutCountRes = await client.execute(`SELECT COUNT(*) AS c FROM "HomepageLayout" WHERE "status" = 'PUBLISHED'`);
+  if (Number(layoutCountRes.rows[0].c) === 0) {
+    await client.execute({
+      sql: `
+        INSERT INTO "HomepageLayout" (
+          "id", "name", "status", "preset", "sectionsJson", "breakingConfigJson",
+          "announcementConfigJson", "publishedById", "publishedAt", "createdAt", "updatedAt"
+        ) VALUES ('home-layout-default', 'Edisi Harian Standar', 'PUBLISHED', 'BROADSHEET', ?, ?, ?, ?, ?, ?, ?)
+      `,
+      args: [
+        JSON.stringify(DEFAULT_HOMEPAGE_SECTIONS),
+        JSON.stringify({ enabled: true, mode: "AUTO", customText: "", customHref: "", expiresAt: null }),
+        JSON.stringify({ enabled: false, text: "", href: "", tone: "neutral", expiresAt: null }),
+        masterId,
+        nowIso,
+        nowIso,
+        nowIso,
+      ],
+    });
+    console.log("✓ Default HomepageLayout seeded.");
+  }
+
+  // 12. Seed Default Ad Slots
+  for (const slot of DEFAULT_AD_SLOTS) {
+    await client.execute({
+      sql: `
+        INSERT OR IGNORE INTO "AdSlot" (
+          "id", "code", "name", "placement", "afterParagraph",
+          "enabledDesktop", "enabledMobile", "active", "updatedAt"
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `,
+      args: [slot.id, slot.code, slot.name, slot.placement, slot.afterParagraph, slot.enabledDesktop, slot.enabledMobile, slot.active, nowIso],
+    });
+  }
+
+  // 13. Seed initial articles if Article table is empty
+  const artCountRes = await client.execute(`SELECT COUNT(*) AS c FROM "Article"`);
+  if (Number(artCountRes.rows[0].c) === 0) {
     for (const art of SEED_ARTICLES) {
       const blocks = markdownToBlocks(art.content, art.id);
+      const catId = categoryNameToId.get(art.category) ?? null;
       await client.execute({
         sql: `
           INSERT INTO "Article" (
             "id", "slug", "title", "summary", "content", "blocksJson",
-            "category", "format", "status", "isLead", "isBreaking",
+            "category", "categoryId", "format", "status", "isLead", "isBreaking",
             "coverImage", "coverCaption", "coverCredit", "tagsJson",
             "location", "readMinutes", "views", "authorId", "reviewedById",
             "publishedAt", "createdAt", "updatedAt"
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `,
         args: [
           art.id,
@@ -574,6 +1457,7 @@ async function main() {
           art.content,
           JSON.stringify(blocks),
           art.category,
+          catId,
           art.format,
           art.status,
           art.isLead,
@@ -593,9 +1477,106 @@ async function main() {
         ],
       });
     }
-    console.log(`✓ Seeded ${SEED_ARTICLES.length} modular articles into Turso.`);
-  } else {
-    console.log(`✓ Articles already present (${artCount} rows), skipping seed.`);
+    console.log(`✓ Seeded ${SEED_ARTICLES.length} articles into Turso.`);
+  }
+
+  // 14. Backfill CategoryId, Tags, MediaAsset, and ArticleFts for all existing articles
+  const allArticles = await client.execute(`
+    SELECT a."id", a."title", a."summary", a."content", a."category", a."categoryId",
+           a."tagsJson", a."location", a."coverImage", a."coverCaption", a."coverCredit",
+           a."status", u."name" AS authorName
+    FROM "Article" a
+    LEFT JOIN "EditorAccount" u ON u."id" = a."authorId"
+  `);
+
+  for (const row of allArticles.rows) {
+    const id = String(row.id);
+    const catName = String(row.category || "Nasional");
+    if (!row.categoryId && categoryNameToId.has(catName)) {
+      await client.execute({
+        sql: `UPDATE "Article" SET "categoryId" = ? WHERE "id" = ?`,
+        args: [categoryNameToId.get(catName), id],
+      });
+    }
+
+    // Backfill relational Tag & ArticleTag
+    let tags = [];
+    try {
+      const parsed = JSON.parse(String(row.tagsJson || "[]"));
+      if (Array.isArray(parsed)) tags = parsed.filter((t) => typeof t === "string" && t.trim());
+    } catch {}
+    for (const tagName of tags) {
+      const tSlug = slugify(tagName);
+      if (!tSlug) continue;
+      const tId = `tag-${tSlug}`;
+      await client.execute({
+        sql: `INSERT OR IGNORE INTO "Tag" ("id", "slug", "name", "createdAt", "updatedAt") VALUES (?, ?, ?, ?, ?)`,
+        args: [tId, tSlug, tagName.trim(), nowIso, nowIso],
+      });
+      const existingTag = await client.execute({ sql: `SELECT "id" FROM "Tag" WHERE "slug" = ? LIMIT 1`, args: [tSlug] });
+      const resolvedTagId = existingTag.rows[0] ? String(existingTag.rows[0].id) : tId;
+      await client.execute({
+        sql: `INSERT OR IGNORE INTO "ArticleTag" ("articleId", "tagId") VALUES (?, ?)`,
+        args: [id, resolvedTagId],
+      });
+    }
+
+    // Backfill MediaAsset for coverImage
+    const cover = row.coverImage ? String(row.coverImage) : "";
+    if (cover) {
+      const r2Key = cover.replace(/^\/api\/media\//, "");
+      const filename = cover.split("/").pop() || "foto-berita.jpg";
+      await client.execute({
+        sql: `
+          INSERT OR IGNORE INTO "MediaAsset" (
+            "id", "r2Key", "url", "originalName", "mimeType", "kind",
+            "altText", "caption", "credit", "folder", "uploadedById", "createdAt", "updatedAt"
+          ) VALUES (?, ?, ?, ?, 'image/jpeg', 'cover', ?, ?, ?, ?, ?, ?, ?)
+        `,
+        args: [
+          `med-${slugify(filename)}-${id.slice(-4)}`,
+          r2Key,
+          cover,
+          filename,
+          String(row.coverCaption || row.title || ""),
+          String(row.coverCaption || ""),
+          String(row.coverCredit || "BRH Indonesia"),
+          catName,
+          masterId,
+          nowIso,
+          nowIso,
+        ],
+      });
+    }
+  }
+
+  // Rebuild FTS5 index cleanly
+  try {
+    await client.execute(`DELETE FROM "ArticleFts"`);
+    for (const row of allArticles.rows) {
+      if (String(row.status) !== "PUBLISHED") continue;
+      let tagsText = "";
+      try {
+        const parsed = JSON.parse(String(row.tagsJson || "[]"));
+        if (Array.isArray(parsed)) tagsText = parsed.join(" ");
+      } catch {}
+      await client.execute({
+        sql: `INSERT INTO "ArticleFts" ("articleId", "title", "summary", "content", "category", "tags", "location", "authorName") VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        args: [
+          String(row.id),
+          String(row.title || ""),
+          String(row.summary || ""),
+          String(row.content || ""),
+          String(row.category || ""),
+          tagsText,
+          String(row.location || ""),
+          String(row.authorName || ""),
+        ],
+      });
+    }
+    console.log("✓ Backfilled categories, tags, media assets & FTS5 search index.");
+  } catch (err) {
+    console.warn("! Skipping FTS5 backfill:", err.message);
   }
 }
 

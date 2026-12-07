@@ -15,6 +15,7 @@
     "lint": "eslint",
     "db:generate": "prisma generate",
     "db:bootstrap": "node scripts/bootstrap-turso.mjs",
+    "db:seed-placeholders": "node scripts/seed-placeholder-news.mjs",
     "r2:upload-placeholders": "node scripts/upload-placeholders-r2.mjs"
   },
   "dependencies": {

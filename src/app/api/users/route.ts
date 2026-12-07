@@ -3,9 +3,7 @@ import { z } from "zod";
 import { getCurrentSession } from "@/lib/auth";
 import {
   EDITOR_ROLES,
-  NEWS_CATEGORIES,
   type EditorRole,
-  type NewsCategory,
 } from "@/lib/news-types";
 import { hashPassword, validatePasswordStrength } from "@/lib/password";
 import { getPermissions, ROLE_RANK } from "@/lib/permissions";
@@ -22,6 +20,15 @@ const permissionsOverrideSchema = z
     canDeleteArticle: z.boolean().optional(),
     canAssignAuthor: z.boolean().optional(),
     canUploadMedia: z.boolean().optional(),
+    canManageRubrics: z.boolean().optional(),
+    canManageHomepage: z.boolean().optional(),
+    canManagePages: z.boolean().optional(),
+    canManageAds: z.boolean().optional(),
+    canDistribute: z.boolean().optional(),
+    canModerateCommunity: z.boolean().optional(),
+    canViewAnalytics: z.boolean().optional(),
+    canManageSettings: z.boolean().optional(),
+    canViewAuditLog: z.boolean().optional(),
   })
   .nullable()
   .optional();
@@ -53,14 +60,15 @@ const createUserSchema = z.object({
     .optional()
     .nullable()
     .transform((v) => v || null),
+  showInMasthead: z.boolean().optional().default(true),
+  mastheadOrder: z.number().int().min(1).max(999).optional().default(100),
+  ukwLevel: z.string().trim().max(40).optional().nullable(),
+  ukwNumber: z.string().trim().max(60).optional().nullable(),
   password: z.string().min(8, "Kata sandi minimal 8 karakter.").max(128),
   mustChangePassword: z.boolean().optional().default(true),
   active: z.boolean().optional().default(true),
   customPermissions: permissionsOverrideSchema,
-  allowedCategories: z
-    .array(z.enum(NEWS_CATEGORIES as [NewsCategory, ...NewsCategory[]]))
-    .optional()
-    .default([]),
+  allowedCategories: z.array(z.string().trim().min(1).max(80)).optional().default([]),
 });
 
 export async function GET(request: NextRequest) {
@@ -233,6 +241,10 @@ export async function POST(request: Request) {
       mustChangePassword: data.mustChangePassword,
       permissionsJson,
       allowedCategoriesJson,
+      showInMasthead: data.showInMasthead,
+      mastheadOrder: data.mastheadOrder,
+      ukwLevel: data.ukwLevel || null,
+      ukwNumber: data.ukwNumber || null,
     },
     include: {
       _count: {

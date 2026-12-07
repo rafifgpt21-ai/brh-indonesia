@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { recordAuditLog } from "@/lib/audit";
 import {
   checkLoginRateLimit,
   clearLoginRateLimit,
@@ -7,6 +8,7 @@ import {
   getClientMetadata,
   recordLoginFailure,
 } from "@/lib/auth";
+import { decryptSecret, verifyTotpCode } from "@/lib/crypto-utils";
 import { verifyPassword } from "@/lib/password";
 import { getPrisma, hasDatabaseConfig } from "@/lib/prisma";
 import { serializeAccount } from "@/lib/serializers";
@@ -15,6 +17,7 @@ const loginSchema = z.object({
   identifier: z.string().trim().min(1, "Masukkan username atau email."),
   password: z.string().min(1, "Masukkan kata sandi."),
   remember: z.boolean().optional().default(true),
+  totpCode: z.string().trim().optional(),
 });
 
 export async function POST(request: Request) {
@@ -89,6 +92,32 @@ export async function POST(request: Request) {
     );
   }
 
+  // Enforce 2FA TOTP if enabled on this account
+  if (account.totpEnabled && account.totpSecretEncrypted) {
+    if (!parsed.data.totpCode) {
+      return NextResponse.json(
+        {
+          ok: false,
+          requiresTotp: true,
+          error: "Masukkan 6 digit kode dari aplikasi Authenticator Anda.",
+        },
+        { status: 401 },
+      );
+    }
+    const secret = decryptSecret(account.totpSecretEncrypted);
+    if (!verifyTotpCode(secret, parsed.data.totpCode)) {
+      await recordLoginFailure(rateKey);
+      return NextResponse.json(
+        {
+          ok: false,
+          requiresTotp: true,
+          error: "Kode 2FA tidak sesuai. Periksa aplikasi Authenticator Anda.",
+        },
+        { status: 401 },
+      );
+    }
+  }
+
   await clearLoginRateLimit(rateKey);
 
   const updated = await prisma.editorAccount.update({
@@ -97,6 +126,15 @@ export async function POST(request: Request) {
   });
 
   await createSessionForAccount(account.id, { remember: parsed.data.remember });
+  await recordAuditLog({
+    actorId: account.id,
+    actorName: account.name,
+    action: "LOGIN",
+    entityType: "EditorAccount",
+    entityId: account.id,
+    summary: `Masuk ke Ruang Redaksi (@${account.username})`,
+    ipAddress,
+  });
 
   return NextResponse.json({
     ok: true,

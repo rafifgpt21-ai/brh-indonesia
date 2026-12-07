@@ -1,64 +1,49 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo } from "react";
 import Link from "next/link";
-import {
-  NEWS_CATEGORIES,
-  type Article,
-  type BriefingPoint,
-  type NewsCategory,
+import type {
+  AdCampaignItem,
+  Article,
+  BriefingPoint,
+  CategoryItem,
+  HomepageLayoutData,
+  NavigationItemData,
+  SiteSettingsBundle,
+  SpecialSeriesItem,
+  TagItem,
 } from "@/lib/news-types";
 import { formatEditionDateWib, formatTimeWib } from "@/lib/format";
-import { BrandWordmark } from "./BrandWordmark";
 import { NewsImage } from "./NewsImage";
-import { IconClose, IconSearch } from "./Icons";
+import { PortalChrome } from "./PortalChrome";
+import { AdSlotBanner, NewsletterInlineBox } from "./ReaderWidgets";
+import { IconRadio } from "./Icons";
 
 interface PortalViewProps {
   articles: Article[];
   briefing: BriefingPoint[];
+  settings: SiteSettingsBundle;
+  categories: CategoryItem[];
+  navItems: NavigationItemData[];
+  layout: HomepageLayoutData;
+  trendingTags: TagItem[];
+  specialSeries: SpecialSeriesItem[];
+  ads: Record<string, AdCampaignItem | null>;
   isAuthenticated?: boolean;
-  initialQuery?: string;
-  initialCategory?: string;
 }
 
 export function PortalView({
   articles,
   briefing,
+  settings,
+  categories,
+  navItems,
+  layout,
+  trendingTags,
+  specialSeries,
+  ads,
   isAuthenticated = false,
-  initialQuery = "",
-  initialCategory = "Semua",
 }: PortalViewProps) {
-  const resolvedInitialCategory: "Semua" | NewsCategory = NEWS_CATEGORIES.includes(
-    initialCategory as NewsCategory,
-  )
-    ? (initialCategory as NewsCategory)
-    : "Semua";
-
-  const [selectedCategory, setSelectedCategory] = useState<"Semua" | NewsCategory>(
-    resolvedInitialCategory,
-  );
-  const [query, setQuery] = useState(initialQuery);
-  const [searchOpen, setSearchOpen] = useState(Boolean(initialQuery));
-  const searchInputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (
-        e.key === "/" &&
-        document.activeElement?.tagName !== "INPUT" &&
-        document.activeElement?.tagName !== "TEXTAREA"
-      ) {
-        e.preventDefault();
-        setSearchOpen(true);
-        window.requestAnimationFrame(() => searchInputRef.current?.focus());
-      } else if (e.key === "Escape" && searchOpen && !query) {
-        setSearchOpen(false);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [searchOpen, query]);
-
   const publishedArticles = useMemo(() => {
     return articles
       .filter((art) => art.status === "PUBLISHED")
@@ -69,375 +54,459 @@ export function PortalView({
       });
   }, [articles]);
 
-  const breakingArticle = useMemo(
-    () => publishedArticles.find((art) => art.isBreaking),
+  const articleById = useMemo(
+    () => new Map(publishedArticles.map((a) => [a.id, a])),
     [publishedArticles],
   );
 
-  const filteredArticles = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    return publishedArticles.filter((art) => {
-      if (selectedCategory !== "Semua" && art.category !== selectedCategory) {
-        return false;
-      }
-      if (!needle) return true;
-      const authorName = art.author?.name.toLowerCase() ?? "";
-      return (
-        art.title.toLowerCase().includes(needle) ||
-        art.summary.toLowerCase().includes(needle) ||
-        art.category.toLowerCase().includes(needle) ||
-        art.location.toLowerCase().includes(needle) ||
-        authorName.includes(needle) ||
-        art.tags.some((tag) => tag.toLowerCase().includes(needle))
-      );
-    });
-  }, [publishedArticles, selectedCategory, query]);
-
-  const isFiltered = selectedCategory !== "Semua" || query.trim().length > 0;
-
-  const {
-    leadStory,
-    featureStories,
-    deepDiveStory,
-    opinionStory,
-    indexStories,
-  } = useMemo(() => {
-    if (filteredArticles.length === 0) {
+  // Resolve breaking ribbon from layout.breakingConfig (with expiry guard)
+  const breakingState = useMemo(() => {
+    const cfg = layout.breakingConfig;
+    if (!cfg.enabled) return null;
+    if (cfg.expiresAt && new Date(cfg.expiresAt) <= new Date()) return null;
+    if (cfg.mode === "CUSTOM" && cfg.customText.trim()) {
       return {
-        leadStory: undefined,
-        featureStories: [] as Article[],
-        deepDiveStory: undefined,
-        opinionStory: undefined,
-        indexStories: [] as Article[],
+        id: "custom-breaking",
+        title: cfg.customText.trim(),
+        href: cfg.customHref.trim() || "/indeks",
       };
     }
+    const found = publishedArticles.find((a) => a.isBreaking);
+    return found
+      ? { id: found.id, title: found.title, href: found.isLiveBlog ? `/live/${found.slug}` : `/berita/${found.slug}` }
+      : null;
+  }, [layout.breakingConfig, publishedArticles]);
 
-    if (isFiltered) {
-      return {
-        leadStory: filteredArticles[0],
-        featureStories: [] as Article[],
-        deepDiveStory: undefined,
-        opinionStory: undefined,
-        indexStories: filteredArticles.slice(1),
-      };
-    }
-
-    const lead =
-      filteredArticles.find((art) => art.isLead) ?? filteredArticles[0];
-    const usedIds = new Set<string>([lead.id]);
-
-    const deepDive = filteredArticles.find(
-      (art) => !usedIds.has(art.id) && art.format === "DEEP_DIVE",
-    );
-    if (deepDive) usedIds.add(deepDive.id);
-
-    const opinion = filteredArticles.find(
-      (art) =>
-        !usedIds.has(art.id) &&
-        (art.format === "OPINION" || art.category === "Opini"),
-    );
-    if (opinion) usedIds.add(opinion.id);
-
-    const remaining = filteredArticles.filter((art) => !usedIds.has(art.id));
-    const features = remaining.slice(0, 3);
-    const index = remaining.slice(3);
-
-    return {
-      leadStory: lead,
-      featureStories: features,
-      deepDiveStory: deepDive,
-      opinionStory: opinion,
-      indexStories: index,
-    };
-  }, [filteredArticles, isFiltered]);
-
-  const latestWire = useMemo(() => {
-    if (!leadStory || publishedArticles.length <= 5) {
-      return publishedArticles.slice(0, 6);
-    }
-    return publishedArticles
-      .filter((art) => art.id !== leadStory.id)
-      .slice(0, 6);
-  }, [publishedArticles, leadStory]);
-
-  const showBreakingRibbon = Boolean(
-    !isFiltered && breakingArticle && breakingArticle.id !== leadStory?.id,
+  const liveBlogs = useMemo(
+    () => publishedArticles.filter((a) => a.isLiveBlog && a.liveBlogStatus === "LIVE").slice(0, 3),
+    [publishedArticles],
   );
-
-  const popularArticles = useMemo(() => {
-    return [...publishedArticles]
-      .sort((a, b) => b.views - a.views)
-      .slice(0, 5);
-  }, [publishedArticles]);
 
   const editionDate = formatEditionDateWib(
     publishedArticles[0]?.publishedAt ?? new Date().toISOString(),
   );
 
-  const toggleSearch = () => {
-    setSearchOpen((prev) => {
-      const next = !prev;
-      if (next) {
-        window.requestAnimationFrame(() => searchInputRef.current?.focus());
-      } else {
-        setQuery("");
+  // Compute deduplicated article allocation across ordered enabled homepage sections
+  const renderedZones = useMemo(() => {
+    const usedIds = new Set<string>();
+    const activeSections = layout.sections.filter((s) => s.enabled);
+
+    return activeSections.map((sec) => {
+      const pinExpired = Boolean(sec.pinExpiresAt && new Date(sec.pinExpiresAt) <= new Date());
+      const pinned = !pinExpired
+        ? sec.pinnedArticleIds
+            .map((id) => articleById.get(id))
+            .filter((a): a is Article => Boolean(a))
+        : [];
+
+      const pool = publishedArticles.filter((a) => {
+        if (sec.deduplicate && usedIds.has(a.id)) return false;
+        if (sec.categorySlug && a.categorySlug !== sec.categorySlug) return false;
+        if (sec.format && a.format !== sec.format) return false;
+        return true;
+      });
+
+      if (sec.type === "BROADSHEET_HERO") {
+        const lead =
+          pinned[0] ??
+          pool.find((a) => a.isLead) ??
+          pool[0];
+        if (lead) usedIds.add(lead.id);
+
+        const features: Article[] = [];
+        for (const p of pinned.slice(1)) {
+          if (!usedIds.has(p.id) && features.length < 3) {
+            features.push(p);
+            usedIds.add(p.id);
+          }
+        }
+        for (const a of pool) {
+          if (features.length >= 3) break;
+          if (!usedIds.has(a.id) && a.format !== "OPINION") {
+            features.push(a);
+            usedIds.add(a.id);
+          }
+        }
+        return { sec, lead, features };
       }
-      return next;
+
+      if (sec.type === "SPOTLIGHT_DEEP_OPINION") {
+        const deepDive =
+          pinned.find((a) => a.format === "DEEP_DIVE") ??
+          pool.find((a) => a.format === "DEEP_DIVE");
+        if (deepDive) usedIds.add(deepDive.id);
+
+        const opinion =
+          pinned.find((a) => a.format === "OPINION" || a.category === "Opini") ??
+          pool.find((a) => !usedIds.has(a.id) && (a.format === "OPINION" || a.category === "Opini"));
+        if (opinion) usedIds.add(opinion.id);
+
+        return { sec, deepDive, opinion };
+      }
+
+      const items: Article[] = [];
+      for (const p of pinned) {
+        if (!usedIds.has(p.id) || !sec.deduplicate) {
+          items.push(p);
+          if (sec.deduplicate) usedIds.add(p.id);
+        }
+      }
+      if (sec.sourceMode !== "MANUAL") {
+        for (const a of pool) {
+          if (items.length >= sec.limit) break;
+          if (!items.some((x) => x.id === a.id)) {
+            items.push(a);
+            if (sec.deduplicate) usedIds.add(a.id);
+          }
+        }
+      }
+      return { sec, items };
     });
-  };
+  }, [layout.sections, publishedArticles, articleById]);
+
+  const firstHeroZone = renderedZones.find((z) => z.sec.type === "BROADSHEET_HERO");
+  const leadId = firstHeroZone?.lead?.id;
+
+  // Deduplicate Terkini & Terpopuler strictly against Lead + Trio (show fewer titles if stock is thin)
+  const { latestWire, popularArticles } = useMemo(() => {
+    const heroIds = new Set<string>();
+    if (firstHeroZone?.lead) heroIds.add(firstHeroZone.lead.id);
+    for (const f of firstHeroZone?.features ?? []) heroIds.add(f.id);
+
+    const wire = publishedArticles.filter((a) => !heroIds.has(a.id)).slice(0, 5);
+    const wireIds = new Set(wire.map((a) => a.id));
+
+    const popularPool = [...publishedArticles]
+      .sort((a, b) => b.views - a.views)
+      .filter((a) => !heroIds.has(a.id) && !wireIds.has(a.id));
+
+    const fallbackPopular =
+      popularPool.length >= 3
+        ? popularPool.slice(0, 5)
+        : [...publishedArticles]
+            .sort((a, b) => b.views - a.views)
+            .filter((a) => a.id !== leadId)
+            .slice(0, 5);
+
+    return { latestWire: wire, popularArticles: fallbackPopular };
+  }, [publishedArticles, firstHeroZone, leadId]);
+
+  const showBreakingRibbon = Boolean(breakingState && breakingState.id !== leadId);
 
   return (
-    <div className="portal-shell">
-      <header className="portal-header">
-        <div className="page-wrap portal-header-inner">
-          <div className="portal-brand-cluster">
-            <BrandWordmark href="/" />
-            <span className="portal-header-sep" aria-hidden="true" />
-            <span className="edition-date tabular">{editionDate}</span>
-          </div>
-
-          <nav className="portal-nav portal-nav-desktop" aria-label="Rubrik berita">
-            {(["Semua", ...NEWS_CATEGORIES] as const).map((cat) => {
-              const active = selectedCategory === cat;
-              return (
-                <button
-                  key={cat}
-                  type="button"
-                  className="nav-link"
-                  data-active={active ? "true" : undefined}
-                  aria-pressed={active}
-                  onClick={() => setSelectedCategory(cat)}
-                >
-                  {cat === "Semua" ? "Terbaru" : cat}
-                </button>
-              );
-            })}
-          </nav>
-
-          <div className="header-actions">
-            <button
-              type="button"
-              className="btn-ghost btn-icon"
-              data-open={searchOpen ? "true" : undefined}
-              aria-label={searchOpen ? "Tutup pencarian" : "Cari berita"}
-              aria-expanded={searchOpen}
-              title="Cari berita (/)"
-              onClick={toggleSearch}
-            >
-              {searchOpen ? <IconClose size={16} /> : <IconSearch size={16} />}
-            </button>
-
-            <Link
-              href={isAuthenticated ? "/redaksi" : "/redaksi/masuk"}
-              className="btn-raised btn-compact"
-            >
-              {isAuthenticated ? "Ruang Redaksi" : "Redaksi"}
-            </Link>
-          </div>
-        </div>
-
-        {searchOpen && (
-          <div className="search-drawer">
-            <div className="page-wrap search-drawer-inner">
-              <div className="search-well">
-                <span className="search-well-icon">
-                  <IconSearch size={15} />
+    <PortalChrome
+      settings={settings}
+      categories={categories}
+      navItems={navItems}
+      trendingTags={trendingTags}
+      announcement={layout.announcementConfig}
+      isAuthenticated={isAuthenticated}
+    >
+      <div className="portal-stack">
+        {showBreakingRibbon && breakingState && (
+          <div className="breaking-band">
+            <div className="page-wrap breaking-ribbon">
+              <Link href={breakingState.href} className="breaking-link">
+                <span className="breaking-label">
+                  <span className="breaking-dot" aria-hidden="true" />
+                  <span>Kilas</span>
                 </span>
-                <input
-                  ref={searchInputRef}
-                  type="search"
-                  className="well-input"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Cari judul berita, topik, kota, atau penulis..."
-                  aria-label="Cari berita"
-                />
-                {query && (
-                  <button
-                    type="button"
-                    className="btn-ghost btn-icon search-well-clear"
-                    onClick={() => setQuery("")}
-                    aria-label="Hapus kata kunci"
-                  >
-                    <IconClose size={14} />
-                  </button>
-                )}
-              </div>
+                <span className="breaking-text">{breakingState.title}</span>
+              </Link>
             </div>
           </div>
         )}
-      </header>
 
-      <nav className="mobile-desk-bar" aria-label="Rubrik berita seluler">
-        <div className="portal-nav">
-          {(["Semua", ...NEWS_CATEGORIES] as const).map((cat) => {
-            const active = selectedCategory === cat;
-            return (
-              <button
-                key={cat}
-                type="button"
-                className="nav-link"
-                data-active={active ? "true" : undefined}
-                aria-pressed={active}
-                onClick={() => setSelectedCategory(cat)}
-              >
-                {cat === "Semua" ? "Terbaru" : cat}
-              </button>
-            );
-          })}
-        </div>
-      </nav>
+        {ads.HEADER_TOP && (
+          <div className="page-wrap">
+            <AdSlotBanner campaign={ads.HEADER_TOP} />
+          </div>
+        )}
 
-      {showBreakingRibbon && breakingArticle && (
-        <div className="breaking-ribbon">
-          <div className="page-wrap breaking-ribbon-inner">
-            <Link href={`/berita/${breakingArticle.slug}`} className="breaking-link">
-              <span className="breaking-label">
-                <span className="breaking-dot" aria-hidden="true" />
-                <span>Kilas</span>
+        {/* Slim Live Coverage Strip */}
+        {liveBlogs.length > 0 && (
+          <section className="live-strip-band" aria-label="Liputan langsung">
+            <div className="page-wrap live-strip-card">
+              <span className="live-badge">
+                <IconRadio size={12} />
+                <span>Sedang Berlangsung</span>
               </span>
-              <span className="breaking-text">{breakingArticle.title}</span>
-            </Link>
-          </div>
-        </div>
-      )}
+              {liveBlogs.map((lb) => (
+                <Link
+                  key={lb.id}
+                  href={`/live/${lb.slug}`}
+                  style={{ fontWeight: 600, fontSize: 13.5, color: "var(--text-primary)" }}
+                >
+                  {lb.title} →
+                </Link>
+              ))}
+            </div>
+          </section>
+        )}
 
-      {isFiltered && (
-        <div className="active-filter-strip">
-          <div className="page-wrap active-filter-inner">
-            <span>
-              <strong className="tabular">{filteredArticles.length}</strong> berita
-              {selectedCategory !== "Semua" ? ` di ${selectedCategory}` : ""}
-              {query.trim() ? ` untuk "${query.trim()}"` : ""}
-            </span>
-            <button
-              type="button"
-              className="btn-ghost btn-compact"
-              onClick={() => {
-                setSelectedCategory("Semua");
-                setQuery("");
-                setSearchOpen(false);
-              }}
-            >
-              Reset
-            </button>
-          </div>
-        </div>
-      )}
-
-      <main style={{ flex: 1 }}>
-        {!leadStory ? (
+        {publishedArticles.length === 0 ? (
           <div className="page-wrap" style={{ paddingBlock: 72, textAlign: "center" }}>
             <p style={{ margin: "0 0 14px", color: "var(--text-secondary)" }}>
-              Tidak ada berita yang sesuai dengan filter saat ini.
+              Belum ada berita yang diterbitkan. Masuk ke Ruang Redaksi untuk menulis berita pertama.
             </p>
-            <button
-              type="button"
-              className="btn-raised"
-              onClick={() => {
-                setSelectedCategory("Semua");
-                setQuery("");
-              }}
-            >
-              Tampilkan semua berita
-            </button>
+            <Link href="/redaksi" className="btn-raised">
+              Buka Ruang Redaksi
+            </Link>
           </div>
         ) : (
-          <>
-            {/* ZONE 1: Architectural Front-Page Broadsheet (White Stage + Matte Right Rail) */}
-            <section className="zone-broadsheet" aria-label="Berita utama dan terkini">
-              <div className="broadsheet-shell">
-                <div className="broadsheet-main">
-                  <article className="broadsheet-lead">
-                    <Link
-                      href={`/berita/${leadStory.slug}`}
-                      className="editorial-link story-link lead-header-stack"
-                    >
-                      <div className="media-frame media-frame-lead">
-                        <NewsImage
-                          src={leadStory.coverImage}
-                          alt={leadStory.coverCaption || leadStory.title}
-                          priority
-                          sizes="(max-width: 1024px) 100vw, 44vw"
-                        />
-                      </div>
-                      <div className="lead-text-col">
-                        <div className="meta-line">
-                          {leadStory.isBreaking && (
-                            <>
-                              <span className="breaking-label">
-                                <span className="breaking-dot" aria-hidden="true" />
-                                <span>Kilas</span>
-                              </span>
-                              <span className="meta-dot" aria-hidden="true">·</span>
-                            </>
-                          )}
-                          <span className="desk-tag">{leadStory.category}</span>
-                          <span className="meta-dot" aria-hidden="true">·</span>
-                          <span>{leadStory.location}</span>
-                          <span className="meta-dot" aria-hidden="true">·</span>
-                          <span className="tabular">
-                            {formatTimeWib(leadStory.publishedAt)} WIB
-                          </span>
-                        </div>
-                        <h1 className="headline-lead">{leadStory.title}</h1>
-                        <p className="lead-deck">{leadStory.summary}</p>
-                        <div className="meta-line lead-byline">
-                          <span>{leadStory.author?.name ?? "Redaksi BRH"}</span>
-                          <span className="meta-dot" aria-hidden="true">·</span>
-                          <span className="tabular">{leadStory.readMinutes} mnt baca</span>
-                        </div>
-                      </div>
-                    </Link>
-                  </article>
+          renderedZones.map((zone) => {
+            const { sec } = zone;
 
-                  {!isFiltered && featureStories.length > 0 && (
-                    <div className="broadsheet-trio" aria-label="Pilihan utama">
-                      {featureStories.map((article) => (
-                        <article key={article.id} className="trio-cell">
-                          <Link
-                            href={`/berita/${article.slug}`}
-                            className="editorial-link story-link feature-item"
-                          >
-                            <div className="media-frame">
-                              <NewsImage
-                                src={article.coverImage}
-                                alt={article.coverCaption || article.title}
-                                sizes="(max-width: 768px) 100vw, 24vw"
-                              />
-                            </div>
+            if (sec.type === "BROADSHEET_HERO" && zone.lead) {
+              const leadStory = zone.lead;
+              const featureStories = zone.features ?? [];
+              return (
+                <section key={sec.id} className="zone-broadsheet" aria-label={sec.title}>
+                  <div className="broadsheet-shell">
+                    <div className="broadsheet-main">
+                      <article className="broadsheet-lead">
+                        <Link
+                          href={leadStory.isLiveBlog ? `/live/${leadStory.slug}` : `/berita/${leadStory.slug}`}
+                          className="editorial-link story-link lead-header-stack"
+                        >
+                          <div className="media-frame media-frame-lead">
+                            <span
+                              className="glass-media-badge"
+                              data-tone={leadStory.isLiveBlog || leadStory.isBreaking ? "live" : undefined}
+                            >
+                              {(leadStory.isLiveBlog || leadStory.isBreaking) && (
+                                <span className="breaking-dot" style={{ background: "#fff", boxShadow: "none" }} aria-hidden="true" />
+                              )}
+                              <span>
+                                {leadStory.isLiveBlog
+                                  ? "Liputan Langsung"
+                                  : leadStory.isBreaking
+                                    ? `Kilas · ${leadStory.category}`
+                                    : leadStory.category}
+                              </span>
+                            </span>
+                            <NewsImage
+                              src={leadStory.coverImage}
+                              alt={leadStory.coverCaption || leadStory.title}
+                              priority
+                              sizes="(max-width: 1024px) 100vw, 44vw"
+                            />
+                          </div>
+                          <div className="lead-text-col">
                             <div className="meta-line">
-                              <span className="desk-tag">{article.category}</span>
+                              <span>{leadStory.location}</span>
                               <span className="meta-dot" aria-hidden="true">·</span>
-                              <span className="tabular">
-                                {formatTimeWib(article.publishedAt)} WIB
-                              </span>
+                              <span className="tabular">{formatTimeWib(leadStory.publishedAt)} WIB</span>
                             </div>
-                            <h2 className="headline-card">{article.title}</h2>
-                            <p className="card-summary card-summary-clamp">{article.summary}</p>
-                          </Link>
-                        </article>
-                      ))}
-                    </div>
-                  )}
+                            <h1 className="headline-lead">{leadStory.title}</h1>
+                            <p className="lead-deck">{leadStory.summary}</p>
+                            <div className="meta-line lead-byline">
+                              <strong style={{ color: "var(--text-primary)", fontWeight: 600 }}>
+                                {leadStory.author?.name ?? "Redaksi BRH"}
+                              </strong>
+                            </div>
+                          </div>
+                        </Link>
+                      </article>
 
-                  {isFiltered && indexStories.length > 0 && (
-                    <div className="broadsheet-filtered-list" aria-label="Hasil lainnya">
-                      {indexStories.map((article) => (
+                      {featureStories.length > 0 && (
+                        <div className="broadsheet-trio" aria-label="Pilihan utama">
+                          {featureStories.map((article) => (
+                            <article key={article.id} className="trio-cell">
+                              <Link
+                                href={article.isLiveBlog ? `/live/${article.slug}` : `/berita/${article.slug}`}
+                                className="editorial-link story-link feature-item"
+                              >
+                                <div className="media-frame">
+                                  <span
+                                    className="glass-media-badge"
+                                    data-tone={article.isLiveBlog ? "live" : undefined}
+                                  >
+                                    {article.isLiveBlog ? "LIVE" : article.category}
+                                  </span>
+                                  <NewsImage
+                                    src={article.coverImage}
+                                    alt={article.coverCaption || article.title}
+                                    sizes="(max-width: 768px) 100vw, 24vw"
+                                  />
+                                </div>
+                                <div className="meta-line">
+                                  <span>{article.location}</span>
+                                  <span className="meta-dot" aria-hidden="true">·</span>
+                                  <span className="tabular">{formatTimeWib(article.publishedAt)} WIB</span>
+                                </div>
+                                <h2 className="headline-card">{article.title}</h2>
+                                <p className="card-summary card-summary-clamp">{article.summary}</p>
+                              </Link>
+                            </article>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <aside className="broadsheet-rail" aria-label="Berita terkini dan terpopuler">
+                      {latestWire.length > 0 && (
+                        <div className="rail-section">
+                          <div className="rail-band">
+                            <h2 className="section-heading">Terkini</h2>
+                            <Link href="/indeks" className="meta-line" style={{ color: "var(--accent-text)", fontWeight: 600 }}>
+                              Indeks →
+                            </Link>
+                          </div>
+                          <ol className="wire-list">
+                            {latestWire.map((item) => (
+                              <li key={item.id} className="wire-entry">
+                                <Link
+                                  href={item.isLiveBlog ? `/live/${item.slug}` : `/berita/${item.slug}`}
+                                  className="editorial-link wire-entry-link"
+                                >
+                                  <span className="wire-timestamp tabular">{formatTimeWib(item.publishedAt)}</span>
+                                  <div style={{ minWidth: 0 }}>
+                                    <p className="headline-wire">{item.title}</p>
+                                    <span className="meta-line">{item.category}</span>
+                                  </div>
+                                </Link>
+                              </li>
+                            ))}
+                          </ol>
+                        </div>
+                      )}
+
+                      {popularArticles.length > 0 && (
+                        <div className="rail-section">
+                          <div className="rail-band">
+                            <h2 className="section-heading">Terpopuler</h2>
+                          </div>
+                          <ol className="popular-list">
+                            {popularArticles.map((article, idx) => (
+                              <li key={article.id} className="popular-row">
+                                <Link href={`/berita/${article.slug}`} className="editorial-link popular-link">
+                                  <span className="popular-num tabular">{String(idx + 1).padStart(2, "0")}</span>
+                                  <div style={{ minWidth: 0 }}>
+                                    <p className="headline-wire">{article.title}</p>
+                                    <span className="meta-line">{article.category}</span>
+                                  </div>
+                                </Link>
+                              </li>
+                            ))}
+                          </ol>
+                        </div>
+                      )}
+
+                      {ads.SIDEBAR_RAIL && (
+                        <div className="rail-section">
+                          <AdSlotBanner campaign={ads.SIDEBAR_RAIL} />
+                        </div>
+                      )}
+                    </aside>
+                  </div>
+                </section>
+              );
+            }
+
+            if (sec.type === "SPECIAL_SERIES_BANNER" && specialSeries.length > 0) {
+              const topSeries = specialSeries[0];
+              return (
+                <section key={sec.id} className="series-home-band" aria-label="Liputan khusus">
+                  <div className="page-wrap">
+                    <Link href={`/liputan-khusus/${topSeries.slug}`} className="series-banner-card editorial-link story-link">
+                      <div className="series-banner-copy">
+                        <span className="desk-tag" style={{ color: topSeries.accentColor }}>
+                          Liputan Khusus · {topSeries.articleCount ?? 0} Bagian
+                        </span>
+                        <h2 className="headline-spotlight" style={{ margin: 0 }}>{topSeries.title}</h2>
+                        <p className="card-summary" style={{ margin: 0 }}>{topSeries.summary}</p>
+                        <span style={{ fontSize: 13, fontWeight: 600, color: "var(--accent-text)", marginTop: 4 }}>
+                          Baca seri →
+                        </span>
+                      </div>
+                      {topSeries.coverImage && (
+                        <div className="media-frame media-frame-wide" style={{ minHeight: 200 }}>
+                          <NewsImage src={topSeries.coverImage} alt={topSeries.title} sizes="(max-width: 768px) 100vw, 44vw" />
+                        </div>
+                      )}
+                    </Link>
+                  </div>
+                </section>
+              );
+            }
+
+            if (sec.type === "SPOTLIGHT_DEEP_OPINION" && (zone.deepDive || zone.opinion)) {
+              return (
+                <section key={sec.id} className="zone-spotlight" aria-label={sec.title}>
+                  <div className="page-wrap spotlight-grid">
+                    {zone.deepDive && (
+                      <article className="spotlight-deep">
+                        <Link href={`/berita/${zone.deepDive.slug}`} className="editorial-link story-link spotlight-feature">
+                          <div className="media-frame media-frame-wide">
+                            <span className="glass-media-badge">Laporan Mendalam</span>
+                            <NewsImage
+                              src={zone.deepDive.coverImage}
+                              alt={zone.deepDive.coverCaption || zone.deepDive.title}
+                              sizes="(max-width: 1024px) 100vw, 34vw"
+                            />
+                          </div>
+                          <div className="lead-text-col">
+                            <div className="meta-line">
+                              <span className="desk-tag">{zone.deepDive.category}</span>
+                              <span className="meta-dot">·</span>
+                              <span>{zone.deepDive.location}</span>
+                            </div>
+                            <h2 className="headline-spotlight">{zone.deepDive.title}</h2>
+                            <p className="card-summary">{zone.deepDive.summary}</p>
+                            <div className="meta-line">
+                              <strong style={{ color: "var(--text-primary)", fontWeight: 600 }}>
+                                {zone.deepDive.author?.name ?? "Redaksi BRH"}
+                              </strong>
+                            </div>
+                          </div>
+                        </Link>
+                      </article>
+                    )}
+
+                    {zone.opinion && (
+                      <aside className="spotlight-opinion" aria-label="Kolom opini">
+                        <Link href={`/berita/${zone.opinion.slug}`} className="editorial-link opinion-plaque">
+                          <span className="section-heading">Kolom Opini</span>
+                          <h2 className="headline-opinion">{zone.opinion.title}</h2>
+                          <p className="card-summary">{zone.opinion.summary}</p>
+                          <div className="opinion-author">
+                            <strong style={{ color: "var(--text-primary)", fontWeight: 600 }}>
+                              {zone.opinion.author?.name ?? "Redaksi"}
+                            </strong>
+                            <span className="meta-dot">·</span>
+                            <span>{zone.opinion.author?.jobTitle ?? "Kolumnis"}</span>
+                          </div>
+                        </Link>
+                      </aside>
+                    )}
+                  </div>
+                </section>
+              );
+            }
+
+            if ((sec.type === "INDEX_FEED" || sec.type === "CATEGORY_CLUSTER") && zone.items && zone.items.length > 0) {
+              return (
+                <section key={sec.id} className="zone-index" aria-label={sec.title}>
+                  <div className="page-wrap">
+                    <div className="zone-section-head">
+                      <h2 className="section-heading">{sec.title}</h2>
+                      <Link
+                        href={sec.categorySlug ? `/rubrik/${sec.categorySlug}` : "/indeks"}
+                        style={{ fontSize: 13, fontWeight: 600, color: "var(--accent-text)" }}
+                      >
+                        Lihat semua →
+                      </Link>
+                    </div>
+                    <div className="index-grid-2">
+                      {zone.items.map((article) => (
                         <article key={article.id}>
-                          <Link
-                            href={`/berita/${article.slug}`}
-                            className="editorial-link story-link index-row"
-                          >
+                          <Link href={`/berita/${article.slug}`} className="editorial-link story-link index-row">
                             <div className="index-copy">
                               <div className="meta-line">
                                 <span className="desk-tag">{article.category}</span>
-                                <span className="meta-dot" aria-hidden="true">·</span>
-                                <span>{article.location}</span>
-                                <span className="meta-dot" aria-hidden="true">·</span>
-                                <span className="tabular">
-                                  {formatTimeWib(article.publishedAt)} WIB
-                                </span>
+                                <span className="meta-dot">·</span>
+                                <span className="tabular">{formatTimeWib(article.publishedAt)} WIB</span>
                               </div>
                               <h3 className="headline-row">{article.title}</h3>
                               <p className="card-summary card-summary-clamp">{article.summary}</p>
@@ -446,210 +515,61 @@ export function PortalView({
                               <NewsImage
                                 src={article.coverImage}
                                 alt={article.coverCaption || article.title}
-                                sizes="160px"
+                                sizes="156px"
                               />
                             </div>
                           </Link>
                         </article>
                       ))}
                     </div>
-                  )}
-                </div>
-
-                {/* Right Matte Live Rail (Panel Layer 2 — Echoes Ruang Redaksi Inspector) */}
-                <aside className="broadsheet-rail" aria-label="Berita terkini dan terpopuler">
-                  <div className="rail-band">
-                    <h2 className="section-heading">Terkini</h2>
-                    <span className="meta-line tabular">WIB</span>
                   </div>
-                  <ol className="wire-list">
-                    {latestWire.map((item) => (
-                      <li key={item.id} className="wire-entry">
-                        <Link
-                          href={`/berita/${item.slug}`}
-                          className="editorial-link wire-entry-link"
-                        >
-                          <span className="wire-timestamp tabular">
-                            {formatTimeWib(item.publishedAt)}
-                          </span>
-                          <div style={{ minWidth: 0 }}>
-                            <p className="headline-wire">{item.title}</p>
-                            <span className="meta-line">{item.category}</span>
-                          </div>
-                        </Link>
-                      </li>
-                    ))}
-                  </ol>
+                </section>
+              );
+            }
 
-                  {popularArticles.length > 0 && (
-                    <>
-                      <div className="rail-band rail-band-top">
-                        <h2 className="section-heading">Terpopuler</h2>
-                      </div>
-                      <ol className="popular-list">
-                        {popularArticles.map((article, idx) => (
-                          <li key={article.id} className="popular-row">
-                            <Link
-                              href={`/berita/${article.slug}`}
-                              className="editorial-link popular-link"
-                            >
-                              <span className="popular-num tabular">
-                                {String(idx + 1).padStart(2, "0")}
-                              </span>
-                              <div style={{ minWidth: 0 }}>
-                                <p className="headline-wire">{article.title}</p>
-                                <span className="meta-line">{article.category}</span>
-                              </div>
-                            </Link>
-                          </li>
-                        ))}
-                      </ol>
-                    </>
-                  )}
-                </aside>
-              </div>
-            </section>
-
-            {/* ZONE 2: Calm Matte Spotlight Band (Laporan Mendalam & Kolom Opini) */}
-            {(deepDiveStory || opinionStory) && (
-              <section className="zone-spotlight" aria-label="Laporan mendalam dan opini">
-                <div className="page-wrap spotlight-grid">
-                  {deepDiveStory && (
-                    <article className="spotlight-deep">
-                      <p className="section-heading" style={{ marginBottom: 16 }}>
-                        Laporan Mendalam
-                      </p>
-                      <Link
-                        href={`/berita/${deepDiveStory.slug}`}
-                        className="editorial-link story-link spotlight-feature"
-                      >
-                        <div className="media-frame media-frame-wide">
-                          <NewsImage
-                            src={deepDiveStory.coverImage}
-                            alt={deepDiveStory.coverCaption || deepDiveStory.title}
-                            sizes="(max-width: 1024px) 100vw, 34vw"
-                          />
-                        </div>
-                        <div className="lead-text-col">
-                          <div className="meta-line">
-                            <span className="desk-tag">{deepDiveStory.category}</span>
-                            <span className="meta-dot" aria-hidden="true">·</span>
-                            <span className="tabular">
-                              {deepDiveStory.readMinutes} mnt baca
-                            </span>
-                          </div>
-                          <h2 className="headline-spotlight">{deepDiveStory.title}</h2>
-                          <p className="card-summary">{deepDiveStory.summary}</p>
-                          <div className="meta-line">
-                            <span>{deepDiveStory.author?.name ?? "Redaksi BRH"}</span>
-                          </div>
-                        </div>
-                      </Link>
-                    </article>
-                  )}
-
-                  {opinionStory && (
-                    <aside className="spotlight-opinion" aria-label="Kolom opini">
-                      <p className="section-heading">Kolom Opini</p>
-                      <Link
-                        href={`/berita/${opinionStory.slug}`}
-                        className="editorial-link opinion-plaque"
-                      >
-                        <span className="opinion-glyph" aria-hidden="true">“</span>
-                        <h2 className="headline-opinion">{opinionStory.title}</h2>
-                        <p className="card-summary">{opinionStory.summary}</p>
-                        <div className="opinion-author">
-                          <strong style={{ color: "var(--text-primary)", fontWeight: 600 }}>
-                            {opinionStory.author?.name ?? "Redaksi"}
-                          </strong>
-                          <span className="meta-dot" aria-hidden="true">·</span>
-                          <span>{opinionStory.author?.jobTitle ?? "Kolumnis"}</span>
-                        </div>
-                      </Link>
-                    </aside>
-                  )}
-                </div>
-              </section>
-            )}
-
-            {/* ZONE 3: Clean Full-Width Indeks Berita (Shown Only When Additional Stories Exist) */}
-            {!isFiltered && indexStories.length > 0 && (
-              <section className="zone-index" aria-label="Indeks berita">
-                <div className="page-wrap">
-                  <div className="zone-section-head">
-                    <h2 className="section-heading">Indeks Berita</h2>
+            if (sec.type === "DAILY_BRIEFING" && briefing.length > 0) {
+              return (
+                <section key={sec.id} className="zone-briefing" aria-label={sec.title}>
+                  <div className="page-wrap">
+                    <div className="zone-section-head">
+                      <h2 className="section-heading">{sec.title}</h2>
+                      <span className="meta-line tabular">{editionDate}</span>
+                    </div>
+                    <ul className="briefing-strip">
+                      {briefing.map((point) => (
+                        <li key={point.id} className="briefing-card">
+                          <span className="wire-timestamp tabular">{point.time} WIB</span>
+                          <Link href={`/berita/${point.articleSlug}`} className="editorial-link briefing-link">
+                            {point.text}
+                          </Link>
+                        </li>
+                      ))}
+                    </ul>
                   </div>
-                  <div className="index-grid-2">
-                    {indexStories.map((article) => (
-                      <article key={article.id}>
-                        <Link
-                          href={`/berita/${article.slug}`}
-                          className="editorial-link story-link index-row"
-                        >
-                          <div className="index-copy">
-                            <div className="meta-line">
-                              <span className="desk-tag">{article.category}</span>
-                              <span className="meta-dot" aria-hidden="true">·</span>
-                              <span>{article.location}</span>
-                              <span className="meta-dot" aria-hidden="true">·</span>
-                              <span className="tabular">
-                                {formatTimeWib(article.publishedAt)} WIB
-                              </span>
-                            </div>
-                            <h3 className="headline-row">{article.title}</h3>
-                            <p className="card-summary card-summary-clamp">{article.summary}</p>
-                          </div>
-                          <div className="index-thumb">
-                            <NewsImage
-                              src={article.coverImage}
-                              alt={article.coverCaption || article.title}
-                              sizes="156px"
-                            />
-                          </div>
-                        </Link>
-                      </article>
-                    ))}
-                  </div>
-                </div>
-              </section>
-            )}
+                </section>
+              );
+            }
 
-            {/* ZONE 4: Horizontal Editorial Digest Strip (Ringkasan Hari Ini) */}
-            {!isFiltered && briefing.length > 0 && (
-              <section className="zone-briefing" aria-label="Ringkasan hari ini">
-                <div className="page-wrap">
-                  <div className="zone-section-head">
-                    <h2 className="section-heading">Ringkasan Hari Ini</h2>
-                    <span className="meta-line tabular">{editionDate}</span>
-                  </div>
-                  <ul className="briefing-strip">
-                    {briefing.map((point) => (
-                      <li key={point.id} className="briefing-card">
-                        <span className="wire-timestamp tabular">{point.time} WIB</span>
-                        <Link href={`/berita/${point.articleSlug}`} className="editorial-link briefing-link">
-                          {point.text}
-                        </Link>
-                      </li>
-                    ))}
-                  </ul>
+            if (sec.type === "NEWSLETTER_BAND" && settings.features.newsletterEnabled) {
+              return (
+                <div key={sec.id} className="page-wrap">
+                  <NewsletterInlineBox />
                 </div>
-              </section>
-            )}
-          </>
+              );
+            }
+
+            if (sec.type === "AD_BANNER" && ads.INDEX_NATIVE) {
+              return (
+                <div key={sec.id} className="page-wrap">
+                  <AdSlotBanner campaign={ads.INDEX_NATIVE} />
+                </div>
+              );
+            }
+
+            return null;
+          })
         )}
-      </main>
-
-      <footer className="portal-footer">
-        <div className="page-wrap portal-footer-inner">
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <BrandWordmark href="/" compact />
-            <span>BRH Indonesia · Jurnalisme Independen</span>
-          </div>
-          <Link href={isAuthenticated ? "/redaksi" : "/redaksi/masuk"} className="footer-link">
-            Ruang Redaksi
-          </Link>
-        </div>
-      </footer>
-    </div>
+      </div>
+    </PortalChrome>
   );
 }

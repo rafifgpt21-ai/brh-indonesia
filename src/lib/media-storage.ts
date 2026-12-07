@@ -20,6 +20,12 @@ const MIME_TO_EXT: Record<string, string> = {
   "image/webp": ".webp",
   "image/avif": ".avif",
   "application/pdf": ".pdf",
+  "audio/mpeg": ".mp3",
+  "audio/mp3": ".mp3",
+  "audio/mp4": ".m4a",
+  "audio/wav": ".wav",
+  "audio/ogg": ".ogg",
+  "audio/webm": ".webm",
 };
 
 const EXT_TO_MIME: Record<string, string> = {
@@ -29,9 +35,14 @@ const EXT_TO_MIME: Record<string, string> = {
   ".webp": "image/webp",
   ".avif": "image/avif",
   ".pdf": "application/pdf",
+  ".mp3": "audio/mpeg",
+  ".m4a": "audio/mp4",
+  ".wav": "audio/wav",
+  ".ogg": "audio/ogg",
+  ".webm": "audio/webm",
 };
 
-export type UploadKind = "cover" | "image" | "pdf" | "avatar";
+export type UploadKind = "cover" | "image" | "pdf" | "avatar" | "audio" | "banner";
 
 export function isValidUploadKey(key: string): boolean {
   if (!key || !key.startsWith("uploads/")) return false;
@@ -159,7 +170,7 @@ export async function deleteUploadedMediaUrls(urls: string[]): Promise<void> {
           }),
         );
       } catch {
-        // Ignore non-critical cleanup failure
+        // Ignore
       }
     } else {
       try {

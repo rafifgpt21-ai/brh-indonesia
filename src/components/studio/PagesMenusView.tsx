@@ -1,0 +1,483 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import dynamic from "next/dynamic";
+import Link from "next/link";
+import type { CategoryItem, NavigationItemData, StaticPageItem } from "@/lib/news-types";
+import { IconArrowDown, IconArrowUp, IconArrowUpRight, IconPlus, IconTrash } from "@/components/Icons";
+import { usePublishProgress } from "./PublishProgressProvider";
+import { SegmentedControl, StudioSheet, TactileSwitch } from "./StudioPrimitives";
+
+const RichTextBlockEditor = dynamic(
+  () => import("./RichTextBlockEditor").then((m) => m.RichTextBlockEditor),
+  { ssr: false },
+);
+
+const MENU_LOCATIONS: Array<{ id: NavigationItemData["menuLocation"]; label: string }> = [
+  { id: "HEADER", label: "Header" },
+  { id: "FOOTER_INFO", label: "Footer Info" },
+  { id: "FOOTER_LAYANAN", label: "Footer Layanan" },
+];
+
+export function PagesMenusView({
+  categories,
+  lockedTab,
+  onOpenPages,
+}: {
+  categories: CategoryItem[];
+  lockedTab?: "menus" | "pages";
+  onOpenPages?: () => void;
+}) {
+  const { notify } = usePublishProgress();
+  const [subTab, setSubTab] = useState<"menus" | "pages">(lockedTab ?? "menus");
+  const activeTab = lockedTab ?? subTab;
+  const [navItems, setNavItems] = useState<NavigationItemData[]>([]);
+  const [pages, setPages] = useState<StaticPageItem[]>([]);
+  const [activeLoc, setActiveLoc] = useState<NavigationItemData["menuLocation"]>("HEADER");
+  const [errMsg, setErrMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  // Add menu sheet
+  const [menuSheetOpen, setMenuSheetOpen] = useState(false);
+  const [navLabel, setNavLabel] = useState("");
+  const [navHref, setNavHref] = useState("");
+  const [navType, setNavType] = useState<NavigationItemData["targetType"]>("ROUTE");
+
+  // Edit static page sheet
+  const [pageSheetOpen, setPageSheetOpen] = useState(false);
+  const [editingPageId, setEditingPageId] = useState<string | null>(null);
+  const [pageTitle, setPageTitle] = useState("");
+  const [pageSlug, setPageSlug] = useState("");
+  const [pageSummary, setPageSummary] = useState("");
+  const [pageHtml, setPageHtml] = useState("<p></p>");
+  const [pagePublished, setPagePublished] = useState(true);
+  const [pageIsSystem, setPageIsSystem] = useState(false);
+
+  const loadAll = useCallback(async () => {
+    const [nRes, pRes] = await Promise.all([
+      fetch("/api/navigation").then((r) => r.json()).catch(() => ({})),
+      fetch("/api/pages").then((r) => r.json()).catch(() => ({})),
+    ]);
+    if (Array.isArray(nRes.items)) setNavItems(nRes.items as NavigationItemData[]);
+    if (Array.isArray(pRes.pages)) setPages(pRes.pages as StaticPageItem[]);
+  }, []);
+
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      void loadAll();
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, [loadAll]);
+
+  const locItems = navItems
+    .filter((i) => i.menuLocation === activeLoc)
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+
+  const addMenuItem = async () => {
+    if (!navLabel.trim() || !navHref.trim()) return;
+    setBusy(true);
+    setErrMsg(null);
+    try {
+      const res = await fetch("/api/navigation", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          menuLocation: activeLoc,
+          label: navLabel.trim(),
+          href: navHref.trim(),
+          targetType: navType,
+          openInNewTab: navHref.startsWith("http"),
+        }),
+      });
+      if (!res.ok) {
+        setErrMsg("Gagal menambahkan item menu.");
+        return;
+      }
+      setNavLabel("");
+      setNavHref("");
+      setMenuSheetOpen(false);
+      await loadAll();
+      notify({ tone: "success", message: "Tautan menu ditambahkan" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const moveNav = async (index: number, dir: -1 | 1) => {
+    const target = index + dir;
+    if (target < 0 || target >= locItems.length) return;
+    const next = [...locItems];
+    const [moved] = next.splice(index, 1);
+    next.splice(target, 0, moved);
+    await fetch("/api/navigation", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reorderIds: next.map((n) => n.id) }),
+    });
+    await loadAll();
+  };
+
+  const openEditPage = (p: StaticPageItem) => {
+    setEditingPageId(p.id);
+    setPageTitle(p.title);
+    setPageSlug(p.slug);
+    setPageSummary(p.summary);
+    setPageHtml(p.contentHtml || "<p></p>");
+    setPagePublished(p.published);
+    setPageIsSystem(p.isSystem);
+    setErrMsg(null);
+    setPageSheetOpen(true);
+  };
+
+  const openNewPage = () => {
+    setEditingPageId(null);
+    setPageTitle("");
+    setPageSlug("");
+    setPageSummary("");
+    setPageHtml("<p></p>");
+    setPagePublished(true);
+    setPageIsSystem(false);
+    setErrMsg(null);
+    setPageSheetOpen(true);
+  };
+
+  const savePage = async () => {
+    if (!pageTitle.trim()) return;
+    setBusy(true);
+    setErrMsg(null);
+    try {
+      const res = await fetch("/api/pages", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: editingPageId ?? undefined,
+          title: pageTitle.trim(),
+          slug: pageSlug.trim() || undefined,
+          summary: pageSummary.trim(),
+          contentHtml: pageHtml,
+          published: pagePublished,
+        }),
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok || !data.ok) {
+        setErrMsg(data.error ?? "Gagal menyimpan halaman.");
+        return;
+      }
+      setPageSheetOpen(false);
+      await loadAll();
+      notify({ tone: "success", message: "Halaman disimpan & langsung tayang" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
+      {!lockedTab && (
+        <div className="rdx-filter-bar" style={{ paddingBlock: 10 }}>
+          <SegmentedControl
+            ariaLabel="Menu dan halaman"
+            value={activeTab}
+            onChange={setSubTab}
+            options={[
+              { id: "menus", label: "Menu Situs" },
+              { id: "pages", label: "Halaman", count: pages.length || undefined },
+            ]}
+          />
+        </div>
+      )}
+
+      <div className="rdx-os-pane rdx-scroll">
+        {/* MENU SITUS — FULL-WIDTH REORDERABLE LIST + SLIDE-OVER ADD */}
+        {activeTab === "menus" && (
+          <>
+            <div className="rdx-col-head">
+              <SegmentedControl
+                ariaLabel="Lokasi menu situs"
+                value={activeLoc}
+                onChange={setActiveLoc}
+                options={MENU_LOCATIONS}
+              />
+              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                {lockedTab === "menus" && onOpenPages && (
+                  <button type="button" className="rdx-btn rdx-btn-raised rdx-btn-sm" onClick={onOpenPages}>
+                    Isi Halaman
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="rdx-btn rdx-btn-primary rdx-btn-sm"
+                  onClick={() => {
+                    setErrMsg(null);
+                    setMenuSheetOpen(true);
+                  }}
+                >
+                  <IconPlus size={14} />
+                  <span>Tautan</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="rdx-col-surface">
+              {locItems.length === 0 ? (
+                <div className="rdx-col-empty">Belum ada tautan pada posisi menu ini.</div>
+              ) : (
+                locItems.map((item, idx) => (
+                  <div key={item.id} className="rdx-col-row">
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <strong style={{ fontSize: 14 }}>{item.label}</strong>
+                      <div className="rdx-hint">{item.href}</div>
+                    </div>
+                    <div style={{ display: "flex", gap: 4, flexShrink: 0 }}>
+                      <button
+                        type="button"
+                        className="rdx-btn rdx-btn-ghost rdx-btn-icon rdx-btn-sm"
+                        disabled={idx === 0}
+                        aria-label="Naikkan"
+                        onClick={() => void moveNav(idx, -1)}
+                      >
+                        <IconArrowUp size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className="rdx-btn rdx-btn-ghost rdx-btn-icon rdx-btn-sm"
+                        disabled={idx === locItems.length - 1}
+                        aria-label="Turunkan"
+                        onClick={() => void moveNav(idx, 1)}
+                      >
+                        <IconArrowDown size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className="rdx-btn rdx-btn-danger-ghost rdx-btn-icon rdx-btn-sm"
+                        aria-label="Hapus tautan"
+                        onClick={async () => {
+                          await fetch(`/api/navigation?id=${encodeURIComponent(item.id)}`, { method: "DELETE" });
+                          await loadAll();
+                        }}
+                      >
+                        <IconTrash size={14} />
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </>
+        )}
+
+        {/* HALAMAN STATIS — FULL-WIDTH CLEAN ROWS + WIDE SLIDE-OVER EDITOR */}
+        {activeTab === "pages" && (
+          <>
+            <div className="rdx-col-head">
+              <span className="rdx-hint tabular">{pages.length + 1} halaman kelembagaan &amp; statis</span>
+              <button type="button" className="rdx-btn rdx-btn-primary rdx-btn-sm" onClick={openNewPage}>
+                <IconPlus size={14} />
+                <span>Halaman Baru</span>
+              </button>
+            </div>
+
+            <div className="rdx-col-surface">
+              {/* Auto-generated Dewan Pers Masthead */}
+              <div className="rdx-col-row" style={{ background: "var(--st-panel)" }}>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <strong style={{ fontSize: 15 }}>Susunan Redaksi (Box Redaksi)</strong>
+                    <span className="rdx-pill" data-tone="selection">Otomatis</span>
+                  </div>
+                  <div className="rdx-hint">/redaksi-kami · Menarik daftar tim aktif &amp; data badan hukum</div>
+                </div>
+                <Link href="/redaksi-kami" target="_blank" className="rdx-btn rdx-btn-raised rdx-btn-sm">
+                  <span>Buka</span>
+                  <IconArrowUpRight size={13} />
+                </Link>
+              </div>
+
+              {pages.map((p) => (
+                <div
+                  key={p.id}
+                  className="rdx-col-row"
+                  data-clickable="true"
+                  onClick={() => openEditPage(p)}
+                >
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <strong style={{ fontSize: 15 }}>{p.title}</strong>
+                      {!p.published && <span className="rdx-pill">Draf</span>}
+                      {p.isSystem && <span className="rdx-pill">Dewan Pers</span>}
+                    </div>
+                    <div className="rdx-hint">/{p.slug}</div>
+                  </div>
+                  <div
+                    style={{ display: "flex", gap: 6, flexShrink: 0 }}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      className="rdx-btn rdx-btn-ghost rdx-btn-sm"
+                      onClick={() => openEditPage(p)}
+                    >
+                      Sunting
+                    </button>
+                    <Link
+                      href={`/${p.slug}`}
+                      target="_blank"
+                      className="rdx-btn rdx-btn-ghost rdx-btn-icon rdx-btn-sm"
+                      aria-label={`Buka ${p.title}`}
+                    >
+                      <IconArrowUpRight size={14} />
+                    </Link>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* SLIDE-OVER SHEET: ADD MENU ITEM */}
+      <StudioSheet
+        open={menuSheetOpen}
+        title="Tambah Tautan Menu"
+        width="sm"
+        onClose={() => !busy && setMenuSheetOpen(false)}
+        footer={
+          <>
+            <button type="button" className="rdx-btn rdx-btn-ghost" onClick={() => setMenuSheetOpen(false)}>
+              Batal
+            </button>
+            <button
+              type="button"
+              className="rdx-btn rdx-btn-primary"
+              disabled={busy || !navLabel.trim() || !navHref.trim()}
+              onClick={() => void addMenuItem()}
+            >
+              {busy ? "Menyimpan..." : "Tambah"}
+            </button>
+          </>
+        }
+      >
+        {errMsg && <div className="rdx-banner" data-tone="danger">{errMsg}</div>}
+        <label className="rdx-field">
+          <span className="rdx-label">Isi Cepat</span>
+          <select
+            className="rdx-select"
+            defaultValue=""
+            onChange={(e) => {
+              const val = e.target.value;
+              if (!val) return;
+              const [t, label, href] = val.split("|");
+              setNavType(t as NavigationItemData["targetType"]);
+              setNavLabel(label);
+              setNavHref(href);
+            }}
+          >
+            <option value="">— Pilih rubrik atau halaman —</option>
+            {categories.map((c) => (
+              <option key={c.id} value={`CATEGORY|${c.name}|/rubrik/${c.slug}`}>
+                Rubrik: {c.name}
+              </option>
+            ))}
+            {pages.map((p) => (
+              <option key={p.id} value={`PAGE|${p.title}|/${p.slug}`}>
+                Halaman: {p.title}
+              </option>
+            ))}
+            <option value="ROUTE|Indeks Berita|/indeks">Indeks Berita</option>
+            <option value="ROUTE|Susunan Redaksi|/redaksi-kami">Box Redaksi</option>
+            <option value="ROUTE|Hak Jawab|/hak-jawab">Hak Jawab</option>
+            <option value="ROUTE|Buletin|/buletin">Buletin</option>
+          </select>
+        </label>
+        <label className="rdx-field">
+          <span className="rdx-label">Label Menu *</span>
+          <input
+            className="rdx-input"
+            value={navLabel}
+            onChange={(e) => setNavLabel(e.target.value)}
+            placeholder="Teks menu..."
+          />
+        </label>
+        <label className="rdx-field">
+          <span className="rdx-label">Alamat Tujuan *</span>
+          <input
+            className="rdx-input"
+            value={navHref}
+            onChange={(e) => setNavHref(e.target.value)}
+            placeholder="/rubrik/... atau https://..."
+          />
+        </label>
+      </StudioSheet>
+
+      {/* WIDE SLIDE-OVER SHEET: PAGE RICH TEXT EDITOR */}
+      <StudioSheet
+        open={pageSheetOpen}
+        title={editingPageId ? pageTitle || "Sunting Halaman" : "Halaman Baru"}
+        subtitle={pageSlug ? `/${pageSlug}` : "URL dibuat otomatis dari judul"}
+        width="lg"
+        onClose={() => !busy && setPageSheetOpen(false)}
+        footer={
+          <>
+            <button type="button" className="rdx-btn rdx-btn-ghost" onClick={() => setPageSheetOpen(false)}>
+              Batal
+            </button>
+            <button
+              type="button"
+              className="rdx-btn rdx-btn-primary"
+              disabled={busy || !pageTitle.trim()}
+              onClick={() => void savePage()}
+            >
+              {busy ? "Menyimpan..." : "Simpan Halaman"}
+            </button>
+          </>
+        }
+      >
+        {errMsg && <div className="rdx-banner" data-tone="danger">{errMsg}</div>}
+        <div className="rdx-os-grid-2">
+          <label className="rdx-field">
+            <span className="rdx-label">Judul Halaman *</span>
+            <input
+              className="rdx-input"
+              value={pageTitle}
+              onChange={(e) => setPageTitle(e.target.value)}
+              placeholder="Karir & Magang..."
+            />
+          </label>
+          <label className="rdx-field">
+            <span className="rdx-label">Alamat URL</span>
+            <input
+              className="rdx-input"
+              value={pageSlug}
+              disabled={pageIsSystem}
+              onChange={(e) => setPageSlug(e.target.value)}
+              placeholder="otomatis-dari-judul"
+            />
+          </label>
+        </div>
+        <label className="rdx-field">
+          <span className="rdx-label">Ringkasan</span>
+          <input
+            className="rdx-input"
+            value={pageSummary}
+            onChange={(e) => setPageSummary(e.target.value)}
+            placeholder="Ringkasan 1 kalimat..."
+          />
+        </label>
+        <div style={{ border: "1px solid var(--st-seam-strong)", borderRadius: 14, overflow: "hidden" }}>
+          <RichTextBlockEditor
+            key={editingPageId ?? "new-page"}
+            content={pageHtml}
+            editable
+            placeholder="Tulis isi halaman..."
+            onChange={setPageHtml}
+          />
+        </div>
+        <TactileSwitch
+          label="Tayangkan Halaman"
+          checked={pagePublished}
+          onChange={setPagePublished}
+        />
+      </StudioSheet>
+    </div>
+  );
+}

@@ -3,8 +3,10 @@ import { redirect } from "next/navigation";
 import { getCurrentSession } from "@/lib/auth";
 import { getPermissions } from "@/lib/permissions";
 import { getPrisma, hasDatabaseConfig } from "@/lib/prisma";
-import { serializeAccount, serializeArticle } from "@/lib/serializers";
+import { promoteDueScheduledArticles } from "@/lib/public-data";
+import { serializeAccount, serializeArticle, serializeCategory } from "@/lib/serializers";
 import { NewsroomStudio } from "@/components/studio/NewsroomStudio";
+import { resolveStudioRoute } from "@/components/studio/studioNavigation";
 import type { ContactOption } from "@/lib/news-types";
 
 export const metadata: Metadata = {
@@ -17,20 +19,24 @@ export const dynamic = "force-dynamic";
 const AUTHOR_SELECT = {
   id: true,
   name: true,
+  username: true,
   desk: true,
   jobTitle: true,
   avatarUrl: true,
   bio: true,
+  ukwLevel: true,
 } as const;
 
 export default async function RedaksiPage(props: PageProps<"/redaksi">) {
   const sp = await props.searchParams;
-  const edit = typeof sp.edit === "string" ? sp.edit : undefined;
-  const tab = typeof sp.tab === "string" ? sp.tab : undefined;
 
   const session = await getCurrentSession();
   if (!session) {
-    const nextTarget = edit ? `/redaksi?edit=${encodeURIComponent(edit)}` : "/redaksi";
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(sp)) {
+      if (typeof v === "string" && v.trim()) qs.set(k, v.trim());
+    }
+    const nextTarget = qs.toString() ? `/redaksi?${qs.toString()}` : "/redaksi";
     redirect(`/redaksi/masuk?next=${encodeURIComponent(nextTarget)}`);
   }
 
@@ -38,15 +44,27 @@ export default async function RedaksiPage(props: PageProps<"/redaksi">) {
     redirect("/redaksi/masuk");
   }
 
+  // Promote any due scheduled articles before rendering the studio
+  await promoteDueScheduledArticles().catch(() => {});
+
   const prisma = getPrisma();
   const now = new Date();
   const perms = getPermissions(session.account);
 
-  const [articleRows, userRows] = await Promise.all([
+  const [articleRows, userRows, categoryRows] = await Promise.all([
     prisma.article.findMany({
       include: {
         author: { select: AUTHOR_SELECT },
         reviewedBy: { select: AUTHOR_SELECT },
+        categoryRef: { select: { slug: true, name: true } },
+        lockedBy: { select: { name: true } },
+        corrections: {
+          orderBy: { createdAt: "desc" },
+          include: {
+            createdBy: { select: { name: true } },
+            linkedArticle: { select: { slug: true, title: true } },
+          },
+        },
       },
       orderBy: { updatedAt: "desc" },
     }),
@@ -61,9 +79,17 @@ export default async function RedaksiPage(props: PageProps<"/redaksi">) {
         },
       },
     }),
+    prisma.category.findMany({
+      orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+      include: {
+        leadEditor: { select: { name: true } },
+        _count: { select: { articles: true } },
+      },
+    }),
   ]);
 
   const articles = articleRows.map(serializeArticle);
+  const categories = categoryRows.map(serializeCategory);
   const users = userRows.map((row) => {
     const serialized = serializeAccount(row);
     if (!perms.canManageAccounts && row.id !== session.account.id) {
@@ -85,10 +111,7 @@ export default async function RedaksiPage(props: PageProps<"/redaksi">) {
       jobTitle: u.jobTitle,
     }));
 
-  const initialSection =
-    tab === "team" || tab === "account" || tab === "review" || tab === "published" || tab === "mine" || tab === "archived"
-      ? tab
-      : undefined;
+  const resolved = resolveStudioRoute(sp, session.account);
 
   return (
     <NewsroomStudio
@@ -96,8 +119,10 @@ export default async function RedaksiPage(props: PageProps<"/redaksi">) {
       initialArticles={articles}
       initialUsers={users}
       initialContacts={contacts}
-      initialEditId={edit}
-      initialSection={initialSection}
+      initialCategories={categories}
+      initialRoute={resolved.route}
+      initialWasLegacyAlias={resolved.wasLegacyAlias}
+      initialFallbackNotice={resolved.fallbackNotice}
     />
   );
 }

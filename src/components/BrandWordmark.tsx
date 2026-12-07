@@ -12,11 +12,11 @@ export function BrandWordmark({
   suffix = "Indonesia",
   compact = false,
 }: BrandWordmarkProps) {
-  const markHeight = compact ? 20 : 24;
+  const markHeight = compact ? 24 : 30;
   const markWidth = Math.round(markHeight * (988 / 332));
 
   const content = (
-    <span className="brand-wordmark">
+    <span className="brand-wordmark" data-compact={compact ? "true" : undefined}>
       <Image
         src="/brand/brh-mark.png"
         alt="BRH"

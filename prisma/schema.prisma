@@ -11,15 +11,20 @@ enum EditorRole {
   SUPER_ADMIN
   CHIEF_EDITOR
   MANAGING_EDITOR
+  DESK_EDITOR
   REPORTER
   CONTRIBUTOR
+  AD_MANAGER
+  COMMUNITY_MOD
 }
 
 enum ArticleStatus {
   DRAFT
   IN_REVIEW
+  SCHEDULED
   PUBLISHED
   ARCHIVED
+  RETRACTED
 }
 
 enum ArticleFormat {
@@ -27,31 +32,58 @@ enum ArticleFormat {
   BRIEF
   DEEP_DIVE
   OPINION
+  ANALYSIS
+  SPONSORED
 }
 
 model EditorAccount {
-  id                    String          @id @default(cuid())
+  id                    String                   @id @default(cuid())
   name                  String
-  username              String          @unique
-  email                 String          @unique
+  username              String                   @unique
+  email                 String                   @unique
   passwordHash          String
   phone                 String?
   avatarUrl             String?
   bio                   String?
-  role                  EditorRole      @default(REPORTER)
-  desk                  String          @default("Nasional")
-  jobTitle              String          @default("Reporter")
-  active                Boolean         @default(true)
-  mustChangePassword    Boolean         @default(false)
+  role                  EditorRole               @default(REPORTER)
+  desk                  String                   @default("Nasional")
+  jobTitle              String                   @default("Reporter")
+  active                Boolean                  @default(true)
+  mustChangePassword    Boolean                  @default(false)
   permissionsJson       String?
   allowedCategoriesJson String?
+  showInMasthead        Boolean                  @default(true)
+  mastheadOrder         Int                      @default(100)
+  ukwLevel              String?
+  ukwNumber             String?
+  totpSecretEncrypted   String?
+  totpEnabled           Boolean                  @default(false)
   lastLoginAt           DateTime?
-  createdAt             DateTime        @default(now())
-  updatedAt             DateTime        @updatedAt
-  authoredArticles      Article[]       @relation("ArticleAuthor")
-  reviewedArticles      Article[]       @relation("ArticleReviewer")
+  createdAt             DateTime                 @default(now())
+  updatedAt             DateTime                 @updatedAt
+
+  authoredArticles      Article[]                @relation("ArticleAuthor")
+  reviewedArticles      Article[]                @relation("ArticleReviewer")
+  lockedArticles        Article[]                @relation("ArticleLocker")
+  coAuthoredArticles    ArticleCoAuthor[]
   editorialNotes        EditorialNote[]
   sessions              EditorSession[]
+  leadCategories        Category[]               @relation("CategoryLead")
+  revisions             ArticleRevision[]
+  corrections           ArticleCorrection[]
+  liveBlogEntries       LiveBlogEntry[]
+  uploadedMedia         MediaAsset[]
+  createdTemplates      ArticleTemplate[]
+  publishedLayouts      HomepageLayout[]
+  updatedPages          StaticPage[]
+  assignedSubmissions   PublicSubmission[]       @relation("SubmissionAssignee")
+  newsletterCampaigns   NewsletterCampaign[]
+  pushBroadcasts        PushBroadcast[]
+  adCampaigns           AdCampaign[]
+  assignedTasks         EditorialAssignment[]    @relation("AssignmentAssignee")
+  createdTasks          EditorialAssignment[]    @relation("AssignmentCreator")
+  createdPolls          Poll[]
+  auditLogs             AuditLog[]
 
   @@index([role, active])
 }
@@ -81,37 +113,202 @@ model LoginRateLimit {
   @@index([expiresAt])
 }
 
+model Category {
+  id             String         @id @default(cuid())
+  slug           String         @unique
+  name           String
+  description    String         @default("")
+  accentColor    String         @default("#bf091c")
+  coverImage     String?
+  layoutMode     String         @default("BROADSHEET")
+  parentId       String?
+  leadEditorId   String?
+  showInNav      Boolean        @default(true)
+  sortOrder      Int            @default(0)
+  active         Boolean        @default(true)
+  seoTitle       String?
+  seoDescription String?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  parent         Category?      @relation("CategoryHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  children       Category[]     @relation("CategoryHierarchy")
+  leadEditor     EditorAccount? @relation("CategoryLead", fields: [leadEditorId], references: [id], onDelete: SetNull)
+  articles       Article[]      @relation("ArticleCategoryRef")
+
+  @@index([active, showInNav, sortOrder])
+  @@index([parentId])
+}
+
+model Tag {
+  id          String       @id @default(cuid())
+  slug        String       @unique
+  name        String
+  description String       @default("")
+  bannerImage String?
+  isTrending  Boolean      @default(false)
+  sortOrder   Int          @default(0)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  articles    ArticleTag[]
+
+  @@index([isTrending, sortOrder])
+}
+
 model Article {
-  id           String          @id @default(cuid())
-  slug         String          @unique
-  title        String
-  summary      String
-  content      String
-  blocksJson   String          @default("[]")
-  category     String
-  format       ArticleFormat   @default(STANDARD)
-  status       ArticleStatus   @default(DRAFT)
-  isLead       Boolean         @default(false)
-  isBreaking   Boolean         @default(false)
-  coverImage   String?
-  coverCaption String?
-  coverCredit  String?
-  tagsJson     String          @default("[]")
-  location     String          @default("Jakarta")
-  readMinutes  Int             @default(3)
-  views        Int             @default(0)
-  authorId     String
-  reviewedById String?
-  publishedAt  DateTime?
-  createdAt    DateTime        @default(now())
-  updatedAt    DateTime        @updatedAt
-  author       EditorAccount   @relation("ArticleAuthor", fields: [authorId], references: [id], onDelete: Restrict)
-  reviewedBy   EditorAccount?  @relation("ArticleReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
-  notes        EditorialNote[]
+  id               String                   @id @default(cuid())
+  slug             String                   @unique
+  title            String
+  summary          String
+  content          String
+  blocksJson       String                   @default("[]")
+  category         String
+  categoryId       String?
+  format           ArticleFormat            @default(STANDARD)
+  status           ArticleStatus            @default(DRAFT)
+  isLead           Boolean                  @default(false)
+  isBreaking       Boolean                  @default(false)
+  coverImage       String?
+  coverCaption     String?
+  coverCredit      String?
+  coverFocalX      Int                      @default(50)
+  coverFocalY      Int                      @default(50)
+  tagsJson         String                   @default("[]")
+  location         String                   @default("Jakarta")
+  readMinutes      Int                      @default(3)
+  views            Int                      @default(0)
+  authorId         String
+  reviewedById     String?
+  publishedAt      DateTime?
+  scheduledAt      DateTime?
+  unpublishAt      DateTime?
+  deletedAt        DateTime?
+  isLiveBlog       Boolean                  @default(false)
+  liveBlogStatus   String                   @default("LIVE")
+  keyTakeawaysJson String                   @default("[]")
+  audioUrl         String?
+  audioDurationSec Int?
+  aiDisclosure     String?
+  seoTitle         String?
+  seoDescription   String?
+  ogImage          String?
+  canonicalUrl     String?
+  noIndex          Boolean                  @default(false)
+  headlineVariantB String?
+  isSponsored      Boolean                  @default(false)
+  sponsorName      String?
+  sponsorUrl       String?
+  accessLevel      String                   @default("FREE")
+  lockedById       String?
+  lockedAt         DateTime?
+  allowComments    Boolean                  @default(true)
+  retractionReason String?
+  createdAt        DateTime                 @default(now())
+  updatedAt        DateTime                 @updatedAt
+
+  author           EditorAccount            @relation("ArticleAuthor", fields: [authorId], references: [id], onDelete: Restrict)
+  reviewedBy       EditorAccount?           @relation("ArticleReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  lockedBy         EditorAccount?           @relation("ArticleLocker", fields: [lockedById], references: [id], onDelete: SetNull)
+  categoryRef      Category?                @relation("ArticleCategoryRef", fields: [categoryId], references: [id], onDelete: SetNull)
+  notes            EditorialNote[]
+  coAuthors        ArticleCoAuthor[]
+  articleTags      ArticleTag[]
+  revisions        ArticleRevision[]
+  corrections      ArticleCorrection[]      @relation("CorrectionTarget")
+  linkedReplies    ArticleCorrection[]      @relation("CorrectionLinkedArticle")
+  liveEntries      LiveBlogEntry[]
+  seriesLinks      SpecialSeriesArticle[]
+  bookmarks        ReaderBookmark[]
+  comments         ArticleComment[]
+  reactions        ArticleReaction[]
+  analyticsDaily   ArticleAnalyticsDaily[]
+  experiment       HeadlineExperiment?
+  assignments      EditorialAssignment[]
 
   @@index([status, publishedAt])
+  @@index([status, scheduledAt])
   @@index([category, status])
+  @@index([categoryId, status])
   @@index([authorId, updatedAt])
+  @@index([deletedAt])
+  @@index([isLiveBlog, status])
+}
+
+model ArticleTag {
+  articleId String
+  tagId     String
+  article   Article @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  tag       Tag     @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([articleId, tagId])
+  @@index([tagId])
+}
+
+model ArticleCoAuthor {
+  id        String        @id @default(cuid())
+  articleId String
+  accountId String
+  role      String        @default("CO_AUTHOR")
+  sortOrder Int           @default(0)
+  article   Article       @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  account   EditorAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([articleId, accountId, role])
+  @@index([articleId, sortOrder])
+}
+
+model ArticleRevision {
+  id            String         @id @default(cuid())
+  articleId     String
+  editorId      String?
+  versionNumber Int
+  title         String
+  summary       String
+  blocksJson    String
+  category      String
+  status        String
+  changeNote    String?
+  createdAt     DateTime       @default(now())
+
+  article       Article        @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  editor        EditorAccount? @relation(fields: [editorId], references: [id], onDelete: SetNull)
+
+  @@index([articleId, versionNumber])
+}
+
+model ArticleCorrection {
+  id              String         @id @default(cuid())
+  articleId       String
+  type            String         @default("CORRECTION")
+  summary         String
+  linkedArticleId String?
+  createdById     String?
+  createdAt       DateTime       @default(now())
+
+  article         Article        @relation("CorrectionTarget", fields: [articleId], references: [id], onDelete: Cascade)
+  linkedArticle   Article?       @relation("CorrectionLinkedArticle", fields: [linkedArticleId], references: [id], onDelete: SetNull)
+  createdBy       EditorAccount? @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([articleId, createdAt])
+}
+
+model LiveBlogEntry {
+  id         String        @id @default(cuid())
+  articleId  String
+  authorId   String
+  title      String        @default("")
+  content    String
+  blocksJson String        @default("[]")
+  status     String        @default("PUBLISHED")
+  isPinned   Boolean       @default(false)
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+
+  article    Article       @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  author     EditorAccount @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([articleId, status, createdAt])
 }
 
 model EditorialNote {
@@ -124,4 +321,469 @@ model EditorialNote {
   author    EditorAccount @relation(fields: [authorId], references: [id], onDelete: Cascade)
 
   @@index([articleId, createdAt])
+}
+
+model SpecialSeries {
+  id          String                 @id @default(cuid())
+  slug        String                 @unique
+  title       String
+  summary     String                 @default("")
+  coverImage  String?
+  accentColor String                 @default("#bf091c")
+  showOnHome  Boolean                @default(false)
+  active      Boolean                @default(true)
+  createdAt   DateTime               @default(now())
+  updatedAt   DateTime               @updatedAt
+
+  articles    SpecialSeriesArticle[]
+
+  @@index([active, showOnHome])
+}
+
+model SpecialSeriesArticle {
+  id           String        @id @default(cuid())
+  seriesId     String
+  articleId    String
+  sortOrder    Int           @default(0)
+  chapterLabel String?
+  series       SpecialSeries @relation(fields: [seriesId], references: [id], onDelete: Cascade)
+  article      Article       @relation(fields: [articleId], references: [id], onDelete: Cascade)
+
+  @@unique([seriesId, articleId])
+  @@index([seriesId, sortOrder])
+}
+
+model LocationPreset {
+  id        String @id @default(cuid())
+  name      String @unique
+  province  String @default("")
+  sortOrder Int    @default(0)
+}
+
+model ArticleTemplate {
+  id          String         @id @default(cuid())
+  name        String
+  description String         @default("")
+  format      String         @default("STANDARD")
+  blocksJson  String         @default("[]")
+  isDefault   Boolean        @default(false)
+  createdById String?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  createdBy   EditorAccount? @relation(fields: [createdById], references: [id], onDelete: SetNull)
+}
+
+model MediaAsset {
+  id               String         @id @default(cuid())
+  r2Key            String         @unique
+  url              String         @unique
+  originalName     String
+  mimeType         String
+  kind             String         @default("image")
+  width            Int?
+  height           Int?
+  sizeBytes        Int            @default(0)
+  focalX           Int            @default(50)
+  focalY           Int            @default(50)
+  altText          String         @default("")
+  caption          String         @default("")
+  credit           String         @default("BRH Indonesia")
+  licenseType      String         @default("ORIGINAL")
+  licenseExpiresAt DateTime?
+  folder           String         @default("Umum")
+  uploadedById     String?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  uploadedBy       EditorAccount? @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  @@index([kind, createdAt])
+  @@index([folder])
+}
+
+model SiteSetting {
+  key         String   @id
+  group       String   @default("general")
+  valueJson   String   @default("{}")
+  isSecret    Boolean  @default(false)
+  updatedById String?
+  updatedAt   DateTime @updatedAt
+
+  @@index([group])
+}
+
+model HomepageLayout {
+  id                     String         @id @default(cuid())
+  name                   String         @default("Beranda Utama")
+  status                 String         @default("DRAFT")
+  preset                 String         @default("BROADSHEET")
+  sectionsJson           String         @default("[]")
+  breakingConfigJson     String         @default("{}")
+  announcementConfigJson String         @default("{}")
+  publishedById          String?
+  publishedAt            DateTime?
+  createdAt              DateTime       @default(now())
+  updatedAt              DateTime       @updatedAt
+
+  publishedBy            EditorAccount? @relation(fields: [publishedById], references: [id], onDelete: SetNull)
+
+  @@index([status, updatedAt])
+}
+
+model NavigationItem {
+  id           String           @id @default(cuid())
+  menuLocation String           @default("HEADER")
+  label        String
+  href         String
+  targetType   String           @default("CATEGORY")
+  targetSlug   String?
+  parentId     String?
+  sortOrder    Int              @default(0)
+  openInNewTab Boolean          @default(false)
+  active       Boolean          @default(true)
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  parent       NavigationItem?  @relation("NavHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  children     NavigationItem[] @relation("NavHierarchy")
+
+  @@index([menuLocation, active, sortOrder])
+}
+
+model StaticPage {
+  id             String         @id @default(cuid())
+  slug           String         @unique
+  title          String
+  summary        String         @default("")
+  contentHtml    String         @default("")
+  blocksJson     String         @default("[]")
+  seoTitle       String?
+  seoDescription String?
+  showInFooter   Boolean        @default(true)
+  published      Boolean        @default(true)
+  isSystem       Boolean        @default(false)
+  updatedById    String?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  updatedBy      EditorAccount? @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@index([published, showInFooter])
+}
+
+model UrlRedirect {
+  id              String   @id @default(cuid())
+  fromPath        String   @unique
+  toPath          String
+  statusCode      Int      @default(301)
+  hitCount        Int      @default(0)
+  isAutoGenerated Boolean  @default(false)
+  note            String   @default("")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+model ReaderAccount {
+  id              String           @id @default(cuid())
+  email           String           @unique
+  name            String
+  passwordHash    String
+  avatarUrl       String?
+  isSupporter     Boolean          @default(false)
+  supporterUntil  DateTime?
+  preferencesJson String           @default("{}")
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  sessions        ReaderSession[]
+  bookmarks       ReaderBookmark[]
+  follows         ReaderFollow[]
+  comments        ArticleComment[]
+}
+
+model ReaderSession {
+  id        String        @id @default(cuid())
+  tokenHash String        @unique
+  readerId  String
+  expiresAt DateTime
+  createdAt DateTime      @default(now())
+  reader    ReaderAccount @relation(fields: [readerId], references: [id], onDelete: Cascade)
+
+  @@index([readerId, expiresAt])
+}
+
+model ReaderBookmark {
+  id        String        @id @default(cuid())
+  readerId  String
+  articleId String
+  createdAt DateTime      @default(now())
+  reader    ReaderAccount @relation(fields: [readerId], references: [id], onDelete: Cascade)
+  article   Article       @relation(fields: [articleId], references: [id], onDelete: Cascade)
+
+  @@unique([readerId, articleId])
+  @@index([readerId, createdAt])
+}
+
+model ReaderFollow {
+  id         String        @id @default(cuid())
+  readerId   String
+  targetType String
+  targetKey  String
+  createdAt  DateTime      @default(now())
+  reader     ReaderAccount @relation(fields: [readerId], references: [id], onDelete: Cascade)
+
+  @@unique([readerId, targetType, targetKey])
+  @@index([readerId])
+}
+
+model ArticleComment {
+  id          String           @id @default(cuid())
+  articleId   String
+  readerId    String?
+  authorName  String
+  authorEmail String           @default("")
+  body        String
+  status      String           @default("PENDING")
+  parentId    String?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  article     Article          @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  reader      ReaderAccount?   @relation(fields: [readerId], references: [id], onDelete: SetNull)
+  parent      ArticleComment?  @relation("CommentReplies", fields: [parentId], references: [id], onDelete: SetNull)
+  replies     ArticleComment[] @relation("CommentReplies")
+
+  @@index([articleId, status, createdAt])
+}
+
+model ArticleReaction {
+  id           String  @id @default(cuid())
+  articleId    String
+  reactionType String
+  count        Int     @default(0)
+  article      Article @relation(fields: [articleId], references: [id], onDelete: Cascade)
+
+  @@unique([articleId, reactionType])
+}
+
+model Poll {
+  id          String         @id @default(cuid())
+  question    String
+  optionsJson String         @default("[]")
+  active      Boolean        @default(true)
+  closesAt    DateTime?
+  createdById String?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  createdBy   EditorAccount? @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  votes       PollVote[]
+}
+
+model PollVote {
+  id        String   @id @default(cuid())
+  pollId    String
+  optionId  String
+  voterHash String
+  createdAt DateTime @default(now())
+  poll      Poll     @relation(fields: [pollId], references: [id], onDelete: Cascade)
+
+  @@unique([pollId, voterHash])
+  @@index([pollId, optionId])
+}
+
+model PublicSubmission {
+  id             String         @id @default(cuid())
+  type           String         @default("GENERAL")
+  name           String
+  email          String
+  phone          String?
+  organization   String?
+  subject        String
+  message        String
+  articleUrl     String?
+  attachmentUrl  String?
+  status         String         @default("NEW")
+  assignedToId   String?
+  resolutionNote String?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  assignedTo     EditorAccount? @relation("SubmissionAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+
+  @@index([type, status, createdAt])
+}
+
+model NewsletterSubscriber {
+  id               String   @id @default(cuid())
+  email            String   @unique
+  name             String   @default("")
+  channelsJson     String   @default("[\"daily\"]")
+  active           Boolean  @default(true)
+  unsubscribeToken String   @unique
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([active])
+}
+
+model NewsletterCampaign {
+  id             String         @id @default(cuid())
+  subject        String
+  previewText    String         @default("")
+  introHtml      String         @default("")
+  articleIdsJson String         @default("[]")
+  channel        String         @default("daily")
+  status         String         @default("DRAFT")
+  scheduledAt    DateTime?
+  sentAt         DateTime?
+  recipientCount Int            @default(0)
+  createdById    String?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  createdBy      EditorAccount? @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+}
+
+model PushSubscription {
+  id         String   @id @default(cuid())
+  endpoint   String   @unique
+  p256dh     String
+  auth       String
+  topicsJson String   @default("[\"breaking\"]")
+  active     Boolean  @default(true)
+  createdAt  DateTime @default(now())
+}
+
+model PushBroadcast {
+  id        String         @id @default(cuid())
+  title     String
+  body      String
+  url       String         @default("/")
+  topic     String         @default("breaking")
+  sentCount Int            @default(0)
+  sentById  String?
+  createdAt DateTime       @default(now())
+
+  sentBy    EditorAccount? @relation(fields: [sentById], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+}
+
+model AdSlot {
+  id             String       @id @default(cuid())
+  code           String       @unique
+  name           String
+  placement      String
+  afterParagraph Int          @default(3)
+  enabledDesktop Boolean      @default(true)
+  enabledMobile  Boolean      @default(true)
+  active         Boolean      @default(true)
+  updatedAt      DateTime     @updatedAt
+
+  campaigns      AdCampaign[]
+}
+
+model AdCampaign {
+  id                   String         @id @default(cuid())
+  slotId               String
+  name                 String
+  advertiser           String         @default("")
+  kind                 String         @default("DIRECT_BANNER")
+  desktopImageUrl      String?
+  mobileImageUrl       String?
+  targetUrl            String?
+  altText              String         @default("")
+  programmaticUnitId   String?
+  targetCategoriesJson String         @default("[]")
+  startAt              DateTime?
+  endAt                DateTime?
+  active               Boolean        @default(true)
+  impressions          Int            @default(0)
+  clicks               Int            @default(0)
+  createdById          String?
+  createdAt            DateTime       @default(now())
+  updatedAt            DateTime       @updatedAt
+
+  slot                 AdSlot         @relation(fields: [slotId], references: [id], onDelete: Cascade)
+  createdBy            EditorAccount? @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([slotId, active])
+}
+
+model ArticleAnalyticsDaily {
+  id               String  @id @default(cuid())
+  articleId        String
+  dateKey          String
+  views            Int     @default(0)
+  completions      Int     @default(0)
+  totalReadSeconds Int     @default(0)
+  sourceSearch     Int     @default(0)
+  sourceDiscover   Int     @default(0)
+  sourceSocial     Int     @default(0)
+  sourceDirect     Int     @default(0)
+  sourceNewsletter Int     @default(0)
+
+  article          Article @relation(fields: [articleId], references: [id], onDelete: Cascade)
+
+  @@unique([articleId, dateKey])
+  @@index([dateKey])
+}
+
+model HeadlineExperiment {
+  id           String    @id @default(cuid())
+  articleId    String    @unique
+  variantA     String
+  variantB     String
+  impressionsA Int       @default(0)
+  clicksA      Int       @default(0)
+  impressionsB Int       @default(0)
+  clicksB      Int       @default(0)
+  status       String    @default("RUNNING")
+  winner       String?
+  startedAt    DateTime  @default(now())
+  endedAt      DateTime?
+
+  article      Article   @relation(fields: [articleId], references: [id], onDelete: Cascade)
+}
+
+model EditorialAssignment {
+  id              String         @id @default(cuid())
+  title           String
+  brief           String         @default("")
+  category        String         @default("Nasional")
+  status          String         @default("PITCH")
+  priority        String         @default("NORMAL")
+  dueDate         DateTime?
+  assigneeId      String?
+  createdById     String?
+  linkedArticleId String?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  assignee        EditorAccount? @relation("AssignmentAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  createdBy       EditorAccount? @relation("AssignmentCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  linkedArticle   Article?       @relation(fields: [linkedArticleId], references: [id], onDelete: SetNull)
+
+  @@index([status, dueDate])
+}
+
+model AuditLog {
+  id         String         @id @default(cuid())
+  actorId    String?
+  actorName  String
+  action     String
+  entityType String
+  entityId   String?
+  summary    String
+  detailJson String         @default("{}")
+  ipAddress  String?
+  createdAt  DateTime       @default(now())
+
+  actor      EditorAccount? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([entityType, entityId])
 }

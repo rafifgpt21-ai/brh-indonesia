@@ -6,13 +6,16 @@ import {
   type UploadKind,
 } from "@/lib/media-storage";
 import { getPermissions } from "@/lib/permissions";
+import { getPrisma, hasDatabaseConfig } from "@/lib/prisma";
 
 const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/avif"]);
+const AUDIO_TYPES = new Set(["audio/mpeg", "audio/mp3", "audio/mp4", "audio/wav", "audio/ogg", "audio/webm"]);
 const PDF_TYPE = "application/pdf";
 
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB (compressed images are typically < 300 KB)
-const MAX_AVATAR_BYTES = 2 * 1024 * 1024; // 2 MB
-const MAX_PDF_BYTES = 20 * 1024 * 1024; // 20 MB
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
+const MAX_PDF_BYTES = 20 * 1024 * 1024;
+const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 
 export async function POST(request: Request) {
   const session = await getCurrentSession();
@@ -29,7 +32,12 @@ export async function POST(request: Request) {
 
   const rawKind = String(formData.get("kind") ?? "image");
   const kind: UploadKind =
-    rawKind === "cover" || rawKind === "image" || rawKind === "pdf" || rawKind === "avatar"
+    rawKind === "cover" ||
+    rawKind === "image" ||
+    rawKind === "pdf" ||
+    rawKind === "avatar" ||
+    rawKind === "audio" ||
+    rawKind === "banner"
       ? rawKind
       : "image";
 
@@ -52,6 +60,13 @@ export async function POST(request: Request) {
     }
     if (file.size > MAX_PDF_BYTES) {
       return NextResponse.json({ ok: false, error: "Ukuran PDF maksimal 20 MB." }, { status: 400 });
+    }
+  } else if (kind === "audio") {
+    if (!AUDIO_TYPES.has(file.type)) {
+      return NextResponse.json({ ok: false, error: "Format audio harus MP3, M4A, WAV, OGG, atau WebM." }, { status: 400 });
+    }
+    if (file.size > MAX_AUDIO_BYTES) {
+      return NextResponse.json({ ok: false, error: "Ukuran audio maksimal 25 MB." }, { status: 400 });
     }
   } else {
     if (!IMAGE_TYPES.has(file.type)) {
@@ -78,8 +93,42 @@ export async function POST(request: Request) {
       originalName: file.name,
     });
 
+    // Automatically index into Central Media Library (DAM)
+    let assetId: string | undefined;
+    if (hasDatabaseConfig() && kind !== "avatar") {
+      try {
+        const prisma = getPrisma();
+        const width = Number(formData.get("width")) || null;
+        const height = Number(formData.get("height")) || null;
+        const folder = String(formData.get("folder") ?? "Umum").trim() || "Umum";
+        const caption = String(formData.get("caption") ?? "").trim();
+        const credit = String(formData.get("credit") ?? "BRH Indonesia").trim() || "BRH Indonesia";
+        const asset = await prisma.mediaAsset.create({
+          data: {
+            r2Key: stored.key,
+            url: stored.url,
+            originalName: file.name,
+            mimeType: stored.contentType,
+            kind,
+            width,
+            height,
+            sizeBytes: stored.size,
+            caption,
+            altText: caption || file.name.replace(/\.[^.]+$/, ""),
+            credit,
+            folder,
+            uploadedById: session.account.id,
+          },
+        });
+        assetId = asset.id;
+      } catch {
+        // Non-blocking
+      }
+    }
+
     return NextResponse.json({
       ok: true,
+      assetId,
       url: stored.url,
       key: stored.key,
       size: stored.size,
@@ -107,6 +156,10 @@ export async function DELETE(request: Request) {
       : [];
     if (urls.length > 0) {
       await deleteUploadedMediaUrls(urls);
+      if (hasDatabaseConfig()) {
+        const prisma = getPrisma();
+        await prisma.mediaAsset.deleteMany({ where: { url: { in: urls } } }).catch(() => {});
+      }
     }
     return NextResponse.json({ ok: true });
   } catch {

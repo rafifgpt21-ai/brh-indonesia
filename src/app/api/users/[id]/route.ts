@@ -4,9 +4,7 @@ import { getCurrentSession, revokeAllUserSessions } from "@/lib/auth";
 import { deleteUploadedMediaUrls } from "@/lib/media-storage";
 import {
   EDITOR_ROLES,
-  NEWS_CATEGORIES,
   type EditorRole,
-  type NewsCategory,
 } from "@/lib/news-types";
 import { hashPassword, validatePasswordStrength } from "@/lib/password";
 import { canManageTargetAccount, ROLE_RANK } from "@/lib/permissions";
@@ -43,6 +41,10 @@ const updateUserSchema = z.object({
   role: z.enum(EDITOR_ROLES as [EditorRole, ...EditorRole[]]).optional(),
   active: z.boolean().optional(),
   mustChangePassword: z.boolean().optional(),
+  showInMasthead: z.boolean().optional(),
+  mastheadOrder: z.number().int().min(1).max(999).optional(),
+  ukwLevel: z.string().trim().max(40).optional().nullable(),
+  ukwNumber: z.string().trim().max(60).optional().nullable(),
   newPassword: z.string().max(128).optional(),
   customPermissions: z
     .object({
@@ -54,12 +56,19 @@ const updateUserSchema = z.object({
       canDeleteArticle: z.boolean().optional(),
       canAssignAuthor: z.boolean().optional(),
       canUploadMedia: z.boolean().optional(),
+      canManageRubrics: z.boolean().optional(),
+      canManageHomepage: z.boolean().optional(),
+      canManagePages: z.boolean().optional(),
+      canManageAds: z.boolean().optional(),
+      canDistribute: z.boolean().optional(),
+      canModerateCommunity: z.boolean().optional(),
+      canViewAnalytics: z.boolean().optional(),
+      canManageSettings: z.boolean().optional(),
+      canViewAuditLog: z.boolean().optional(),
     })
     .nullable()
     .optional(),
-  allowedCategories: z
-    .array(z.enum(NEWS_CATEGORIES as [NewsCategory, ...NewsCategory[]]))
-    .optional(),
+  allowedCategories: z.array(z.string().trim().min(1).max(80)).optional(),
   revokeSessions: z.boolean().optional(),
 });
 
@@ -181,6 +190,10 @@ export async function PATCH(
   if (data.mustChangePassword !== undefined) {
     updatePayload.mustChangePassword = data.mustChangePassword;
   }
+  if (data.showInMasthead !== undefined) updatePayload.showInMasthead = data.showInMasthead;
+  if (data.mastheadOrder !== undefined) updatePayload.mastheadOrder = data.mastheadOrder;
+  if (data.ukwLevel !== undefined) updatePayload.ukwLevel = data.ukwLevel || null;
+  if (data.ukwNumber !== undefined) updatePayload.ukwNumber = data.ukwNumber || null;
 
   const nextRole = (data.role ?? target.role) as EditorRole;
   if (data.customPermissions !== undefined) {

@@ -1,7 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { parseBlocksJson } from "@/lib/article-blocks";
-import { getCurrentSession } from "@/lib/auth";
+import { recordAuditLog } from "@/lib/audit";
+import { getClientMetadata, getCurrentSession } from "@/lib/auth";
+import { CACHE_TAGS, invalidateCacheTags } from "@/lib/cache-tags";
 import { deleteUploadedMediaUrls } from "@/lib/media-storage";
 import type { ArticleStatus } from "@/lib/news-types";
 import {
@@ -10,21 +12,20 @@ import {
   getPermissions,
 } from "@/lib/permissions";
 import { getPrisma } from "@/lib/prisma";
+import { ARTICLE_PUBLIC_INCLUDE, AUTHOR_SELECT, syncArticleSearchIndex } from "@/lib/public-data";
 import { serializeArticle, serializeNote } from "@/lib/serializers";
-
-const AUTHOR_SELECT = {
-  id: true,
-  name: true,
-  desk: true,
-  jobTitle: true,
-  avatarUrl: true,
-  bio: true,
-} as const;
+import { getIntegrationSettingsServer, getSiteSettingsServer } from "@/lib/site-config";
 
 const patchSchema = z.object({
-  status: z.enum(["DRAFT", "IN_REVIEW", "PUBLISHED", "ARCHIVED"]).optional(),
+  status: z
+    .enum(["DRAFT", "IN_REVIEW", "SCHEDULED", "PUBLISHED", "ARCHIVED", "RETRACTED"])
+    .optional(),
+  retractionReason: z.string().trim().max(500).optional().nullable(),
   isLead: z.boolean().optional(),
   isBreaking: z.boolean().optional(),
+  liveBlogStatus: z.enum(["LIVE", "ENDED"]).optional(),
+  restoreFromTrash: z.boolean().optional(),
+  lockAction: z.enum(["lock", "unlock", "force_lock"]).optional(),
 });
 
 export async function GET(
@@ -36,12 +37,10 @@ export async function GET(
   const session = await getCurrentSession();
 
   const row = await prisma.article.findFirst({
-    where: {
-      OR: [{ id }, { slug: id }],
-    },
+    where: { OR: [{ id }, { slug: id }] },
     include: {
-      author: { select: AUTHOR_SELECT },
-      reviewedBy: { select: AUTHOR_SELECT },
+      ...ARTICLE_PUBLIC_INCLUDE,
+      lockedBy: { select: { name: true } },
       notes: session
         ? {
             include: { author: { select: AUTHOR_SELECT } },
@@ -51,11 +50,11 @@ export async function GET(
     },
   });
 
-  if (!row) {
+  if (!row || (row.deletedAt && !session)) {
     return NextResponse.json({ ok: false, error: "Artikel tidak ditemukan." }, { status: 404 });
   }
 
-  if (row.status !== "PUBLISHED" && !session) {
+  if (row.status !== "PUBLISHED" && row.status !== "RETRACTED" && !session) {
     return NextResponse.json({ ok: false, error: "Artikel tidak ditemukan." }, { status: 404 });
   }
 
@@ -68,9 +67,15 @@ export async function GET(
       .catch(() => {});
   }
 
+  const serialized = serializeArticle(row);
+  if (!session && row.status === "RETRACTED") {
+    serialized.content = "";
+    serialized.blocks = [];
+  }
+
   return NextResponse.json({
     ok: true,
-    article: serializeArticle(row),
+    article: serialized,
     notes: Array.isArray(row.notes) ? row.notes.map(serializeNote) : [],
   });
 }
@@ -86,7 +91,10 @@ export async function PATCH(
 
   const { id } = await ctx.params;
   const prisma = getPrisma();
-  const target = await prisma.article.findUnique({ where: { id } });
+  const target = await prisma.article.findUnique({
+    where: { id },
+    include: { lockedBy: { select: { name: true } } },
+  });
 
   if (!target) {
     return NextResponse.json({ ok: false, error: "Artikel tidak ditemukan." }, { status: 404 });
@@ -108,19 +116,137 @@ export async function PATCH(
   const account = session.account;
   const perms = getPermissions(account);
 
+  // Article Locking & Presence handling (lock expires automatically after 10 minutes of inactivity)
+  if (data.lockAction) {
+    const tenMinAgo = new Date(Date.now() - 10 * 60 * 1000);
+    const isActivelyLockedByOther =
+      Boolean(target.lockedById) &&
+      target.lockedById !== account.id &&
+      Boolean(target.lockedAt && target.lockedAt > tenMinAgo);
+
+    if (data.lockAction === "lock") {
+      if (isActivelyLockedByOther) {
+        return NextResponse.json(
+          {
+            ok: false,
+            lockedBy: target.lockedBy?.name ?? "Editor lain",
+            error: `Naskah sedang disunting oleh ${target.lockedBy?.name ?? "anggota tim lain"}.`,
+          },
+          { status: 423 },
+        );
+      }
+      await prisma.article.update({
+        where: { id: target.id },
+        data: { lockedById: account.id, lockedAt: new Date() },
+      });
+      return NextResponse.json({ ok: true, lockedById: account.id });
+    }
+
+    if (data.lockAction === "force_lock") {
+      if (!perms.canEditAnyArticle) {
+        return NextResponse.json({ ok: false, error: "Hanya editor yang dapat mengambil alih kunci sunting." }, { status: 403 });
+      }
+      await prisma.article.update({
+        where: { id: target.id },
+        data: { lockedById: account.id, lockedAt: new Date() },
+      });
+      return NextResponse.json({ ok: true, lockedById: account.id });
+    }
+
+    if (data.lockAction === "unlock") {
+      if (target.lockedById === account.id) {
+        await prisma.article.update({
+          where: { id: target.id },
+          data: { lockedById: null, lockedAt: null },
+        });
+      }
+      return NextResponse.json({ ok: true });
+    }
+  }
+
   const updateData: Record<string, unknown> = {};
 
+  // Check active edit lock by another editor before modifying status/placement
+  const tenMinAgo = new Date(Date.now() - 10 * 60 * 1000);
+  if (
+    !data.restoreFromTrash &&
+    target.lockedById &&
+    target.lockedById !== account.id &&
+    target.lockedAt &&
+    target.lockedAt > tenMinAgo
+  ) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: `Naskah sedang disunting oleh ${target.lockedBy?.name ?? "anggota tim lain"}. Coba lagi setelah selesai.`,
+      },
+      { status: 423 },
+    );
+  }
+
+  // Dedicated, strict Trash restoration path (cannot be combined with other mutations or pull live articles)
+  if (data.restoreFromTrash) {
+    if (
+      data.status !== undefined ||
+      data.isLead !== undefined ||
+      data.isBreaking !== undefined ||
+      data.liveBlogStatus !== undefined
+    ) {
+      return NextResponse.json(
+        { ok: false, error: "Pemulihan dari sampah tidak boleh digabung dengan perubahan lain." },
+        { status: 400 },
+      );
+    }
+    if (!target.deletedAt) {
+      return NextResponse.json(
+        { ok: false, error: "Artikel ini tidak berada di Tempat Sampah." },
+        { status: 400 },
+      );
+    }
+    if (!perms.canDeleteArticle && target.authorId !== account.id) {
+      return NextResponse.json(
+        { ok: false, error: "Anda tidak memiliki izin memulihkan naskah ini." },
+        { status: 403 },
+      );
+    }
+    updateData.deletedAt = null;
+    updateData.status = "DRAFT";
+  }
+
   if (data.status !== undefined) {
+    if (target.deletedAt) {
+      return NextResponse.json(
+        { ok: false, error: "Pulihkan naskah dari Sampah terlebih dahulu sebelum mengubah status." },
+        { status: 400 },
+      );
+    }
     const nextStatus = data.status;
-    if (nextStatus === "PUBLISHED" && !perms.canPublish) {
+    if ((nextStatus === "PUBLISHED" || nextStatus === "SCHEDULED") && !perms.canPublish) {
       return NextResponse.json(
         { ok: false, error: "Anda tidak memiliki izin menerbitkan berita." },
         { status: 403 },
       );
     }
-    if (nextStatus === "ARCHIVED" && !perms.canArchive) {
+    if (nextStatus === "PUBLISHED") {
+      if (target.title.trim().length < 5 || target.summary.trim().length < 10) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: "Lengkapi judul (min. 5 huruf) dan ringkasan (min. 10 huruf) di editor sebelum menerbitkan.",
+          },
+          { status: 400 },
+        );
+      }
+    }
+    if (nextStatus === "SCHEDULED" && !target.scheduledAt) {
       return NextResponse.json(
-        { ok: false, error: "Anda tidak memiliki izin mengarsipkan berita." },
+        { ok: false, error: "Atur tanggal & jam jadwal tayang di editor terlebih dahulu." },
+        { status: 400 },
+      );
+    }
+    if ((nextStatus === "ARCHIVED" || nextStatus === "RETRACTED") && !perms.canArchive) {
+      return NextResponse.json(
+        { ok: false, error: "Anda tidak memiliki izin mengarsipkan atau mencabut berita." },
         { status: 403 },
       );
     }
@@ -145,6 +271,28 @@ export async function PATCH(
       updateData.reviewedById = account.id;
       updateData.publishedAt = target.publishedAt ?? new Date();
     }
+    if (nextStatus === "RETRACTED") {
+      updateData.retractionReason =
+        data.retractionReason ||
+        target.retractionReason ||
+        "Berita ini dicabut oleh Redaksi sesuai Pedoman Pemberitaan Media Siber Dewan Pers.";
+    }
+  }
+
+  if (data.liveBlogStatus !== undefined) {
+    if (
+      !canEditArticle(account, {
+        authorId: target.authorId,
+        status: target.status as ArticleStatus,
+      }) &&
+      !perms.canPublish
+    ) {
+      return NextResponse.json(
+        { ok: false, error: "Anda tidak memiliki izin mengubah status Liputan Langsung." },
+        { status: 403 },
+      );
+    }
+    updateData.liveBlogStatus = data.liveBlogStatus;
   }
 
   if (data.isLead !== undefined) {
@@ -179,14 +327,116 @@ export async function PATCH(
     updateData.isBreaking = data.isBreaking;
   }
 
-  const updated = await prisma.article.update({
+  let newlyPublished = false;
+  if (data.status === "PUBLISHED" && target.status !== "PUBLISHED") {
+    // Atomic state transition prevents duplicate revisions or duplicate notifications on concurrent clicks
+    const claimed = await prisma.article.updateMany({
+      where: { id: target.id, status: { not: "PUBLISHED" }, deletedAt: null },
+      data: updateData,
+    });
+    newlyPublished = claimed.count > 0;
+  } else {
+    await prisma.article.update({
+      where: { id: target.id },
+      data: updateData,
+    });
+  }
+
+  const updated = await prisma.article.findUniqueOrThrow({
     where: { id: target.id },
-    data: updateData,
     include: {
-      author: { select: AUTHOR_SELECT },
-      reviewedBy: { select: AUTHOR_SELECT },
+      ...ARTICLE_PUBLIC_INCLUDE,
+      lockedBy: { select: { name: true } },
     },
   });
+
+  void syncArticleSearchIndex(updated.id);
+
+  // Unified publish side-effects only when this exact request won the atomic transition
+  if (newlyPublished) {
+    const revMax = await prisma.articleRevision.aggregate({
+      where: { articleId: updated.id },
+      _max: { versionNumber: true },
+    });
+    await prisma.articleRevision
+      .create({
+        data: {
+          articleId: updated.id,
+          versionNumber: (revMax._max.versionNumber ?? 0) + 1,
+          title: updated.title,
+          summary: updated.summary,
+          blocksJson: updated.blocksJson,
+          category: updated.category,
+          status: updated.status,
+          editorId: account.id,
+          changeNote: "Diterbitkan melalui aksi cepat",
+        },
+      })
+      .catch(() => {});
+
+    if (updated.headlineVariantB) {
+      const existingExp = await prisma.headlineExperiment.findFirst({
+        where: { articleId: updated.id, status: "RUNNING" },
+      });
+      if (!existingExp) {
+        await prisma.headlineExperiment
+          .create({
+            data: {
+              articleId: updated.id,
+              variantA: updated.title,
+              variantB: updated.headlineVariantB,
+              status: "RUNNING",
+            },
+          })
+          .catch(() => {});
+      }
+    }
+
+    // Fire optional Telegram / Webhook distribution asynchronously without blocking response
+    void Promise.all([getIntegrationSettingsServer(), getSiteSettingsServer()])
+      .then(([integrations, site]) => {
+        const articleUrl = `${site.seo.siteUrl || "https://brh.id"}/berita/${updated.slug}`;
+        if (integrations.telegramBotToken && integrations.telegramChannelId) {
+          void fetch(
+            `https://api.telegram.org/bot${integrations.telegramBotToken}/sendMessage`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                chat_id: integrations.telegramChannelId,
+                text: `📰 ${updated.title}\n\n${updated.summary}\n\n${articleUrl}`,
+              }),
+            },
+          ).catch(() => {});
+        }
+        if (integrations.webhookPublishUrl) {
+          void fetch(integrations.webhookPublishUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              event: "article.published",
+              title: updated.title,
+              category: updated.category,
+              url: articleUrl,
+            }),
+          }).catch(() => {});
+        }
+      })
+      .catch(() => {});
+  }
+
+  const { ipAddress } = await getClientMetadata();
+  await recordAuditLog({
+    actorId: account.id,
+    actorName: account.name,
+    action: "PATCH_ARTICLE",
+    entityType: "Article",
+    entityId: updated.id,
+    summary: `Mengubah status/pengaturan berita "${updated.title.slice(0, 70)}" (${updated.status})`,
+    ipAddress,
+  });
+
+  invalidateCacheTags([CACHE_TAGS.ARTICLES, CACHE_TAGS.HOMEPAGE], ["/", `/berita/${updated.slug}`]);
 
   return NextResponse.json({
     ok: true,
@@ -195,7 +445,7 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  _request: NextRequest,
+  request: NextRequest,
   ctx: RouteContext<"/api/articles/[id]">,
 ) {
   const session = await getCurrentSession();
@@ -204,6 +454,7 @@ export async function DELETE(
   }
 
   const { id } = await ctx.params;
+  const permanent = request.nextUrl.searchParams.get("permanent") === "1";
   const prisma = getPrisma();
   const target = await prisma.article.findUnique({ where: { id } });
 
@@ -223,6 +474,37 @@ export async function DELETE(
     );
   }
 
+  const { ipAddress } = await getClientMetadata();
+
+  // Idempotent soft-delete to Trash by default (safe for retries — never accidentally permanent-deletes!)
+  if (!permanent) {
+    if (target.deletedAt) {
+      return NextResponse.json({ ok: true, trashed: true });
+    }
+    await prisma.article.update({
+      where: { id: target.id },
+      data: {
+        deletedAt: new Date(),
+        status: "ARCHIVED",
+        isLead: false,
+        isBreaking: false,
+      },
+    });
+    void syncArticleSearchIndex(target.id);
+    await recordAuditLog({
+      actorId: session.account.id,
+      actorName: session.account.name,
+      action: "TRASH_ARTICLE",
+      entityType: "Article",
+      entityId: target.id,
+      summary: `Memindahkan berita "${target.title.slice(0, 70)}" ke Sampah`,
+      ipAddress,
+    });
+    invalidateCacheTags([CACHE_TAGS.ARTICLES, CACHE_TAGS.HOMEPAGE], ["/", `/berita/${target.slug}`]);
+    return NextResponse.json({ ok: true, trashed: true });
+  }
+
+  // Permanent delete requires explicit ?permanent=1 (and only cleans up unreferenced uploads)
   const blocks = parseBlocksJson(target.blocksJson, target.content);
   const mediaUrls: string[] = [];
   if (target.coverImage) mediaUrls.push(target.coverImage);
@@ -231,10 +513,41 @@ export async function DELETE(
   }
 
   await prisma.article.delete({ where: { id: target.id } });
+  void syncArticleSearchIndex(target.id);
 
+  // Only delete R2 media if NOT tracked in MediaAsset DAM and NOT referenced in any remaining article cover/blocks
   if (mediaUrls.length > 0) {
-    void deleteUploadedMediaUrls(mediaUrls);
+    const [remainingArticles, damAssets] = await Promise.all([
+      prisma.article.findMany({
+        select: { coverImage: true, blocksJson: true },
+      }),
+      prisma.mediaAsset.findMany({
+        where: { url: { in: mediaUrls } },
+        select: { url: true },
+      }),
+    ]);
+    const damSet = new Set(damAssets.map((a) => a.url));
+    const safeToDelete = mediaUrls.filter((u) => {
+      if (damSet.has(u)) return false;
+      return !remainingArticles.some(
+        (r) => r.coverImage === u || r.blocksJson.includes(u),
+      );
+    });
+    if (safeToDelete.length > 0) {
+      void deleteUploadedMediaUrls(safeToDelete);
+    }
   }
 
-  return NextResponse.json({ ok: true });
+  await recordAuditLog({
+    actorId: session.account.id,
+    actorName: session.account.name,
+    action: "DELETE_ARTICLE_PERMANENT",
+    entityType: "Article",
+    entityId: target.id,
+    summary: `Menghapus permanen berita "${target.title.slice(0, 70)}"`,
+    ipAddress,
+  });
+
+  invalidateCacheTags([CACHE_TAGS.ARTICLES, CACHE_TAGS.HOMEPAGE], ["/"]);
+  return NextResponse.json({ ok: true, deleted: true });
 }

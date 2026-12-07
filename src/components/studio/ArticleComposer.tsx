@@ -42,13 +42,16 @@ import {
   IconArchive,
   IconArrowLeft,
   IconArrowUpRight,
+  IconBarChart,
   IconCheck,
   IconCheckCircle,
+  IconClock,
   IconClose,
   IconEye,
   IconFileText,
   IconImage,
   IconInfo,
+  IconLayers,
   IconLink,
   IconLock,
   IconMessageCircle,
@@ -59,12 +62,20 @@ import {
   IconQuote,
   IconRotateCcw,
   IconSend,
+  IconShare,
   IconSmartphone,
   IconTrash,
   IconUpload,
   IconVideo,
+  IconVolume,
 } from "@/components/Icons";
 import { ArticleBlockCard } from "./ArticleBlockCard";
+import {
+  ArticleCorrectionsPanel,
+  ArticleRevisionsPanel,
+  FieldReporterVoiceAndOffline,
+} from "./ComposerProPanels";
+import { MediaPickerModal } from "./MediaLibraryView";
 import { usePublishProgress } from "./PublishProgressProvider";
 import { StudioImage } from "./StudioImage";
 
@@ -73,6 +84,7 @@ interface ArticleComposerProps {
   currentUser: EditorAccount;
   authors: EditorAccount[];
   contacts: ContactOption[];
+  availableCategories?: string[];
   onBack: () => void;
   onSaved: (saved: Article) => void;
   onDeleted: (articleId: string) => void;
@@ -108,7 +120,15 @@ const ADD_BLOCK_OPTIONS: Array<{
   { type: "image", label: "Foto Liputan", shortLabel: "Foto", hint: "Kompresi WebP otomatis", icon: <IconImage size={15} /> },
   { type: "quote", label: "Kutipan", shortLabel: "Kutipan", hint: "Pernyataan narasumber", icon: <IconQuote size={15} /> },
   { type: "callout", label: "Fakta Kunci", shortLabel: "Fakta", hint: "Poin penting & kronologi", icon: <IconInfo size={15} /> },
+  { type: "gallery", label: "Galeri Foto", shortLabel: "Galeri", hint: "Slideshow beberapa foto", icon: <IconLayers size={15} /> },
+  { type: "comparison", label: "Sebelum & Sesudah", shortLabel: "Banding", hint: "Geser perbandingan 2 foto", icon: <IconImage size={15} /> },
+  { type: "chart", label: "Grafik & Tabel", shortLabel: "Grafik", hint: "Grafik batang atau tabel data", icon: <IconBarChart size={15} /> },
+  { type: "timeline", label: "Linimasa", shortLabel: "Linimasa", hint: "Kronologi berurutan", icon: <IconClock size={15} /> },
   { type: "video", label: "Video Embed", shortLabel: "Video", hint: "YouTube / Shorts / Vimeo", icon: <IconVideo size={15} /> },
+  { type: "audio", label: "Audio / Podcast", shortLabel: "Audio", hint: "Rekaman suara wawancara", icon: <IconVolume size={15} /> },
+  { type: "social", label: "Media Sosial", shortLabel: "Sosmed", hint: "X, Instagram, TikTok, Threads", icon: <IconShare size={15} /> },
+  { type: "related", label: "Baca Juga", shortLabel: "Baca Juga", hint: "Sisipkan tautan berita internal", icon: <IconLink size={15} /> },
+  { type: "poll", label: "Jajak Pendapat", shortLabel: "Polling", hint: "Interaksi suara pembaca", icon: <IconBarChart size={15} /> },
   { type: "pdf", label: "Dokumen PDF", shortLabel: "PDF", hint: "Lampiran laporan", icon: <IconPdf size={15} /> },
   { type: "link", label: "Tautan Sumber", shortLabel: "Tautan", hint: "Rujukan resmi", icon: <IconLink size={15} /> },
   { type: "contact", label: "Kontak WhatsApp", shortLabel: "WhatsApp", hint: "Tombol hotline redaksi", icon: <IconMessageCircle size={15} /> },
@@ -240,6 +260,7 @@ export function ArticleComposer({
   currentUser,
   authors,
   contacts,
+  availableCategories,
   onBack,
   onSaved,
   onDeleted,
@@ -247,7 +268,10 @@ export function ArticleComposer({
   const { isPublishing, startPublish } = usePublishProgress();
 
   const perms = getPermissions(currentUser);
-  const allowedCategories = useMemo(() => getAllowedCategories(currentUser), [currentUser]);
+  const allowedCategories = useMemo(
+    () => getAllowedCategories(currentUser, availableCategories),
+    [currentUser, availableCategories],
+  );
   const editable = article ? canEditArticle(currentUser, article) : true;
   const deletable = article ? canDeleteSpecificArticle(currentUser, article) : false;
 
@@ -273,7 +297,55 @@ export function ArticleComposer({
   const [coverImage, setCoverImage] = useState(article?.coverImage ?? "");
   const [coverCaption, setCoverCaption] = useState(article?.coverCaption ?? "");
   const [coverCredit, setCoverCredit] = useState(article?.coverCredit ?? "BRH Indonesia");
+  const [coverFocalX, setCoverFocalX] = useState(article?.coverFocalX ?? 50);
+  const [coverFocalY, setCoverFocalY] = useState(article?.coverFocalY ?? 50);
+  const customSlug = article?.slug ?? "";
+  const [scheduledAt, setScheduledAt] = useState(article?.scheduledAt ? article.scheduledAt.slice(0, 16) : "");
+  const [keyTakeawaysText, setKeyTakeawaysText] = useState((article?.keyTakeaways ?? []).join("\n"));
+  const seoTitle = article?.seoTitle ?? "";
+  const seoDescription = article?.seoDescription ?? "";
+  const headlineVariantB = article?.headlineVariantB ?? "";
+  const [isSponsored, setIsSponsored] = useState(article?.isSponsored ?? false);
+  const [sponsorName, setSponsorName] = useState(article?.sponsorName ?? "");
+  const aiDisclosure = article?.aiDisclosure ?? "";
+  const audioUrl = article?.audioUrl ?? "";
+  const [allowComments, setAllowComments] = useState(article?.allowComments ?? true);
+  const noIndex = article?.noIndex ?? false;
+  const [mediaPickerOpen, setMediaPickerOpen] = useState(false);
+  const [lockWarning, setLockWarning] = useState<string | null>(null);
   const isMobile = useIsMobile();
+
+  // Acquire & release Article Lock only when this editor session owns the lease
+  useEffect(() => {
+    if (!article?.id || !editable) return;
+    let active = true;
+    let ownsLock = false;
+    void fetch(`/api/articles/${encodeURIComponent(article.id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lockAction: "lock" }),
+    })
+      .then((r) => r.json())
+      .then((d: { ok?: boolean; error?: string }) => {
+        if (!active) return;
+        if (d.ok) {
+          ownsLock = true;
+          setLockWarning(null);
+        } else if (d.error) {
+          setLockWarning(d.error);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      if (!ownsLock) return;
+      void fetch(`/api/articles/${encodeURIComponent(article.id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lockAction: "unlock" }),
+      }).catch(() => {});
+    };
+  }, [article?.id, editable]);
   const [blocks, setBlocks] = useState<ArticleBlock[]>(() => {
     if (article && article.blocks.length > 0) {
       return JSON.parse(JSON.stringify(article.blocks)) as ArticleBlock[];
@@ -765,6 +837,7 @@ export function ArticleComposer({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             id: articleId,
+            slug: customSlug.trim() || undefined,
             title: title.trim(),
             summary: summary.trim(),
             blocks: resolvedBlocks,
@@ -776,10 +849,27 @@ export function ArticleComposer({
             coverImage: resolvedCover,
             coverCaption: coverCaption.trim(),
             coverCredit: coverCredit.trim(),
+            coverFocalX,
+            coverFocalY,
             tags: finalTags,
             location: location.trim() || "Jakarta",
             authorId,
             publishedAt: publishedIso,
+            scheduledAt: targetStatus === "SCHEDULED" && scheduledAt ? new Date(scheduledAt).toISOString() : null,
+            keyTakeaways: keyTakeawaysText
+              .split(/\r?\n/)
+              .map((s) => s.trim())
+              .filter(Boolean)
+              .slice(0, 5),
+            seoTitle: seoTitle.trim() || null,
+            seoDescription: seoDescription.trim() || null,
+            headlineVariantB: headlineVariantB.trim() || null,
+            isSponsored,
+            sponsorName: sponsorName.trim() || null,
+            aiDisclosure: aiDisclosure.trim() || null,
+            audioUrl: audioUrl.trim() || null,
+            allowComments,
+            noIndex,
           }),
         });
 
@@ -831,6 +921,20 @@ export function ArticleComposer({
       location,
       authorId,
       publishedDate,
+      customSlug,
+      scheduledAt,
+      keyTakeawaysText,
+      seoTitle,
+      seoDescription,
+      headlineVariantB,
+      isSponsored,
+      sponsorName,
+      aiDisclosure,
+      audioUrl,
+      allowComments,
+      noIndex,
+      coverFocalX,
+      coverFocalY,
       stagedFiles,
       autosaveKey,
     ],
@@ -1152,6 +1256,36 @@ export function ArticleComposer({
         </div>
 
         <div className="rdx-field">
+          <label htmlFor={`${idPrefix}-sched`} className="rdx-label">
+            Jadwalkan Tayang Otomatis (Opsional)
+          </label>
+          <div style={{ display: "flex", gap: 6 }}>
+            <input
+              id={`${idPrefix}-sched`}
+              type="datetime-local"
+              className="rdx-input tabular"
+              style={{ flex: 1 }}
+              value={scheduledAt}
+              disabled={!editable || !perms.canPublish}
+              onChange={(e) => {
+                setScheduledAt(e.target.value);
+                markDirty();
+              }}
+            />
+            {scheduledAt && editable && perms.canPublish && (
+              <button
+                type="button"
+                className="rdx-btn rdx-btn-raised rdx-btn-sm"
+                disabled={busy}
+                onClick={() => void handleSave("SCHEDULED")}
+              >
+                Jadwalkan
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="rdx-field">
           <label htmlFor={`${idPrefix}-author`} className="rdx-label">
             Penulis / Byline
           </label>
@@ -1316,7 +1450,7 @@ export function ArticleComposer({
         )}
 
         {resolvedCoverPreview && editable && perms.canUploadMedia && (
-          <div style={{ display: "flex", gap: 6 }}>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
             <button
               type="button"
               className="rdx-btn rdx-btn-raised rdx-btn-sm"
@@ -1325,7 +1459,16 @@ export function ArticleComposer({
               onClick={() => coverFileRef.current?.click()}
             >
               <IconUpload size={14} />
-              <span>Ganti Foto</span>
+              <span>Unggah</span>
+            </button>
+            <button
+              type="button"
+              className="rdx-btn rdx-btn-raised rdx-btn-sm"
+              style={{ flex: 1 }}
+              onClick={() => setMediaPickerOpen(true)}
+            >
+              <IconImage size={14} />
+              <span>Galeri Media</span>
             </button>
             {(previews.cover || coverImage) && (
               <button
@@ -1413,7 +1556,95 @@ export function ArticleComposer({
             }}
           />
         </div>
+        <div className="rdx-field">
+          <label htmlFor={`${idPrefix}-takeaways`} className="rdx-label">
+            Intisari 30 Detik (1 poin per baris, opsional)
+          </label>
+          <textarea
+            id={`${idPrefix}-takeaways`}
+            rows={3}
+            className="rdx-textarea"
+            disabled={!editable}
+            value={keyTakeawaysText}
+            onChange={(e) => {
+              setKeyTakeawaysText(e.target.value);
+              markDirty();
+            }}
+            placeholder="Poin kunci 1&#10;Poin kunci 2&#10;Poin kunci 3"
+          />
+        </div>
+
+        <label className="rdx-switch-row">
+          <span className="rdx-switch-label">Konten Sponsor / Advertorial</span>
+          <span className="rdx-switch">
+            <input
+              type="checkbox"
+              checked={isSponsored}
+              disabled={!editable}
+              onChange={(e) => {
+                setIsSponsored(e.target.checked);
+                markDirty();
+              }}
+            />
+            <span className="rdx-switch-track"><span className="rdx-switch-thumb" /></span>
+          </span>
+        </label>
+        {isSponsored && (
+          <input
+            className="rdx-input"
+            value={sponsorName}
+            disabled={!editable}
+            onChange={(e) => { setSponsorName(e.target.value); markDirty(); }}
+            placeholder="Nama Mitra Sponsor (tampil transparan di artikel)"
+          />
+        )}
+
+        <label className="rdx-switch-row">
+          <span className="rdx-switch-label">Izinkan Komentar Pembaca</span>
+          <span className="rdx-switch">
+            <input
+              type="checkbox"
+              checked={allowComments}
+              disabled={!editable}
+              onChange={(e) => {
+                setAllowComments(e.target.checked);
+                markDirty();
+              }}
+            />
+            <span className="rdx-switch-track"><span className="rdx-switch-thumb" /></span>
+          </span>
+        </label>
       </div>
+
+      {/* Dewan Pers Corrections & Revision History */}
+      {article && (
+        <>
+          <div className="rdx-inspector-band">
+            <h2 className="rdx-band-title">Ralat &amp; Hak Jawab (Dewan Pers)</h2>
+          </div>
+          <div className="rdx-inspector-group">
+            <ArticleCorrectionsPanel articleId={article.id} initialCorrections={article.corrections} />
+          </div>
+
+          <div className="rdx-inspector-band">
+            <h2 className="rdx-band-title">Riwayat Versi &amp; Pulihkan</h2>
+          </div>
+          <div className="rdx-inspector-group">
+            <ArticleRevisionsPanel
+              articleId={article.id}
+              currentTitle={title}
+              onRestored={(restored) => {
+                setTitle(restored.title);
+                setSummary(restored.summary);
+                setBlocks(restored.blocks);
+                setCategory(restored.category);
+                onSaved(restored);
+                setNoticeMsg("Versi naskah berhasil dipulihkan.");
+              }}
+            />
+          </div>
+        </>
+      )}
 
       {/* Editorial Notes */}
       {article && (
@@ -1799,7 +2030,7 @@ export function ArticleComposer({
 
           {/* Desktop Docked Footer Add-Block Bar */}
           {editable && !isMobile && (
-            <div className="rdx-add-dock" role="toolbar" aria-label="Tambah balok konten">
+            <div className="rdx-add-dock" role="toolbar" aria-label="Tambah balok konten" style={{ overflowX: "auto" }}>
               <span className="rdx-add-dock-label">Tambah</span>
               {ADD_BLOCK_OPTIONS.map((opt) => (
                 <button
@@ -1813,6 +2044,23 @@ export function ArticleComposer({
                   <span>{opt.shortLabel}</span>
                 </button>
               ))}
+              <FieldReporterVoiceAndOffline
+                onDictatedText={(spoken) => {
+                  setBlocks((prev) => {
+                    const next = [...prev];
+                    const last = next[next.length - 1];
+                    if (last && last.type === "text") {
+                      next[next.length - 1] = {
+                        ...last,
+                        content: `${last.content}<p>${spoken}</p>`,
+                      };
+                      return next;
+                    }
+                    return [...next, { id: createBlockId(), type: "text", content: `<p>${spoken}</p>` }];
+                  });
+                  markDirty();
+                }}
+              />
             </div>
           )}
         </div>
@@ -2307,6 +2555,29 @@ export function ArticleComposer({
       )}
 
       {/* Unsaved Changes Modal */}
+      {lockWarning && (
+        <div className="rdx-banner" data-tone="warning" role="alert" style={{ borderRadius: 0 }}>
+          <IconAlertCircle size={15} />
+          <span style={{ flex: 1 }}>{lockWarning}</span>
+          {perms.canEditAnyArticle && article && (
+            <button
+              type="button"
+              className="rdx-btn rdx-btn-raised rdx-btn-xs"
+              onClick={async () => {
+                await fetch(`/api/articles/${encodeURIComponent(article.id)}`, {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ lockAction: "force_lock" }),
+                });
+                setLockWarning(null);
+              }}
+            >
+              Ambil Alih Suntingan
+            </button>
+          )}
+        </div>
+      )}
+
       {showUnsavedModal && (
         <div
           className="rdx-modal-backdrop"
@@ -2372,6 +2643,20 @@ export function ArticleComposer({
           </div>
         </div>
       )}
+      <MediaPickerModal
+        open={mediaPickerOpen}
+        onClose={() => setMediaPickerOpen(false)}
+        onSelect={(asset) => {
+          cleanupStagedKey("cover");
+          setCoverImage(asset.url);
+          setCoverFocalX(asset.focalX);
+          setCoverFocalY(asset.focalY);
+          if (!coverCaption.trim() && asset.caption) setCoverCaption(asset.caption);
+          if (asset.credit) setCoverCredit(asset.credit);
+          setMediaPickerOpen(false);
+          markDirty();
+        }}
+      />
     </div>
   );
 }
