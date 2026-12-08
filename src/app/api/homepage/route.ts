@@ -14,6 +14,7 @@ const sectionSchema = z.object({
     "BROADSHEET_HERO",
     "SPECIAL_SERIES_BANNER",
     "SPOTLIGHT_DEEP_OPINION",
+    "EXPERT_COLUMN",
     "CATEGORY_CLUSTER",
     "LIVE_BLOG_STRIP",
     "INDEX_FEED",

@@ -19,6 +19,9 @@ import type {
   EditorRole,
   EditorialAssignmentItem,
   EditorialNote,
+  ExpertClearanceMode,
+  ExpertColumnistItem,
+  ExpertSummary,
   HeadlineExperimentItem,
   HomepageLayoutData,
   HomepagePreset,
@@ -59,9 +62,39 @@ interface RawAccount {
   totpEnabled?: boolean;
   lastLoginAt: Date | null;
   createdAt: Date;
+  expertClearances?: Array<{ expertId: string }>;
   _count?: {
     authoredArticles?: number;
     sessions?: number;
+  };
+}
+
+interface RawExpert {
+  id: string;
+  slug: string;
+  name: string;
+  title: string;
+  organization: string;
+  expertise: string;
+  avatarUrl: string | null;
+  bio: string;
+  clearanceMode?: string;
+  active?: boolean;
+  sortOrder?: number;
+  createdAt?: Date;
+  updatedAt?: Date;
+  clearances?: Array<{
+    editorId: string;
+    editor?: {
+      id: string;
+      name: string;
+      username: string;
+      role: string;
+      avatarUrl: string | null;
+    } | null;
+  }>;
+  _count?: {
+    articles?: number;
   };
 }
 
@@ -118,6 +151,7 @@ interface RawArticle {
   readMinutes: number;
   views: number;
   authorId: string;
+  expertId?: string | null;
   reviewedById?: string | null;
   publishedAt: Date | null;
   scheduledAt?: Date | null;
@@ -147,6 +181,7 @@ interface RawArticle {
   createdAt: Date;
   updatedAt: Date;
   author?: RawAuthor | null;
+  expert?: RawExpert | null;
   reviewedBy?: RawAuthor | null;
   coAuthors?: RawCoAuthor[];
   corrections?: RawCorrection[];
@@ -183,6 +218,58 @@ export function serializeAuthorSummary(raw: RawAuthor | null | undefined): Autho
   };
 }
 
+export function serializeExpertSummary(raw: RawExpert | null | undefined): ExpertSummary | null {
+  if (!raw) return null;
+  return {
+    id: raw.id,
+    slug: raw.slug,
+    name: raw.name,
+    title: raw.title ?? "",
+    organization: raw.organization ?? "",
+    expertise: raw.expertise ?? "",
+    avatarUrl: raw.avatarUrl ?? null,
+    bio: raw.bio ?? "",
+    clearanceMode:
+      raw.clearanceMode === "ALL_CLEARED" ? "ALL_CLEARED" : "RESTRICTED",
+    active: raw.active ?? true,
+  };
+}
+
+export function serializeExpertColumnist(raw: RawExpert): ExpertColumnistItem {
+  const mode: ExpertClearanceMode =
+    raw.clearanceMode === "ALL_CLEARED" ? "ALL_CLEARED" : "RESTRICTED";
+  const clearedEditorIds = (raw.clearances ?? []).map((c) => c.editorId);
+  const clearedEditors = (raw.clearances ?? [])
+    .map((c) => c.editor)
+    .filter((e): e is NonNullable<typeof e> => Boolean(e))
+    .map((e) => ({
+      id: e.id,
+      name: e.name,
+      username: e.username,
+      role: e.role as EditorRole,
+      avatarUrl: e.avatarUrl ?? null,
+    }));
+
+  return {
+    id: raw.id,
+    slug: raw.slug,
+    name: raw.name,
+    title: raw.title ?? "",
+    organization: raw.organization ?? "",
+    expertise: raw.expertise ?? "",
+    avatarUrl: raw.avatarUrl ?? null,
+    bio: raw.bio ?? "",
+    clearanceMode: mode,
+    active: raw.active ?? true,
+    sortOrder: raw.sortOrder ?? 100,
+    articleCount: raw._count?.articles ?? 0,
+    clearedEditorIds,
+    clearedEditors,
+    createdAt: raw.createdAt ? raw.createdAt.toISOString() : new Date().toISOString(),
+    updatedAt: raw.updatedAt ? raw.updatedAt.toISOString() : new Date().toISOString(),
+  };
+}
+
 export function serializeAccount(raw: RawAccount): EditorAccount {
   return {
     id: raw.id,
@@ -199,6 +286,9 @@ export function serializeAccount(raw: RawAccount): EditorAccount {
     mustChangePassword: raw.mustChangePassword,
     customPermissions: parseCustomPermissions(raw.permissionsJson),
     allowedCategories: parseAllowedCategories(raw.allowedCategoriesJson),
+    clearedExpertIds: raw.expertClearances
+      ? raw.expertClearances.map((c) => c.expertId)
+      : undefined,
     showInMasthead: raw.showInMasthead ?? true,
     mastheadOrder: raw.mastheadOrder ?? 100,
     ukwLevel: raw.ukwLevel ?? null,
@@ -266,7 +356,7 @@ export function serializeArticle(raw: RawArticle): Article {
     status: raw.status as ArticleStatus,
     isLead: raw.isLead,
     isBreaking: raw.isBreaking,
-    coverImage: normalizeCoverImageUrl(raw.coverImage),
+    coverImage: raw.expertId && !raw.coverImage ? "" : normalizeCoverImageUrl(raw.coverImage),
     coverCaption: raw.coverCaption ?? "",
     coverCredit: raw.coverCredit ?? "BRH Indonesia",
     coverFocalX: raw.coverFocalX ?? 50,
@@ -277,6 +367,8 @@ export function serializeArticle(raw: RawArticle): Article {
     views: raw.views || 0,
     authorId: raw.authorId,
     author: serializeAuthorSummary(raw.author),
+    expertId: raw.expertId ?? null,
+    expert: serializeExpertSummary(raw.expert),
     reviewedById: raw.reviewedById ?? null,
     reviewedBy: serializeAuthorSummary(raw.reviewedBy) ?? null,
     coAuthors,

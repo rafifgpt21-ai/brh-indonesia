@@ -3,8 +3,13 @@ import { redirect } from "next/navigation";
 import { getCurrentSession } from "@/lib/auth";
 import { getPermissions } from "@/lib/permissions";
 import { getPrisma, hasDatabaseConfig } from "@/lib/prisma";
-import { promoteDueScheduledArticles } from "@/lib/public-data";
-import { serializeAccount, serializeArticle, serializeCategory } from "@/lib/serializers";
+import { EXPERT_PUBLIC_SELECT, promoteDueScheduledArticles } from "@/lib/public-data";
+import {
+  serializeAccount,
+  serializeArticle,
+  serializeCategory,
+  serializeExpertColumnist,
+} from "@/lib/serializers";
 import { NewsroomStudio } from "@/components/studio/NewsroomStudio";
 import { resolveStudioRoute } from "@/components/studio/studioNavigation";
 import type { ContactOption } from "@/lib/news-types";
@@ -51,10 +56,11 @@ export default async function RedaksiPage(props: PageProps<"/redaksi">) {
   const now = new Date();
   const perms = getPermissions(session.account);
 
-  const [articleRows, userRows, categoryRows] = await Promise.all([
+  const [articleRows, userRows, categoryRows, expertRows] = await Promise.all([
     prisma.article.findMany({
       include: {
         author: { select: AUTHOR_SELECT },
+        expert: { select: EXPERT_PUBLIC_SELECT },
         reviewedBy: { select: AUTHOR_SELECT },
         categoryRef: { select: { slug: true, name: true } },
         lockedBy: { select: { name: true } },
@@ -71,6 +77,7 @@ export default async function RedaksiPage(props: PageProps<"/redaksi">) {
     prisma.editorAccount.findMany({
       orderBy: { createdAt: "asc" },
       include: {
+        expertClearances: { select: { expertId: true } },
         _count: {
           select: {
             authoredArticles: true,
@@ -86,10 +93,37 @@ export default async function RedaksiPage(props: PageProps<"/redaksi">) {
         _count: { select: { articles: true } },
       },
     }),
+    prisma.expertColumnist.findMany({
+      orderBy: [{ active: "desc" }, { sortOrder: "asc" }, { name: "asc" }],
+      include: {
+        clearances: {
+          include: {
+            editor: {
+              select: { id: true, name: true, username: true, role: true, avatarUrl: true },
+            },
+          },
+        },
+        _count: {
+          select: { articles: { where: { deletedAt: null } } },
+        },
+      },
+    }),
   ]);
 
   const articles = articleRows.map(serializeArticle);
   const categories = categoryRows.map(serializeCategory);
+  const experts = expertRows.map((row) => {
+    const serialized = serializeExpertColumnist(row);
+    if (!perms.canManageExperts) {
+      const selfCleared = serialized.clearedEditorIds.includes(session.account.id);
+      return {
+        ...serialized,
+        clearedEditorIds: selfCleared ? [session.account.id] : [],
+        clearedEditors: undefined,
+      };
+    }
+    return serialized;
+  });
   const users = userRows.map((row) => {
     const serialized = serializeAccount(row);
     if (!perms.canManageAccounts && row.id !== session.account.id) {
@@ -120,6 +154,7 @@ export default async function RedaksiPage(props: PageProps<"/redaksi">) {
       initialUsers={users}
       initialContacts={contacts}
       initialCategories={categories}
+      initialExperts={experts}
       initialRoute={resolved.route}
       initialWasLegacyAlias={resolved.wasLegacyAlias}
       initialFallbackNotice={resolved.fallbackNotice}

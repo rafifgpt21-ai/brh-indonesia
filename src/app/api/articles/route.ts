@@ -19,6 +19,7 @@ import {
   canEditArticle,
   canUseCategory,
   getPermissions,
+  hasExpertClearance,
 } from "@/lib/permissions";
 import { getPrisma, hasDatabaseConfig } from "@/lib/prisma";
 import {
@@ -94,6 +95,7 @@ const saveArticleSchema = z.object({
   tags: z.array(z.string().trim().min(1).max(40)).max(10).optional().default([]),
   location: z.string().trim().max(80).optional().default("Jakarta"),
   authorId: z.string().optional(),
+  expertId: z.string().trim().optional().nullable(),
   coAuthors: z
     .array(
       z.object({
@@ -221,6 +223,7 @@ export async function GET(request: NextRequest) {
           art.summary.toLowerCase().includes(needle) ||
           art.category.toLowerCase().includes(needle) ||
           art.location.toLowerCase().includes(needle) ||
+          (art.expert?.name.toLowerCase().includes(needle) ?? false) ||
           (art.author?.name.toLowerCase().includes(needle) ?? false),
       );
     }
@@ -239,6 +242,8 @@ export async function GET(request: NextRequest) {
     tagSlug: sp.get("tagSlug") ?? undefined,
     format: sp.get("format") ?? undefined,
     authorUsername: sp.get("author") ?? undefined,
+    expertSlug: sp.get("expert") ?? undefined,
+    onlyExpertColumns: sp.get("kolom") === "1" ? true : undefined,
     dateFrom: sp.get("dateFrom") ?? undefined,
     dateTo: sp.get("dateTo") ?? undefined,
     q,
@@ -299,7 +304,14 @@ export async function POST(request: Request) {
   }
 
   const existing = data.id
-    ? await prisma.article.findUnique({ where: { id: data.id } })
+    ? await prisma.article.findUnique({
+        where: { id: data.id },
+        include: {
+          expert: {
+            select: { id: true, slug: true, name: true, clearanceMode: true, active: true },
+          },
+        },
+      })
     : null;
 
   if (data.id && !existing) {
@@ -311,12 +323,67 @@ export async function POST(request: Request) {
     !canEditArticle(account, {
       authorId: existing.authorId,
       status: existing.status as ArticleStatus,
+      expertId: existing.expertId,
+      expert: existing.expert
+        ? {
+            id: existing.expert.id,
+            clearanceMode:
+              existing.expert.clearanceMode === "ALL_CLEARED" ? "ALL_CLEARED" : "RESTRICTED",
+          }
+        : null,
     })
   ) {
     return NextResponse.json(
-      { ok: false, error: "Akun Anda tidak memiliki izin menyunting naskah ini." },
+      {
+        ok: false,
+        error: existing.expertId
+          ? "Akun Anda tidak memiliki clearance untuk menyunting artikel Kolom Pakar ini."
+          : "Akun Anda tidak memiliki izin menyunting naskah ini.",
+      },
       { status: 403 },
     );
+  }
+
+  let resolvedExpertId: string | null = existing?.expertId ?? null;
+  let resolvedExpertSlug: string | null = existing?.expert?.slug ?? null;
+  let resolvedExpertName: string | null = existing?.expert?.name ?? null;
+
+  if (data.expertId !== undefined) {
+    const requestedExpertId = data.expertId?.trim() || null;
+    if (requestedExpertId) {
+      const targetExpert = await prisma.expertColumnist.findUnique({
+        where: { id: requestedExpertId },
+        select: { id: true, slug: true, name: true, clearanceMode: true, active: true },
+      });
+      if (!targetExpert) {
+        return NextResponse.json(
+          { ok: false, error: "Profil pakar yang dipilih tidak ditemukan." },
+          { status: 404 },
+        );
+      }
+      if (!targetExpert.active && existing?.expertId !== targetExpert.id) {
+        return NextResponse.json(
+          { ok: false, error: `Profil pakar "${targetExpert.name}" sedang nonaktif.` },
+          { status: 400 },
+        );
+      }
+      if (!hasExpertClearance(account, targetExpert)) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: `Akun Anda tidak memiliki clearance untuk menulis artikel atas nama ${targetExpert.name}.`,
+          },
+          { status: 403 },
+        );
+      }
+      resolvedExpertId = targetExpert.id;
+      resolvedExpertSlug = targetExpert.slug;
+      resolvedExpertName = targetExpert.name;
+    } else {
+      resolvedExpertId = null;
+      resolvedExpertSlug = null;
+      resolvedExpertName = null;
+    }
   }
 
   let nextStatus: ArticleStatus = data.status;
@@ -343,7 +410,7 @@ export async function POST(request: Request) {
   const resolvedCoverImage =
     data.coverImage.trim() ||
     firstImageBlockUrl ||
-    "/api/media/placeholders/jakarta-transit.jpg";
+    (resolvedExpertId ? null : "/api/media/placeholders/jakarta-transit.jpg");
 
   const resolvedCoverCaption = data.coverCaption.trim() || data.title;
   const resolvedCoverCredit = data.coverCredit.trim() || "BRH Indonesia";
@@ -450,6 +517,7 @@ export async function POST(request: Request) {
     location: data.location || "Jakarta",
     readMinutes,
     authorId: resolvedAuthorId,
+    expertId: resolvedExpertId,
     reviewedById: nextStatus === "PUBLISHED" ? account.id : existing?.reviewedById ?? null,
     publishedAt: parsedPublishedAt,
     scheduledAt: parsedScheduledAt,
@@ -589,13 +657,19 @@ export async function POST(request: Request) {
     action: existing ? "UPDATE_ARTICLE" : "CREATE_ARTICLE",
     entityType: "Article",
     entityId: saved.id,
-    summary: `${nextStatus === "PUBLISHED" ? "Menerbitkan" : existing ? "Menyimpan perubahan" : "Membuat"} berita "${saved.title.slice(0, 80)}"`,
+    summary: `${nextStatus === "PUBLISHED" ? "Menerbitkan" : existing ? "Menyimpan perubahan" : "Membuat"} ${resolvedExpertName ? `kolom pakar (${resolvedExpertName})` : "berita"} "${saved.title.slice(0, 80)}"`,
     ipAddress,
   });
 
+  const pathsToRevalidate = ["/", `/berita/${saved.slug}`, "/indeks", "/cari", "/kolom"];
+  if (resolvedExpertSlug) pathsToRevalidate.push(`/kolom/${resolvedExpertSlug}`);
+  if (existing?.expert?.slug && existing.expert.slug !== resolvedExpertSlug) {
+    pathsToRevalidate.push(`/kolom/${existing.expert.slug}`);
+  }
+
   invalidateCacheTags(
-    [CACHE_TAGS.ARTICLES, CACHE_TAGS.HOMEPAGE, CACHE_TAGS.TAGS, CACHE_TAGS.CATEGORIES],
-    ["/", `/berita/${saved.slug}`, "/indeks", "/cari"],
+    [CACHE_TAGS.ARTICLES, CACHE_TAGS.EXPERTS, CACHE_TAGS.HOMEPAGE, CACHE_TAGS.TAGS, CACHE_TAGS.CATEGORIES],
+    pathsToRevalidate,
   );
 
   // Refetch with updated coAuthors

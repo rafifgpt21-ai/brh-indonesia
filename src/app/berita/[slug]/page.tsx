@@ -30,7 +30,11 @@ export async function generateMetadata(
   const baseUrl = (settings.seo.siteUrl || "https://brh.id").replace(/\/+$/, "");
   const title = article.seoTitle || article.title;
   const description = article.seoDescription || article.summary;
-  const rawImg = article.ogImage || article.coverImage;
+  const rawImg =
+    article.ogImage ||
+    article.coverImage ||
+    article.expert?.avatarUrl ||
+    settings.seo.defaultOgImage;
   const imageUrl = rawImg.startsWith("http") ? rawImg : `${baseUrl}${rawImg}`;
 
   return {
@@ -79,16 +83,22 @@ export default async function ArticlePage(props: PageProps<"/berita/[slug]">) {
   const ads = article ? await getActiveAdSlotsServer(article.category) : {};
 
   const baseUrl = (settings.seo.siteUrl || "https://brh.id").replace(/\/+$/, "");
+  const rawDisplayImg =
+    article?.coverImage || article?.expert?.avatarUrl || settings.seo.defaultOgImage;
   const imageUrl = article
-    ? article.coverImage.startsWith("http")
-      ? article.coverImage
-      : `${baseUrl}${article.coverImage}`
+    ? rawDisplayImg.startsWith("http")
+      ? rawDisplayImg
+      : `${baseUrl}${rawDisplayImg}`
     : "";
 
   const newsArticleJsonLd = article
     ? {
         "@context": "https://schema.org",
-        "@type": article.isLiveBlog ? "LiveBlogPosting" : "NewsArticle",
+        "@type": article.isLiveBlog
+          ? "LiveBlogPosting"
+          : article.expert
+            ? "OpinionNewsArticle"
+            : "NewsArticle",
         mainEntityOfPage: {
           "@type": "WebPage",
           "@id": `${baseUrl}/berita/${article.slug}`,
@@ -98,14 +108,23 @@ export default async function ArticlePage(props: PageProps<"/berita/[slug]">) {
         image: [imageUrl],
         datePublished: article.publishedAt ?? article.createdAt,
         dateModified: article.updatedAt,
-        articleSection: article.category,
+        articleSection: article.expert ? "Kolom Pakar" : article.category,
         keywords: article.tags.join(", "),
         isAccessibleForFree: article.accessLevel === "FREE",
-        author: {
-          "@type": "Person",
-          name: article.author?.name ?? "Redaksi BRH Indonesia",
-          url: article.author?.username ? `${baseUrl}/penulis/${article.author.username}` : `${baseUrl}/redaksi-kami`,
-        },
+        author: article.expert
+          ? {
+              "@type": "Person",
+              name: article.expert.name,
+              url: `${baseUrl}/kolom/${article.expert.slug}`,
+              ...(article.expert.title ? { jobTitle: article.expert.title } : {}),
+            }
+          : {
+              "@type": "Person",
+              name: article.author?.name ?? "Redaksi BRH Indonesia",
+              url: article.author?.username
+                ? `${baseUrl}/penulis/${article.author.username}`
+                : `${baseUrl}/redaksi-kami`,
+            },
         publisher: {
           "@type": "NewsMediaOrganization",
           name: settings.brand.siteName,

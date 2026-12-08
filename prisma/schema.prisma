@@ -84,8 +84,47 @@ model EditorAccount {
   createdTasks          EditorialAssignment[]    @relation("AssignmentCreator")
   createdPolls          Poll[]
   auditLogs             AuditLog[]
+  createdExperts        ExpertColumnist[]        @relation("ExpertCreator")
+  expertClearances      ExpertEditorClearance[]  @relation("EditorExpertClearances")
 
   @@index([role, active])
+}
+
+model ExpertColumnist {
+  id            String                  @id @default(cuid())
+  slug          String                  @unique
+  name          String
+  title         String                  @default("")
+  organization  String                  @default("")
+  expertise     String                  @default("")
+  avatarUrl     String?
+  bio           String                  @default("")
+  clearanceMode String                  @default("RESTRICTED")
+  active        Boolean                 @default(true)
+  sortOrder     Int                     @default(100)
+  createdById   String?
+  createdAt     DateTime                @default(now())
+  updatedAt     DateTime                @updatedAt
+
+  createdBy     EditorAccount?          @relation("ExpertCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  clearances    ExpertEditorClearance[]
+  articles      Article[]               @relation("ArticleExpert")
+
+  @@index([active, sortOrder])
+}
+
+model ExpertEditorClearance {
+  id        String          @id @default(cuid())
+  expertId  String
+  editorId  String
+  grantedBy String?
+  createdAt DateTime        @default(now())
+
+  expert    ExpertColumnist @relation(fields: [expertId], references: [id], onDelete: Cascade)
+  editor    EditorAccount   @relation("EditorExpertClearances", fields: [editorId], references: [id], onDelete: Cascade)
+
+  @@unique([expertId, editorId])
+  @@index([editorId])
 }
 
 model EditorSession {
@@ -179,6 +218,7 @@ model Article {
   readMinutes      Int                      @default(3)
   views            Int                      @default(0)
   authorId         String
+  expertId         String?
   reviewedById     String?
   publishedAt      DateTime?
   scheduledAt      DateTime?
@@ -208,6 +248,7 @@ model Article {
   updatedAt        DateTime                 @updatedAt
 
   author           EditorAccount            @relation("ArticleAuthor", fields: [authorId], references: [id], onDelete: Restrict)
+  expert           ExpertColumnist?         @relation("ArticleExpert", fields: [expertId], references: [id], onDelete: SetNull)
   reviewedBy       EditorAccount?           @relation("ArticleReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
   lockedBy         EditorAccount?           @relation("ArticleLocker", fields: [lockedById], references: [id], onDelete: SetNull)
   categoryRef      Category?                @relation("ArticleCategoryRef", fields: [categoryId], references: [id], onDelete: SetNull)
@@ -231,6 +272,7 @@ model Article {
   @@index([category, status])
   @@index([categoryId, status])
   @@index([authorId, updatedAt])
+  @@index([expertId, status, publishedAt])
   @@index([deletedAt])
   @@index([isLiveBlog, status])
 }

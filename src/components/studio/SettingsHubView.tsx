@@ -1,6 +1,6 @@
 "use client";
 
-import type { Article, CategoryItem, EditorAccount } from "@/lib/news-types";
+import type { Article, CategoryItem, EditorAccount, ExpertColumnistItem } from "@/lib/news-types";
 import { getPermissions } from "@/lib/permissions";
 import {
   IconGlobe,
@@ -34,12 +34,14 @@ interface SettingsHubViewProps {
   users: EditorAccount[];
   articles: Article[];
   categories: CategoryItem[];
+  experts: ExpertColumnistItem[];
   activeView: PreferencesSubView;
   activePanel?: AdvancedPanelId;
   onChangeView: (view: PreferencesSubView, panel?: AdvancedPanelId) => void;
   onUsersChange: (next: EditorAccount[]) => void;
   onCategoriesChange: (next: CategoryItem[]) => void;
   onRefreshCurrentUser: () => Promise<void>;
+  onRefreshExperts: () => Promise<void>;
   onAccountUpdated: (updated: EditorAccount) => void;
   onLogout: () => Promise<void>;
   onOpenPortalPages: () => void;
@@ -64,12 +66,14 @@ export function SettingsHubView({
   users,
   articles,
   categories,
+  experts,
   activeView,
   activePanel,
   onChangeView,
   onUsersChange,
   onCategoriesChange,
   onRefreshCurrentUser,
+  onRefreshExperts,
   onAccountUpdated,
   onLogout,
   onOpenPortalPages,
@@ -123,8 +127,10 @@ export function SettingsHubView({
           currentUser={currentUser}
           users={users}
           categories={categories}
+          experts={experts}
           onUsersChange={onUsersChange}
           onRefreshCurrentUser={onRefreshCurrentUser}
+          onRefreshExperts={onRefreshExperts}
         />
       )}
 

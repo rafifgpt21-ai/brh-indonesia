@@ -3,6 +3,7 @@ import { PortalView } from "@/components/PortalView";
 import {
   buildBriefingFromArticles,
   getPublishedArticlesServer,
+  getPublishedExpertColumnsServer,
 } from "@/lib/public-data";
 import {
   getActiveAdSlotsServer,
@@ -19,6 +20,7 @@ export const revalidate = 60;
 export default async function HomePage() {
   const [
     articles,
+    expertColumns,
     settings,
     categories,
     navItems,
@@ -28,6 +30,7 @@ export default async function HomePage() {
     ads,
   ] = await Promise.all([
     getPublishedArticlesServer(36),
+    getPublishedExpertColumnsServer(8),
     getSiteSettingsServer(),
     getCategoriesServer(true),
     getNavigationServer(),
@@ -79,6 +82,7 @@ export default async function HomePage() {
   return (
     <PortalView
       articles={articles}
+      expertColumns={expertColumns}
       briefing={briefing}
       settings={settings}
       categories={categories}

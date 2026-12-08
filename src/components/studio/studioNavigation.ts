@@ -11,7 +11,7 @@ export type StoriesStatusFilter =
   | "archived"
   | "trash";
 
-export type PortalSubView = "home" | "rubrics" | "pages" | "ads";
+export type PortalSubView = "home" | "rubrics" | "experts" | "pages" | "ads";
 export type ReadersSubView = "inbox" | "comments" | "polls" | "distribution" | "stats";
 export type PreferencesSubView = "account" | "team" | "site" | "advanced";
 export type AdvancedPanelId =
@@ -44,6 +44,7 @@ export function getAllowedPortalViews(perms: EditorPermissions): PortalSubView[]
   const views: PortalSubView[] = [];
   if (perms.canManageHomepage) views.push("home");
   if (perms.canManageRubrics) views.push("rubrics");
+  if (perms.canManageExperts) views.push("experts");
   if (perms.canManagePages) views.push("pages");
   if (perms.canManageAds) views.push("ads");
   return views;
@@ -85,8 +86,11 @@ const LEGACY_TAB_MAP: Record<string, Partial<StudioRoute>> = {
   archived: { tab: "stories", status: "archived", scope: "all" },
   trash: { tab: "stories", status: "trash", scope: "all" },
   live: { tab: "stories", view: "live" },
+  kolom: { tab: "stories", view: "experts" },
   homepage: { tab: "portal", view: "home" },
   rubrics: { tab: "portal", view: "rubrics" },
+  experts: { tab: "portal", view: "experts" },
+  pakar: { tab: "portal", view: "experts" },
   ads: { tab: "portal", view: "ads" },
   media: { tab: "media" },
   community: { tab: "readers", view: "inbox" },
@@ -227,7 +231,7 @@ export function resolveStudioRoute(
       }
     }
   } else if (route.tab === "stories") {
-    if (route.view !== "live") {
+    if (route.view !== "live" && route.view !== "experts") {
       route.view = undefined;
       if (!route.status) route.status = "all";
     }
@@ -242,7 +246,7 @@ export function routeToQueryString(route: StudioRoute): string {
   const qs = new URLSearchParams();
   qs.set("tab", route.tab);
   if (route.view) qs.set("view", route.view);
-  if (route.tab === "stories" && route.view !== "live") {
+  if (route.tab === "stories" && route.view !== "live" && route.view !== "experts") {
     if (route.status && route.status !== "all") qs.set("status", route.status);
     if (route.scope === "mine") qs.set("scope", "mine");
   }

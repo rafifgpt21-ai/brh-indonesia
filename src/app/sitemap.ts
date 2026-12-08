@@ -10,6 +10,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
   const entries: MetadataRoute.Sitemap = [
     { url: `${baseUrl}/`, lastModified: new Date(), changeFrequency: "always", priority: 1 },
+    { url: `${baseUrl}/kolom`, lastModified: new Date(), changeFrequency: "daily", priority: 0.85 },
     { url: `${baseUrl}/indeks`, lastModified: new Date(), changeFrequency: "hourly", priority: 0.8 },
     { url: `${baseUrl}/redaksi-kami`, lastModified: new Date(), changeFrequency: "monthly", priority: 0.6 },
     { url: `${baseUrl}/hak-jawab`, lastModified: new Date(), changeFrequency: "monthly", priority: 0.5 },
@@ -21,7 +22,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
   try {
     const prisma = getPrisma();
-    const [articles, categories, tags, series, pages, authors] = await Promise.all([
+    const [articles, categories, tags, series, pages, authors, experts] = await Promise.all([
       prisma.article.findMany({
         where: { status: "PUBLISHED", deletedAt: null, noIndex: false },
         select: { slug: true, updatedAt: true, publishedAt: true, isLiveBlog: true },
@@ -33,6 +34,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       prisma.specialSeries.findMany({ where: { active: true }, select: { slug: true, updatedAt: true } }),
       prisma.staticPage.findMany({ where: { published: true }, select: { slug: true, updatedAt: true } }),
       prisma.editorAccount.findMany({ where: { active: true, showInMasthead: true }, select: { username: true, updatedAt: true } }),
+      prisma.expertColumnist.findMany({ where: { active: true }, select: { slug: true, updatedAt: true } }),
     ]);
 
     for (const a of articles) {
@@ -81,6 +83,14 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         lastModified: au.updatedAt,
         changeFrequency: "weekly",
         priority: 0.5,
+      });
+    }
+    for (const ex of experts) {
+      entries.push({
+        url: `${baseUrl}/kolom/${ex.slug}`,
+        lastModified: ex.updatedAt,
+        changeFrequency: "weekly",
+        priority: 0.7,
       });
     }
   } catch {

@@ -6,18 +6,22 @@ import type {
   ArticleStatus,
   CategoryItem,
   EditorAccount,
+  ExpertColumnistItem,
   NewsCategory,
 } from "@/lib/news-types";
+import { getClearedExperts, getPermissions } from "@/lib/permissions";
 import {
   IconArchive,
   IconClose,
   IconPlus,
   IconRadio,
   IconSearch,
+  IconShield,
   IconTrash,
+  IconUser,
 } from "@/components/Icons";
 import { LiveBlogStudioView } from "./LiveBlogStudioView";
-import { SegmentedControl, StoryRow } from "./StudioPrimitives";
+import { SegmentedControl, StoryRow, type SegmentedOption } from "./StudioPrimitives";
 import type { StoriesStatusFilter } from "./studioNavigation";
 
 interface StoriesHubViewProps {
@@ -25,13 +29,16 @@ interface StoriesHubViewProps {
   articles: Article[];
   users: EditorAccount[];
   categories: CategoryItem[];
-  activeView: "list" | "live";
+  experts: ExpertColumnistItem[];
+  activeView: "list" | "experts" | "live";
   statusFilter: StoriesStatusFilter;
   scope: "all" | "mine";
   busyArticleId: string | null;
-  onChangeView: (view: "list" | "live") => void;
+  onChangeView: (view: "list" | "experts" | "live") => void;
   onChangeFilter: (status: StoriesStatusFilter, scope: "all" | "mine") => void;
   onNewArticle: () => void;
+  onNewExpertArticle: (expertId?: string) => void;
+  onManageExperts?: () => void;
   onPreviewArticle: (id: string) => void;
   onEditArticle: (id: string) => void;
   onQuickStatus: (id: string, next: ArticleStatus) => void;
@@ -45,6 +52,7 @@ export function StoriesHubView({
   articles,
   users,
   categories,
+  experts,
   activeView,
   statusFilter,
   scope,
@@ -52,6 +60,8 @@ export function StoriesHubView({
   onChangeView,
   onChangeFilter,
   onNewArticle,
+  onNewExpertArticle,
+  onManageExperts,
   onPreviewArticle,
   onEditArticle,
   onQuickStatus,
@@ -61,6 +71,13 @@ export function StoriesHubView({
 }: StoriesHubViewProps) {
   const [search, setSearch] = useState("");
   const [deskFilter, setDeskFilter] = useState<"ALL" | NewsCategory>("ALL");
+  const [expertFilter, setExpertFilter] = useState<string>("ALL");
+
+  const perms = getPermissions(currentUser);
+  const clearedExperts = useMemo(
+    () => getClearedExperts(currentUser, experts, true),
+    [currentUser, experts],
+  );
 
   const userNameMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -84,8 +101,52 @@ export function StoriesHubView({
       archived: nonTrash.filter((a) => a.status === "ARCHIVED").length,
       trash: articles.filter((a) => Boolean(a.deletedAt)).length,
       live: nonTrash.filter((a) => a.isLiveBlog && a.liveBlogStatus === "LIVE").length,
+      experts: nonTrash.filter((a) => Boolean(a.expertId) && a.status !== "ARCHIVED").length,
     };
   }, [articles, currentUser.id]);
+
+  const showExpertsTab =
+    clearedExperts.length > 0 || perms.canManageExperts || counts.experts > 0;
+
+  const modeOptions = useMemo<Array<SegmentedOption<"list" | "experts" | "live">>>(() => {
+    const opts: Array<SegmentedOption<"list" | "experts" | "live">> = [
+      { id: "list", label: "Naskah", count: counts.all },
+    ];
+    if (showExpertsTab) {
+      opts.push({
+        id: "experts",
+        label: "Kolom Pakar",
+        icon: <IconUser size={13} />,
+        count: counts.experts || undefined,
+      });
+    }
+    opts.push({
+      id: "live",
+      label: "Liputan Langsung",
+      icon: <IconRadio size={13} />,
+      count: counts.live || undefined,
+    });
+    return opts;
+  }, [counts.all, counts.experts, counts.live, showExpertsTab]);
+
+  const visibleExpertArticles = useMemo(() => {
+    const needle = search.trim().toLowerCase();
+    return articles
+      .filter((art) => {
+        if (art.deletedAt || !art.expertId) return false;
+        if (expertFilter !== "ALL" && art.expertId !== expertFilter) return false;
+        if (!needle) return true;
+        const expName = (art.expert?.name ?? "").toLowerCase();
+        const authorName = (art.author?.name ?? userNameMap.get(art.authorId) ?? "").toLowerCase();
+        return (
+          art.title.toLowerCase().includes(needle) ||
+          expName.includes(needle) ||
+          art.category.toLowerCase().includes(needle) ||
+          authorName.includes(needle)
+        );
+      })
+      .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+  }, [articles, expertFilter, search, userNameMap]);
 
   const visibleArticles = useMemo(() => {
     const needle = search.trim().toLowerCase();
@@ -113,10 +174,12 @@ export function StoriesHubView({
         if (deskFilter !== "ALL" && art.category !== deskFilter) return false;
         if (!needle) return true;
         const authorName = (art.author?.name ?? userNameMap.get(art.authorId) ?? "").toLowerCase();
+        const expertName = (art.expert?.name ?? "").toLowerCase();
         return (
           art.title.toLowerCase().includes(needle) ||
           art.category.toLowerCase().includes(needle) ||
           art.location.toLowerCase().includes(needle) ||
+          expertName.includes(needle) ||
           authorName.includes(needle)
         );
       })
@@ -143,15 +206,7 @@ export function StoriesHubView({
           ariaLabel="Mode ruang naskah"
           value={activeView}
           onChange={onChangeView}
-          options={[
-            { id: "list", label: "Naskah", count: counts.all },
-            {
-              id: "live",
-              label: "Liputan Langsung",
-              icon: <IconRadio size={13} />,
-              count: counts.live || undefined,
-            },
-          ]}
+          options={modeOptions}
         />
 
         {activeView === "list" && (
@@ -159,6 +214,38 @@ export function StoriesHubView({
             <IconPlus size={15} />
             <span>Tulis Berita</span>
           </button>
+        )}
+
+        {activeView === "experts" && (
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            {onManageExperts && (
+              <button
+                type="button"
+                className="rdx-btn rdx-btn-raised"
+                onClick={onManageExperts}
+              >
+                <IconShield size={14} />
+                <span>Kelola Pakar</span>
+              </button>
+            )}
+            {clearedExperts.length > 0 && (
+              <button
+                type="button"
+                className="rdx-btn rdx-btn-primary"
+                onClick={() =>
+                  onNewExpertArticle(
+                    expertFilter !== "ALL" &&
+                      clearedExperts.some((e) => e.id === expertFilter)
+                      ? expertFilter
+                      : clearedExperts[0]?.id,
+                  )
+                }
+              >
+                <IconPlus size={15} />
+                <span>Tulis Kolom Pakar</span>
+              </button>
+            )}
+          </div>
         )}
       </div>
 
@@ -169,6 +256,104 @@ export function StoriesHubView({
           categories={categories}
           onArticleCreated={onArticleCreated}
         />
+      ) : activeView === "experts" ? (
+        <div className="rdx-os-pane rdx-scroll" style={{ gap: 12 }}>
+          <div className="rdx-filter-controls">
+            <div className="rdx-search rdx-filter-search">
+              <span className="rdx-search-icon">
+                <IconSearch size={15} />
+              </span>
+              <input
+                type="search"
+                className="rdx-input"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Cari judul kolom atau nama pakar..."
+                aria-label="Cari kolom pakar"
+              />
+              {search && (
+                <button
+                  type="button"
+                  className="rdx-btn rdx-btn-ghost rdx-btn-icon rdx-btn-xs rdx-search-clear"
+                  onClick={() => setSearch("")}
+                  aria-label="Hapus pencarian"
+                >
+                  <IconClose size={13} />
+                </button>
+              )}
+            </div>
+
+            <select
+              className="rdx-select rdx-filter-select"
+              aria-label="Filter pakar"
+              value={expertFilter}
+              onChange={(e) => setExpertFilter(e.target.value)}
+            >
+              <option value="ALL">Semua Pakar ({experts.length})</option>
+              {experts.map((exp) => (
+                <option key={exp.id} value={exp.id}>
+                  {exp.name}
+                  {!exp.active ? " (Nonaktif)" : ""}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {clearedExperts.length === 0 && (
+            <div className="rdx-banner">
+              <IconShield size={15} />
+              <span>
+                {experts.length === 0
+                  ? "Belum ada profil pakar. Tambahkan pakar terlebih dahulu di Portal → Pakar."
+                  : "Akun Anda belum memiliki clearance untuk menulis artikel atas nama pakar."}
+              </span>
+            </div>
+          )}
+
+          {visibleExpertArticles.length === 0 ? (
+            <div className="rdx-empty-box">
+              <p>
+                {experts.length === 0
+                  ? "Belum ada profil pakar terdaftar."
+                  : "Belum ada artikel Kolom Pakar yang cocok."}
+              </p>
+              {clearedExperts.length > 0 ? (
+                <button
+                  type="button"
+                  className="rdx-btn rdx-btn-primary"
+                  onClick={() => onNewExpertArticle(clearedExperts[0]?.id)}
+                >
+                  <IconPlus size={15} />
+                  <span>Tulis Kolom Pakar</span>
+                </button>
+              ) : onManageExperts ? (
+                <button
+                  type="button"
+                  className="rdx-btn rdx-btn-raised"
+                  onClick={onManageExperts}
+                >
+                  <IconShield size={14} />
+                  <span>Tambah Pakar</span>
+                </button>
+              ) : null}
+            </div>
+          ) : (
+            <div className="rdx-story-surface">
+              {visibleExpertArticles.map((art) => (
+                <StoryRow
+                  key={art.id}
+                  article={art}
+                  currentUser={currentUser}
+                  authorName={art.author?.name ?? userNameMap.get(art.authorId) ?? "Redaksi"}
+                  busy={busyArticleId === art.id}
+                  onPreview={onPreviewArticle}
+                  onEdit={onEditArticle}
+                  onQuickStatus={onQuickStatus}
+                />
+              ))}
+            </div>
+          )}
+        </div>
       ) : (
         <div className="rdx-os-pane rdx-scroll" style={{ gap: 12 }}>
           {/* Fluid Status Pills + Subtle Archive/Trash Collection Toggle */}

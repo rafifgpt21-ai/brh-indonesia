@@ -9,7 +9,7 @@ import {
   getArticleStats,
   stripHtml,
 } from "@/lib/article-blocks";
-import { formatShortDateWib, slugify } from "@/lib/format";
+import { formatShortDateWib, getInitials, slugify } from "@/lib/format";
 import {
   compressImage,
   formatFileSize,
@@ -27,13 +27,16 @@ import {
   type ContactOption,
   type EditorAccount,
   type EditorialNote,
+  type ExpertColumnistItem,
   type NewsCategory,
 } from "@/lib/news-types";
 import {
   canDeleteSpecificArticle,
   canEditArticle,
   getAllowedCategories,
+  getClearedExperts,
   getPermissions,
+  hasExpertClearance,
 } from "@/lib/permissions";
 import { MEDIA_PRESETS } from "@/lib/seed-data";
 import { ArticleContent } from "@/components/ArticleContent";
@@ -84,6 +87,8 @@ interface ArticleComposerProps {
   currentUser: EditorAccount;
   authors: EditorAccount[];
   contacts: ContactOption[];
+  experts?: ExpertColumnistItem[];
+  initialExpertId?: string | null;
   availableCategories?: string[];
   onBack: () => void;
   onSaved: (saved: Article) => void;
@@ -97,6 +102,7 @@ interface AutosaveSnapshot {
   format: ArticleFormat;
   location: string;
   publishedAt: string;
+  expertId?: string;
   tags: string[];
   isLead: boolean;
   isBreaking: boolean;
@@ -260,6 +266,8 @@ export function ArticleComposer({
   currentUser,
   authors,
   contacts,
+  experts = [],
+  initialExpertId = null,
   availableCategories,
   onBack,
   onSaved,
@@ -272,24 +280,39 @@ export function ArticleComposer({
     () => getAllowedCategories(currentUser, availableCategories),
     [currentUser, availableCategories],
   );
+  const clearedExperts = useMemo(
+    () => getClearedExperts(currentUser, experts, true),
+    [currentUser, experts],
+  );
+  const resolvedInitialExpertId = article?.expertId
+    ? article.expertId
+    : initialExpertId && clearedExperts.some((e) => e.id === initialExpertId)
+      ? initialExpertId
+      : "";
+
   const editable = article ? canEditArticle(currentUser, article) : true;
   const deletable = article ? canDeleteSpecificArticle(currentUser, article) : false;
 
   const defaultCategory: NewsCategory = article
     ? article.category
-    : allowedCategories[0] ?? "Nasional";
+    : resolvedInitialExpertId && allowedCategories.includes("Opini")
+      ? "Opini"
+      : allowedCategories[0] ?? "Nasional";
 
   // Article fields
   const [title, setTitle] = useState(article?.title ?? "");
   const [summary, setSummary] = useState(article?.summary ?? "");
   const [category, setCategory] = useState<NewsCategory>(defaultCategory);
-  const [format, setFormat] = useState<ArticleFormat>(article?.format ?? "STANDARD");
+  const [format, setFormat] = useState<ArticleFormat>(
+    article?.format ?? (resolvedInitialExpertId ? "OPINION" : "STANDARD"),
+  );
   const [status, setStatus] = useState<ArticleStatus>(article?.status ?? "DRAFT");
   const [location, setLocation] = useState(article?.location ?? "Jakarta");
   const [publishedDate, setPublishedDate] = useState(() =>
     toDateInputValue(article?.publishedAt ?? article?.createdAt),
   );
   const [authorId, setAuthorId] = useState(article?.authorId ?? currentUser.id);
+  const [expertId, setExpertId] = useState<string>(resolvedInitialExpertId);
   const [tags, setTags] = useState<string[]>(article?.tags ?? []);
   const [tagDraft, setTagDraft] = useState("");
   const [isLead, setIsLead] = useState(article?.isLead ?? false);
@@ -460,6 +483,7 @@ export function ArticleComposer({
         format,
         location,
         publishedAt: publishedDate,
+        expertId: expertId || undefined,
         tags,
         isLead,
         isBreaking,
@@ -487,6 +511,7 @@ export function ArticleComposer({
     format,
     location,
     publishedDate,
+    expertId,
     tags,
     isLead,
     isBreaking,
@@ -531,24 +556,43 @@ export function ArticleComposer({
   // Actual chosen or derived cover (never forces a broken default image on empty drafts)
   const resolvedCoverPreview = previews.cover || coverImage || autoCoverUrl || "";
 
+  const selectedExpert = useMemo(() => {
+    if (!expertId) return null;
+    return (
+      experts.find((e) => e.id === expertId) ??
+      (article?.expert?.id === expertId ? article.expert : null)
+    );
+  }, [expertId, experts, article]);
+
+  const selectableExpertsForComposer = useMemo(() => {
+    if (!selectedExpert || clearedExperts.some((e) => e.id === selectedExpert.id)) {
+      return clearedExperts;
+    }
+    return [selectedExpert, ...clearedExperts];
+  }, [clearedExperts, selectedExpert]);
+
   const stats = useMemo(() => getArticleStats(blocks, summary), [blocks, summary]);
 
   const qualityChecks = useMemo(() => {
     const titleLen = title.trim().length;
     const summaryLen = summary.trim().length;
-    const hasCustomCover = Boolean(resolvedCoverPreview);
+    const hasCustomCover = Boolean(resolvedCoverPreview || selectedExpert?.avatarUrl);
     const hasEnoughWords = stats.words >= 80;
     const hasTags = tags.length > 0;
     const list = [
       { id: "title", label: "Judul kuat (20–95 karakter)", done: titleLen >= 20 && titleLen <= 95 },
       { id: "summary", label: "Ringkasan padat (≥40 karakter)", done: summaryLen >= 40 },
-      { id: "cover", label: "Foto sampul terpasang", done: hasCustomCover },
+      {
+        id: "cover",
+        label: selectedExpert ? "Foto profil pakar / sampul siap" : "Foto sampul terpasang",
+        done: hasCustomCover,
+      },
       { id: "body", label: "Isi berita terstruktur (≥80 kata)", done: hasEnoughWords },
       { id: "tags", label: "Minimal 1 topik/tag", done: hasTags },
     ];
     const score = Math.round((list.filter((c) => c.done).length / list.length) * 100);
     return { list, score };
-  }, [title, summary, resolvedCoverPreview, stats.words, tags.length]);
+  }, [title, summary, resolvedCoverPreview, selectedExpert, stats.words, tags.length]);
 
   const stageCompressedImage = useCallback(
     async (key: string, file: File, profile: "thumbnail" | "content") => {
@@ -854,6 +898,7 @@ export function ArticleComposer({
             tags: finalTags,
             location: location.trim() || "Jakarta",
             authorId,
+            expertId: expertId || null,
             publishedAt: publishedIso,
             scheduledAt: targetStatus === "SCHEDULED" && scheduledAt ? new Date(scheduledAt).toISOString() : null,
             keyTakeaways: keyTakeawaysText
@@ -920,6 +965,7 @@ export function ArticleComposer({
       tagDraft,
       location,
       authorId,
+      expertId,
       publishedDate,
       customSlug,
       scheduledAt,
@@ -1059,6 +1105,12 @@ export function ArticleComposer({
     setFormat(recoveryData.format);
     setLocation(recoveryData.location);
     setPublishedDate(recoveryData.publishedAt);
+    if (
+      recoveryData.expertId &&
+      clearedExperts.some((e) => e.id === recoveryData.expertId)
+    ) {
+      setExpertId(recoveryData.expertId);
+    }
     setTags(recoveryData.tags);
     setIsLead(recoveryData.isLead);
     setIsBreaking(recoveryData.isBreaking);
@@ -1285,9 +1337,47 @@ export function ArticleComposer({
           </div>
         </div>
 
+        {(selectableExpertsForComposer.length > 0 || Boolean(selectedExpert)) && (
+          <div className="rdx-field">
+            <label htmlFor={`${idPrefix}-expert`} className="rdx-label">
+              Atas Nama Pakar (Kolom Pakar)
+            </label>
+            <select
+              id={`${idPrefix}-expert`}
+              className="rdx-select"
+              value={expertId}
+              disabled={!editable || clearedExperts.length === 0}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                setExpertId(nextId);
+                if (nextId) {
+                  if (format === "STANDARD") setFormat("OPINION");
+                  if (allowedCategories.includes("Opini") && !article) {
+                    setCategory("Opini");
+                  }
+                }
+                markDirty();
+              }}
+            >
+              <option value="">Tidak (Berita Redaksi Biasa)</option>
+              {selectableExpertsForComposer.map((exp) => (
+                <option key={exp.id} value={exp.id}>
+                  {exp.name}
+                  {exp.title ? ` — ${exp.title}` : ""}
+                </option>
+              ))}
+            </select>
+            {selectedExpert && (
+              <span className="rdx-hint">
+                Tayang di Kolom Pakar dengan foto bulat &amp; nama {selectedExpert.name}.
+              </span>
+            )}
+          </div>
+        )}
+
         <div className="rdx-field">
           <label htmlFor={`${idPrefix}-author`} className="rdx-label">
-            Penulis / Byline
+            {selectedExpert ? "Editor / Penyiap Naskah" : "Penulis / Byline"}
           </label>
           <select
             id={`${idPrefix}-author`}
@@ -1402,9 +1492,11 @@ export function ArticleComposer({
       {/* Cover Photo Section */}
       <div className="rdx-inspector-band">
         <h2 className="rdx-band-title">Foto Sampul</h2>
-        {!previews.cover && !coverImage && autoCoverUrl && (
+        {selectedExpert ? (
+          <span className="rdx-hint">Opsional (Kolom)</span>
+        ) : !previews.cover && !coverImage && autoCoverUrl ? (
           <span className="rdx-hint">Otomatis dari isi</span>
-        )}
+        ) : null}
       </div>
 
       <div className="rdx-inspector-group">
@@ -1830,7 +1922,7 @@ export function ArticleComposer({
         <div className="rdx-wa-card">
           <div className="rdx-wa-thumb">
             <StudioImage
-              src={resolvedCoverPreview}
+              src={resolvedCoverPreview || selectedExpert?.avatarUrl || ""}
               alt="Pratinjau bagikan"
               emptyLabel="Belum ada foto sampul"
             />
@@ -1879,11 +1971,19 @@ export function ArticleComposer({
         <div className="rdx-preview-frame" data-viewport={activeViewport}>
           <article>
             <div className="rdx-manuscript-meta" style={{ marginBottom: 10 }}>
-              <span className="rdx-manuscript-desk">{category}</span>
+              <span className="rdx-manuscript-desk">
+                {selectedExpert ? "Kolom Pakar" : category}
+              </span>
+              {selectedExpert && category !== "Opini" && (
+                <>
+                  <span>·</span>
+                  <span>{category}</span>
+                </>
+              )}
               <span>·</span>
               <span>{location || "Jakarta"}</span>
               <span>·</span>
-              <span>{currentAuthorName}</span>
+              <span>{selectedExpert ? selectedExpert.name : currentAuthorName}</span>
               <span>·</span>
               <span className="tabular">{stats.readMinutes} mnt baca</span>
             </div>
@@ -1913,7 +2013,27 @@ export function ArticleComposer({
               </figure>
             )}
 
-            <ArticleContent content="" blocks={blocks} previewUrls={previews} />
+            {selectedExpert ? (
+              <div className="expert-article-flow">
+                <figure className="expert-lead-portrait">
+                  <span className="expert-lead-avatar">
+                    {selectedExpert.avatarUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={selectedExpert.avatarUrl} alt={selectedExpert.name} />
+                    ) : (
+                      <span className="expert-lead-initials">{getInitials(selectedExpert.name)}</span>
+                    )}
+                  </span>
+                  <figcaption className="expert-lead-caption">
+                    <strong>{selectedExpert.name}</strong>
+                    {selectedExpert.title && <span>{selectedExpert.title}</span>}
+                  </figcaption>
+                </figure>
+                <ArticleContent content="" blocks={blocks} previewUrls={previews} />
+              </div>
+            ) : (
+              <ArticleContent content="" blocks={blocks} previewUrls={previews} />
+            )}
           </article>
         </div>
       </div>
@@ -1928,6 +2048,41 @@ export function ArticleComposer({
   const renderManuscriptEditor = () => (
     <div className="rdx-manuscript">
       <div className="rdx-manuscript-head">
+        {selectedExpert && (
+          <div className="rdx-expert-strip">
+            <span className="rdx-avatar" style={{ width: 34, height: 34, fontSize: 12, flexShrink: 0 }}>
+              {selectedExpert.avatarUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={selectedExpert.avatarUrl} alt={selectedExpert.name} />
+              ) : (
+                getInitials(selectedExpert.name)
+              )}
+            </span>
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div style={{ fontSize: 13, fontWeight: 600, color: "var(--st-text)" }}>
+                Kolom Pakar · {selectedExpert.name}
+              </div>
+              {(selectedExpert.title || selectedExpert.organization) && (
+                <div className="rdx-hint">
+                  {[selectedExpert.title, selectedExpert.organization].filter(Boolean).join(" · ")}
+                </div>
+              )}
+            </div>
+            {editable && (
+              <button
+                type="button"
+                className="rdx-btn rdx-btn-ghost rdx-btn-xs"
+                onClick={() => {
+                  setExpertId("");
+                  markDirty();
+                }}
+              >
+                Lepas
+              </button>
+            )}
+          </div>
+        )}
+
         <label htmlFor="composer-title" className="sr-only">
           Judul Berita
         </label>
@@ -2108,7 +2263,15 @@ export function ArticleComposer({
         <div className="rdx-banner">
           <IconLock size={15} />
           <span>
-            Akun <strong>{currentUser.name}</strong> hanya memiliki akses baca untuk naskah ini.
+            {article?.expert && !hasExpertClearance(currentUser, article.expert) ? (
+              <>
+                Artikel Kolom Pakar atas nama <strong>{article.expert.name}</strong>. Akun Anda tidak memiliki clearance untuk menyunting pakar ini.
+              </>
+            ) : (
+              <>
+                Akun <strong>{currentUser.name}</strong> hanya memiliki akses baca untuk naskah ini.
+              </>
+            )}
           </span>
         </div>
       )}

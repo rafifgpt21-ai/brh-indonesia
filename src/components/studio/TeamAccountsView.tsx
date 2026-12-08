@@ -11,6 +11,7 @@ import {
   type EditorAccount,
   type EditorPermissions,
   type EditorRole,
+  type ExpertColumnistItem,
   type NewsCategory,
   type PermissionKey,
 } from "@/lib/news-types";
@@ -43,8 +44,10 @@ interface TeamAccountsViewProps {
   currentUser: EditorAccount;
   users: EditorAccount[];
   categories?: CategoryItem[];
+  experts?: ExpertColumnistItem[];
   onUsersChange: (users: EditorAccount[]) => void;
   onRefreshCurrentUser: () => Promise<void>;
+  onRefreshExperts?: () => Promise<void>;
 }
 
 interface UserModalState {
@@ -101,8 +104,10 @@ export function TeamAccountsView({
   currentUser,
   users,
   categories,
+  experts = [],
   onUsersChange,
   onRefreshCurrentUser,
+  onRefreshExperts,
 }: TeamAccountsViewProps) {
   const actorPerms = getPermissions(currentUser);
   const categoryNames = useMemo<string[]>(() => {
@@ -137,6 +142,7 @@ export function TeamAccountsView({
   const [active, setActive] = useState(true);
   const [customPerms, setCustomPerms] = useState<Partial<EditorPermissions>>({});
   const [allowedCategories, setAllowedCategories] = useState<NewsCategory[]>([]);
+  const [clearedExpertIds, setClearedExpertIds] = useState<string[]>([]);
 
   const [credSummary, setCredSummary] = useState<CreatedCredentialSummary | null>(null);
   const [copiedKey, setCopiedKey] = useState<"plain" | "wa" | null>(null);
@@ -190,6 +196,7 @@ export function TeamAccountsView({
     setActive(true);
     setCustomPerms({});
     setAllowedCategories([]);
+    setClearedExpertIds([]);
   };
 
   const openEditModal = (target: EditorAccount) => {
@@ -213,6 +220,7 @@ export function TeamAccountsView({
     setActive(target.active);
     setCustomPerms(target.customPermissions ? { ...target.customPermissions } : {});
     setAllowedCategories([...target.allowedCategories]);
+    setClearedExpertIds([...(target.clearedExpertIds ?? [])]);
   };
 
   const effectiveModalPerms = useMemo(() => {
@@ -243,6 +251,12 @@ export function TeamAccountsView({
     );
   };
 
+  const toggleClearedExpert = (expertId: string) => {
+    setClearedExpertIds((prev) =>
+      prev.includes(expertId) ? prev.filter((id) => id !== expertId) : [...prev, expertId],
+    );
+  };
+
   const handleSaveUser = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!modal) return;
@@ -270,6 +284,7 @@ export function TeamAccountsView({
             active,
             customPermissions: Object.keys(customPerms).length > 0 ? customPerms : null,
             allowedCategories,
+            ...(actorPerms.canManageExperts ? { clearedExpertIds } : {}),
           }),
         });
         const data = (await res.json()) as { ok?: boolean; error?: string; user?: EditorAccount };
@@ -279,6 +294,9 @@ export function TeamAccountsView({
           return;
         }
         onUsersChange([...users, data.user]);
+        if (onRefreshExperts && actorPerms.canManageExperts) {
+          void onRefreshExperts();
+        }
         setModal(null);
         setCredSummary({
           name: data.user.name,
@@ -304,6 +322,7 @@ export function TeamAccountsView({
           mustChangePassword,
           customPermissions: Object.keys(customPerms).length > 0 ? customPerms : null,
           allowedCategories,
+          ...(actorPerms.canManageExperts ? { clearedExpertIds } : {}),
         };
         if (password.trim()) {
           payload.newPassword = password.trim();
@@ -320,6 +339,9 @@ export function TeamAccountsView({
           return;
         }
         onUsersChange(users.map((u) => (u.id === data.user!.id ? data.user! : u)));
+        if (onRefreshExperts && actorPerms.canManageExperts) {
+          void onRefreshExperts();
+        }
         if (data.user.id === currentUser.id) {
           await onRefreshCurrentUser();
         }
@@ -585,6 +607,9 @@ export function TeamAccountsView({
                               {u.desk} · {u.jobTitle}
                               {u.allowedCategories.length > 0 && (
                                 <> · {u.allowedCategories.join(", ")}</>
+                              )}
+                              {u.clearedExpertIds && u.clearedExpertIds.length > 0 && (
+                                <> · {u.clearedExpertIds.length} pakar</>
                               )}
                             </span>
                           </div>
@@ -1076,6 +1101,7 @@ export function TeamAccountsView({
                           setCustomPerms({});
                           if (nextRole === "SUPER_ADMIN") {
                             setAllowedCategories([]);
+                            setClearedExpertIds([]);
                           }
                         }}
                       >
@@ -1165,6 +1191,36 @@ export function TeamAccountsView({
                               </button>
                             );
                           })}
+                        </div>
+                      </div>
+                    )}
+
+                    {role !== "SUPER_ADMIN" && actorPerms.canManageExperts && experts.length > 0 && (
+                      <div className="rdx-inset-box" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                        <span style={{ fontSize: 12, fontWeight: 600 }}>
+                          Clearance Pakar Khusus
+                        </span>
+                        <span className="rdx-hint">
+                          Pilih pakar yang boleh ditulis oleh akun ini (berlaku langsung untuk pakar berstatus terbatas maupun umum).
+                        </span>
+                        <div className="rdx-choice-grid">
+                          {experts
+                            .filter((e) => e.active)
+                            .map((exp) => {
+                              const selected = clearedExpertIds.includes(exp.id);
+                              return (
+                                <button
+                                  key={exp.id}
+                                  type="button"
+                                  className="rdx-choice-chip"
+                                  data-selected={selected ? "true" : undefined}
+                                  onClick={() => toggleClearedExpert(exp.id)}
+                                >
+                                  {selected && <IconCheck size={12} />}
+                                  <span>{exp.name}</span>
+                                </button>
+                              );
+                            })}
                         </div>
                       </div>
                     )}

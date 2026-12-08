@@ -13,6 +13,21 @@ const MONTHS_ID = [
   "Des",
 ];
 
+const MONTHS_FULL_ID = [
+  "Januari",
+  "Februari",
+  "Maret",
+  "April",
+  "Mei",
+  "Juni",
+  "Juli",
+  "Agustus",
+  "September",
+  "Oktober",
+  "November",
+  "Desember",
+];
+
 const DAYS_ID = [
   "Minggu",
   "Senin",
@@ -48,6 +63,14 @@ export function formatEditionDateWib(iso: string): string {
   if (Number.isNaN(d.getTime())) return "Edisi Hari Ini";
   const wib = new Date(d.getTime() + 7 * 60 * 60 * 1000);
   return `${DAYS_ID[wib.getUTCDay()]}, ${wib.getUTCDate()} ${MONTHS_ID[wib.getUTCMonth()]} ${wib.getUTCFullYear()}`;
+}
+
+export function formatLongDateTimeWib(iso: string | null): string {
+  if (!iso) return "Belum terbit";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  const wib = new Date(d.getTime() + 7 * 60 * 60 * 1000);
+  return `${DAYS_ID[wib.getUTCDay()]}, ${wib.getUTCDate()} ${MONTHS_FULL_ID[wib.getUTCMonth()]} ${wib.getUTCFullYear()} ${pad2(wib.getUTCHours())}:${pad2(wib.getUTCMinutes())} WIB`;
 }
 
 export function formatCount(value: number): string {

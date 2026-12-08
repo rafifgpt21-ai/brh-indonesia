@@ -1,14 +1,16 @@
 "use client";
 
-import type { Article, CategoryItem, EditorAccount } from "@/lib/news-types";
+import type { Article, CategoryItem, EditorAccount, ExpertColumnistItem } from "@/lib/news-types";
 import { getPermissions } from "@/lib/permissions";
 import {
   IconGlobe,
   IconLayers,
   IconLayout,
   IconMegaphone,
+  IconUser,
 } from "@/components/Icons";
 import { AdsMonetizationView } from "./AdsMonetizationView";
+import { ExpertsManagerView } from "./ExpertsManagerView";
 import { HomepageBuilderView } from "./HomepageBuilderView";
 import { PagesMenusView } from "./PagesMenusView";
 import { RubricsTopicsView } from "./RubricsTopicsView";
@@ -20,9 +22,13 @@ interface PortalHubViewProps {
   articles: Article[];
   users: EditorAccount[];
   categories: CategoryItem[];
+  experts: ExpertColumnistItem[];
   activeView: PortalSubView;
   onChangeView: (view: PortalSubView) => void;
   onCategoriesChange: (next: CategoryItem[]) => void;
+  onExpertsChange: (next: ExpertColumnistItem[]) => void;
+  onRefreshUsers: () => Promise<void>;
+  onWriteForExpert: (expertId: string) => void;
   onPreviewArticle: (articleId: string) => void;
 }
 
@@ -31,9 +37,13 @@ export function PortalHubView({
   articles,
   users,
   categories,
+  experts,
   activeView,
   onChangeView,
   onCategoriesChange,
+  onExpertsChange,
+  onRefreshUsers,
+  onWriteForExpert,
   onPreviewArticle,
 }: PortalHubViewProps) {
   const perms = getPermissions(currentUser);
@@ -46,6 +56,14 @@ export function PortalHubView({
   }
   if (allowed.includes("rubrics")) {
     options.push({ id: "rubrics", label: "Rubrik", icon: <IconLayers size={13} /> });
+  }
+  if (allowed.includes("experts")) {
+    options.push({
+      id: "experts",
+      label: "Pakar",
+      icon: <IconUser size={13} />,
+      count: experts.filter((e) => e.active).length || undefined,
+    });
   }
   if (allowed.includes("pages")) {
     options.push({ id: "pages", label: "Halaman", icon: <IconGlobe size={13} /> });
@@ -82,6 +100,17 @@ export function PortalHubView({
           articles={articles}
           users={users}
           hideLocationsTab
+        />
+      )}
+
+      {effectiveView === "experts" && perms.canManageExperts && (
+        <ExpertsManagerView
+          currentUser={currentUser}
+          experts={experts}
+          users={users}
+          onExpertsChange={onExpertsChange}
+          onRefreshUsers={onRefreshUsers}
+          onWriteForExpert={onWriteForExpert}
         />
       )}
 

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240" role="img" aria-label="Potret Prof. Dr. Hendra Wijaya">
+  <defs>
+    <linearGradient id="bg1" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ece8e1"/>
+      <stop offset="100%" stop-color="#dad3c7"/>
+    </linearGradient>
+  </defs>
+  <rect width="240" height="240" fill="url(#bg1)"/>
+  <circle cx="120" cy="252" r="96" fill="#263242"/>
+  <path d="M98 168 L120 206 L142 168 Z" fill="#f6f4ef"/>
+  <path d="M115 178 L125 178 L127 210 L120 218 L113 210 Z" fill="#8f1d28"/>
+  <rect x="106" y="138" width="28" height="34" rx="12" fill="#d8ae8d"/>
+  <ellipse cx="120" cy="102" rx="38" ry="45" fill="#e2ba9a"/>
+  <path d="M82 94 C82 56, 158 56, 158 94 C152 74, 138 68, 120 68 C102 68, 88 74, 82 94 Z" fill="#5b616a"/>
+  <path d="M84 86 C90 66, 150 66, 156 86 C148 76, 92 76, 84 86 Z" fill="#7c828c"/>
+  <rect x="92" y="96" width="22" height="14" rx="5" fill="none" stroke="#363c45" stroke-width="2.5"/>
+  <rect x="126" y="96" width="22" height="14" rx="5" fill="none" stroke="#363c45" stroke-width="2.5"/>
+  <line x1="114" y1="102" x2="126" y2="102" stroke="#363c45" stroke-width="2.5"/>
+  <circle cx="103" cy="103" r="2.6" fill="#2b2f36"/>
+  <circle cx="137" cy="103" r="2.6" fill="#2b2f36"/>
+  <path d="M108 124 Q120 131 132 124" fill="none" stroke="#9e6d53" stroke-width="2.6" stroke-linecap="round"/>
+</svg>

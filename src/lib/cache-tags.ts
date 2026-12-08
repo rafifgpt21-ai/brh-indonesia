@@ -4,6 +4,7 @@ import { revalidatePath, revalidateTag } from "next/cache";
 
 export const CACHE_TAGS = {
   ARTICLES: "brhid:articles",
+  EXPERTS: "brhid:experts",
   CATEGORIES: "brhid:categories",
   TAGS: "brhid:tags",
   SERIES: "brhid:series",
@@ -33,5 +34,5 @@ export function invalidateCacheTags(tags: string[], paths: string[] = []): void 
 }
 
 export function invalidateAllPortalCache(): void {
-  invalidateCacheTags(Object.values(CACHE_TAGS), ["/", "/indeks", "/cari", "/redaksi-kami"]);
+  invalidateCacheTags(Object.values(CACHE_TAGS), ["/", "/indeks", "/kolom", "/cari", "/redaksi-kami"]);
 }

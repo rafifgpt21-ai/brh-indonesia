@@ -11,6 +11,7 @@ import {
   type CategoryItem,
   type ContactOption,
   type EditorAccount,
+  type ExpertColumnistItem,
 } from "@/lib/news-types";
 import { getPermissions } from "@/lib/permissions";
 import { getInitials } from "@/lib/format";
@@ -63,6 +64,7 @@ interface NewsroomStudioProps {
   initialUsers: EditorAccount[];
   initialContacts: ContactOption[];
   initialCategories: CategoryItem[];
+  initialExperts: ExpertColumnistItem[];
   initialRoute: StudioRoute;
   initialWasLegacyAlias?: boolean;
   initialFallbackNotice?: string;
@@ -110,6 +112,7 @@ function StudioInner({
   initialUsers,
   initialContacts,
   initialCategories,
+  initialExperts,
   initialRoute,
   initialWasLegacyAlias = false,
   initialFallbackNotice,
@@ -122,10 +125,12 @@ function StudioInner({
   const [users, setUsers] = useState<EditorAccount[]>(initialUsers);
   const [contacts, setContacts] = useState<ContactOption[]>(initialContacts);
   const [categories, setCategories] = useState<CategoryItem[]>(initialCategories);
+  const [experts, setExperts] = useState<ExpertColumnistItem[]>(initialExperts);
 
   const [route, setRoute] = useState<StudioRoute>(initialRoute);
   const [composerOpen, setComposerOpen] = useState<boolean>(Boolean(initialRoute.edit));
   const [editingId, setEditingId] = useState<string | null>(initialRoute.edit ?? null);
+  const [composerInitialExpertId, setComposerInitialExpertId] = useState<string | null>(null);
   const [composerSessionKey, setComposerSessionKey] = useState<string>(
     initialRoute.edit ? `edit-${initialRoute.edit}` : "session-init",
   );
@@ -291,16 +296,32 @@ function StudioInner({
     const key = `new-${sessionSeqRef.current++}`;
     setComposerSessionKey(key);
     setEditingId(null);
+    setComposerInitialExpertId(null);
     setComposerOpen(true);
     const next: StudioRoute = { ...route, story: undefined, edit: undefined };
     setRoute(next);
     syncUrl(next, true);
   }, [route, syncUrl]);
 
+  const openNewExpertComposer = useCallback(
+    (expertId?: string) => {
+      const key = `new-exp-${sessionSeqRef.current++}`;
+      setComposerSessionKey(key);
+      setEditingId(null);
+      setComposerInitialExpertId(expertId ?? null);
+      setComposerOpen(true);
+      const next: StudioRoute = { ...route, story: undefined, edit: undefined };
+      setRoute(next);
+      syncUrl(next, true);
+    },
+    [route, syncUrl],
+  );
+
   const openEditComposer = useCallback(
     (id: string) => {
       setComposerSessionKey(`edit-${id}`);
       setEditingId(id);
+      setComposerInitialExpertId(null);
       setComposerOpen(true);
       const next: StudioRoute = { ...route, story: undefined, edit: id };
       setRoute(next);
@@ -312,6 +333,7 @@ function StudioInner({
   const closeComposer = useCallback(() => {
     setComposerOpen(false);
     setEditingId(null);
+    setComposerInitialExpertId(null);
     const next: StudioRoute = { ...route, edit: undefined };
     setRoute(next);
     syncUrl(next, true);
@@ -346,6 +368,32 @@ function StudioInner({
       // Ignore
     }
   }, []);
+
+  const refreshExperts = useCallback(async () => {
+    try {
+      const res = await fetch("/api/experts?scope=studio");
+      const data = (await res.json()) as { ok?: boolean; experts?: ExpertColumnistItem[] };
+      if (data.ok && Array.isArray(data.experts)) {
+        setExperts(data.experts);
+      }
+    } catch {
+      // Ignore
+    }
+  }, []);
+
+  const refreshUsers = useCallback(async () => {
+    try {
+      const res = await fetch("/api/users");
+      const data = (await res.json()) as { ok?: boolean; users?: EditorAccount[] };
+      if (data.ok && Array.isArray(data.users)) {
+        setUsers(data.users);
+        const me = data.users.find((u) => u.id === currentUser.id);
+        if (me) setCurrentUser(me);
+      }
+    } catch {
+      // Ignore
+    }
+  }, [currentUser.id]);
 
   const refreshArticles = useCallback(async () => {
     try {
@@ -699,6 +747,8 @@ function StudioInner({
           currentUser={currentUser}
           authors={users}
           contacts={contacts}
+          experts={experts}
+          initialExpertId={composerInitialExpertId}
           availableCategories={activeCategoryNames}
           onBack={closeComposer}
           onSaved={handleArticleSaved}
@@ -813,7 +863,14 @@ function StudioInner({
               articles={articles}
               users={users}
               categories={categories}
-              activeView={route.view === "live" ? "live" : "list"}
+              experts={experts}
+              activeView={
+                route.view === "live"
+                  ? "live"
+                  : route.view === "experts"
+                    ? "experts"
+                    : "list"
+              }
               statusFilter={route.status ?? "all"}
               scope={route.scope ?? "all"}
               busyArticleId={busyArticleId}
@@ -821,13 +878,21 @@ function StudioInner({
                 navigate(
                   view === "live"
                     ? { tab: "stories", view: "live" }
-                    : { tab: "stories", status: route.status ?? "all", scope: route.scope },
+                    : view === "experts"
+                      ? { tab: "stories", view: "experts" }
+                      : { tab: "stories", status: route.status ?? "all", scope: route.scope },
                 )
               }
               onChangeFilter={(status, scope) =>
                 navigate({ tab: "stories", status, scope: scope === "mine" ? "mine" : undefined })
               }
               onNewArticle={openNewComposer}
+              onNewExpertArticle={openNewExpertComposer}
+              onManageExperts={
+                perms.canManageExperts
+                  ? () => navigate({ tab: "portal", view: "experts" })
+                  : undefined
+              }
               onPreviewArticle={openPreview}
               onEditArticle={openEditComposer}
               onQuickStatus={(id, status) => void handleQuickStatus(id, status)}
@@ -843,9 +908,13 @@ function StudioInner({
               articles={articles}
               users={users}
               categories={categories}
+              experts={experts}
               activeView={(route.view as PortalSubView | undefined) ?? "home"}
               onChangeView={(view) => navigate({ tab: "portal", view })}
               onCategoriesChange={setCategories}
+              onExpertsChange={setExperts}
+              onRefreshUsers={refreshUsers}
+              onWriteForExpert={openNewExpertComposer}
               onPreviewArticle={openPreview}
             />
           )}
@@ -872,6 +941,7 @@ function StudioInner({
               users={users}
               articles={articles}
               categories={categories}
+              experts={experts}
               activeView={(route.view as PreferencesSubView | undefined) ?? "account"}
               activePanel={route.panel}
               onChangeView={(view, panel?: AdvancedPanelId) =>
@@ -883,6 +953,7 @@ function StudioInner({
               }}
               onCategoriesChange={setCategories}
               onRefreshCurrentUser={refreshCurrentUser}
+              onRefreshExperts={refreshExperts}
               onAccountUpdated={(updated) => {
                 setCurrentUser(updated);
                 setUsers((prev) =>

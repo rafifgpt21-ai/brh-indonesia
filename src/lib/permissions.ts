@@ -4,6 +4,8 @@ import {
   type EditorAccount,
   type EditorPermissions,
   type EditorRole,
+  type ExpertColumnistItem,
+  type ExpertSummary,
 } from "./news-types";
 
 export type { EditorPermissions };
@@ -27,6 +29,8 @@ const ALL_FALSE: EditorPermissions = {
   canSetPlacement: false,
   canDeleteArticle: false,
   canAssignAuthor: false,
+  canWriteExpertColumn: false,
+  canManageExperts: false,
   canUploadMedia: false,
   canManageRubrics: false,
   canManageHomepage: false,
@@ -47,6 +51,8 @@ const ALL_TRUE: EditorPermissions = {
   canSetPlacement: true,
   canDeleteArticle: true,
   canAssignAuthor: true,
+  canWriteExpertColumn: true,
+  canManageExperts: true,
   canUploadMedia: true,
   canManageRubrics: true,
   canManageHomepage: true,
@@ -76,6 +82,7 @@ export function getRoleDefaultPermissions(role: EditorRole): EditorPermissions {
         canArchive: true,
         canSetPlacement: true,
         canAssignAuthor: true,
+        canWriteExpertColumn: true,
         canUploadMedia: true,
         canManageRubrics: true,
         canManageHomepage: true,
@@ -173,11 +180,61 @@ export function canUseCategory(
   return getAllowedCategories(account, availableCategories).includes(category);
 }
 
+export function hasExpertClearance(
+  account: Pick<EditorAccount, "id" | "role" | "active" | "customPermissions" | "clearedExpertIds"> | undefined | null,
+  expert: {
+    id: string;
+    clearanceMode?: string | null;
+    clearedEditorIds?: string[] | null;
+  } | undefined | null,
+): boolean {
+  if (!account || !account.active || !expert) return false;
+  if (account.role === "SUPER_ADMIN") return true;
+
+  const isExplicitlyCleared =
+    Boolean(account.clearedExpertIds?.includes(expert.id)) ||
+    Boolean(expert.clearedEditorIds?.includes(account.id));
+
+  const mode = expert.clearanceMode === "ALL_CLEARED" ? "ALL_CLEARED" : "RESTRICTED";
+  if (mode === "RESTRICTED") {
+    return isExplicitlyCleared;
+  }
+
+  const perms = getPermissions(account);
+  return perms.canWriteExpertColumn || isExplicitlyCleared;
+}
+
+export function getClearedExperts<
+  T extends Pick<ExpertColumnistItem, "id" | "clearanceMode" | "active"> & {
+    clearedEditorIds?: string[];
+  },
+>(
+  account: Pick<EditorAccount, "id" | "role" | "active" | "customPermissions" | "clearedExpertIds"> | undefined | null,
+  experts: T[],
+  activeOnly = true,
+): T[] {
+  if (!account || !account.active) return [];
+  return experts.filter((exp) => {
+    if (activeOnly && !exp.active) return false;
+    return hasExpertClearance(account, exp);
+  });
+}
+
 export function canEditArticle(
-  account: Pick<EditorAccount, "id" | "role" | "active" | "customPermissions"> | undefined | null,
-  article: Pick<Article, "authorId" | "status">,
+  account: Pick<EditorAccount, "id" | "role" | "active" | "customPermissions" | "clearedExpertIds"> | undefined | null,
+  article: Pick<Article, "authorId" | "status"> & {
+    expertId?: string | null;
+    expert?: Pick<ExpertSummary, "id" | "clearanceMode"> | null;
+  },
 ): boolean {
   if (!account || !account.active) return false;
+  if (article.expertId) {
+    const cleared = hasExpertClearance(account, {
+      id: article.expertId,
+      clearanceMode: article.expert?.clearanceMode ?? "RESTRICTED",
+    });
+    if (!cleared) return false;
+  }
   const perms = getPermissions(account);
   if (perms.canEditAnyArticle) return true;
   return (
@@ -189,10 +246,20 @@ export function canEditArticle(
 }
 
 export function canDeleteSpecificArticle(
-  account: Pick<EditorAccount, "id" | "role" | "active" | "customPermissions"> | undefined | null,
-  article: Pick<Article, "authorId" | "status">,
+  account: Pick<EditorAccount, "id" | "role" | "active" | "customPermissions" | "clearedExpertIds"> | undefined | null,
+  article: Pick<Article, "authorId" | "status"> & {
+    expertId?: string | null;
+    expert?: Pick<ExpertSummary, "id" | "clearanceMode"> | null;
+  },
 ): boolean {
   if (!account || !account.active) return false;
+  if (article.expertId) {
+    const cleared = hasExpertClearance(account, {
+      id: article.expertId,
+      clearanceMode: article.expert?.clearanceMode ?? "RESTRICTED",
+    });
+    if (!cleared) return false;
+  }
   const perms = getPermissions(account);
   if (perms.canDeleteArticle) return true;
   return article.authorId === account.id && article.status === "DRAFT";

@@ -9,8 +9,8 @@ import {
   type CategoryItem,
   type EditorAccount,
 } from "@/lib/news-types";
-import { canEditArticle, getPermissions } from "@/lib/permissions";
-import { formatCount, formatShortDateWib } from "@/lib/format";
+import { canEditArticle, getPermissions, hasExpertClearance } from "@/lib/permissions";
+import { formatCount, formatShortDateWib, getInitials } from "@/lib/format";
 import { ArticleContent } from "@/components/ArticleContent";
 import {
   IconArrowUpRight,
@@ -29,6 +29,7 @@ import {
   IconSearch,
   IconSettings,
   IconTrash,
+  IconUser,
   IconUsers,
 } from "@/components/Icons";
 import { StudioImage } from "./StudioImage";
@@ -208,9 +209,30 @@ export function StoryRow({
       <div
         className="rdx-story-row-thumb"
         onClick={() => !isTrash && onPreview(article.id)}
-        style={{ cursor: isTrash ? "default" : "pointer" }}
+        style={{
+          cursor: isTrash ? "default" : "pointer",
+          ...(article.expert && !article.coverImage
+            ? {
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                background: "var(--st-panel)",
+              }
+            : {}),
+        }}
       >
-        <StudioImage src={article.coverImage} alt={article.title} compact />
+        {article.expert && !article.coverImage ? (
+          <span className="rdx-avatar" style={{ width: 34, height: 34, fontSize: 12 }}>
+            {article.expert.avatarUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={article.expert.avatarUrl} alt={article.expert.name} />
+            ) : (
+              getInitials(article.expert.name)
+            )}
+          </span>
+        ) : (
+          <StudioImage src={article.coverImage} alt={article.title} compact />
+        )}
       </div>
 
       <div className="rdx-story-row-main">
@@ -230,7 +252,9 @@ export function StoryRow({
           <span aria-hidden="true">·</span>
           <span>{article.category}</span>
           <span aria-hidden="true">·</span>
-          <span>{authorName}</span>
+          <span>
+            {article.expert ? `Pakar: ${article.expert.name}` : authorName}
+          </span>
           <span aria-hidden="true">·</span>
           <span className="tabular">
             {article.status === "SCHEDULED" && article.scheduledAt
@@ -279,7 +303,14 @@ export function StoryRow({
           </>
         ) : (
           <>
-            {onQuickStatus && perms.canPublish && article.status === "IN_REVIEW" && (
+            {onQuickStatus &&
+              perms.canPublish &&
+              article.status === "IN_REVIEW" &&
+              (!article.expertId ||
+                hasExpertClearance(currentUser, {
+                  id: article.expertId,
+                  clearanceMode: article.expert?.clearanceMode ?? "RESTRICTED",
+                })) && (
               <button
                 type="button"
                 className="rdx-btn rdx-btn-primary rdx-btn-sm"
@@ -294,7 +325,8 @@ export function StoryRow({
             {onQuickStatus &&
               !perms.canPublish &&
               article.status === "DRAFT" &&
-              article.authorId === currentUser.id && (
+              article.authorId === currentUser.id &&
+              editable && (
                 <button
                   type="button"
                   className="rdx-btn rdx-btn-raised rdx-btn-sm"
@@ -376,14 +408,24 @@ export function StoryPreviewDrawer({
 
   const perms = getPermissions(currentUser);
   const editable = canEditArticle(currentUser, article);
+  const expertCleared =
+    !article.expertId ||
+    hasExpertClearance(currentUser, {
+      id: article.expertId,
+      clearanceMode: article.expert?.clearanceMode ?? "RESTRICTED",
+    });
   const readyToPublish =
     article.title.trim().length >= 5 && article.summary.trim().length >= 10;
   const canQuickPublish =
     perms.canPublish &&
+    expertCleared &&
     readyToPublish &&
     (article.status === "IN_REVIEW" || article.status === "DRAFT");
   const canSendReview =
-    !perms.canPublish && article.status === "DRAFT" && article.authorId === currentUser.id;
+    !perms.canPublish &&
+    editable &&
+    article.status === "DRAFT" &&
+    article.authorId === currentUser.id;
 
   return (
     <div className="rdx-preview-backdrop" role="presentation" onClick={onClose}>
@@ -401,6 +443,11 @@ export function StoryPreviewDrawer({
               <span>{article.status === "IN_REVIEW" ? "Perlu Ditinjau" : STATUS_LABELS[article.status]}</span>
             </span>
             <span className="rdx-pill">{article.category}</span>
+            {article.expert && (
+              <span className="rdx-pill" data-tone="selection">
+                Kolom Pakar
+              </span>
+            )}
             {article.lockedByName && article.lockedById !== currentUser.id && (
               <span className="rdx-pill" data-tone="warning">
                 Disunting {article.lockedByName}
@@ -452,7 +499,13 @@ export function StoryPreviewDrawer({
               borderBottom: "1px solid var(--st-seam)",
             }}
           >
-            <strong>{authorName}</strong>
+            <strong>{article.expert ? article.expert.name : authorName}</strong>
+            {article.expert && (
+              <>
+                <span>·</span>
+                <span>Editor: {authorName}</span>
+              </>
+            )}
             <span>·</span>
             <span>{article.location}</span>
             <span>·</span>
@@ -466,6 +519,38 @@ export function StoryPreviewDrawer({
               </>
             )}
           </div>
+
+          {article.expert && (
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 12,
+                padding: "12px 14px",
+                borderRadius: "var(--st-r-md)",
+                background: "var(--st-panel)",
+                border: "1px solid var(--st-seam)",
+                marginBottom: 18,
+              }}
+            >
+              <span className="rdx-avatar" style={{ width: 46, height: 46, fontSize: 15 }}>
+                {article.expert.avatarUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={article.expert.avatarUrl} alt={article.expert.name} />
+                ) : (
+                  getInitials(article.expert.name)
+                )}
+              </span>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontWeight: 600, fontSize: 14 }}>{article.expert.name}</div>
+                {(article.expert.title || article.expert.organization) && (
+                  <div className="rdx-hint">
+                    {[article.expert.title, article.expert.organization].filter(Boolean).join(" · ")}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
           {article.coverImage && (
             <figure style={{ margin: "0 0 20px" }}>
@@ -725,6 +810,21 @@ export function CommandPalette({
           onNavigate({ tab: "today", view: "agenda" });
         },
       },
+      ...(perms.canManageExperts
+        ? [
+            {
+              id: "act-experts",
+              group: "Aksi" as const,
+              title: "Kelola Pakar & Clearance",
+              meta: "Portal · Kolom Pakar",
+              icon: <IconUser size={15} />,
+              run: () => {
+                onClose();
+                onNavigate({ tab: "portal", view: "experts" });
+              },
+            },
+          ]
+        : []),
     ];
     for (const a of actions) {
       if (!q || a.title.toLowerCase().includes(q) || (a.meta?.toLowerCase().includes(q) ?? false)) {

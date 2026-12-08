@@ -8,6 +8,7 @@ import { getPrisma, hasDatabaseConfig } from "./prisma";
 import { getCategoriesServer } from "./site-config";
 import {
   serializeArticle,
+  serializeExpertColumnist,
   serializeLiveEntry,
   serializeSpecialSeries,
   serializeTag,
@@ -17,11 +18,25 @@ import type {
   AuthorSummary,
   BriefingPoint,
   CategoryItem,
+  ExpertColumnistItem,
   LiveBlogEntryItem,
   SpecialSeriesItem,
   TagItem,
 } from "./news-types";
 import { formatTimeWib } from "./format";
+
+export const EXPERT_PUBLIC_SELECT = {
+  id: true,
+  slug: true,
+  name: true,
+  title: true,
+  organization: true,
+  expertise: true,
+  avatarUrl: true,
+  bio: true,
+  clearanceMode: true,
+  active: true,
+} as const;
 
 export const AUTHOR_SELECT = {
   id: true,
@@ -67,6 +82,7 @@ export const ARTICLE_CARD_SELECT = {
   readMinutes: true,
   views: true,
   authorId: true,
+  expertId: true,
   publishedAt: true,
   isLiveBlog: true,
   liveBlogStatus: true,
@@ -77,11 +93,13 @@ export const ARTICLE_CARD_SELECT = {
   createdAt: true,
   updatedAt: true,
   author: { select: CARD_AUTHOR_SELECT },
+  expert: { select: EXPERT_PUBLIC_SELECT },
   categoryRef: { select: { slug: true, name: true } },
 } as const;
 
 export const ARTICLE_PUBLIC_INCLUDE = {
   author: { select: AUTHOR_SELECT },
+  expert: { select: EXPERT_PUBLIC_SELECT },
   reviewedBy: { select: AUTHOR_SELECT },
   categoryRef: { select: { slug: true, name: true } },
   coAuthors: {
@@ -191,6 +209,8 @@ async function queryPaginatedArticles(params: {
   categorySlug?: string;
   format?: string;
   authorUsername?: string;
+  expertSlug?: string;
+  onlyExpertColumns?: boolean;
   tagSlug?: string;
   dateFrom?: string;
   dateTo?: string;
@@ -229,6 +249,13 @@ async function queryPaginatedArticles(params: {
     }
     if (params.authorUsername) {
       where.author = { username: params.authorUsername };
+      where.expertId = null;
+    }
+    if (params.expertSlug) {
+      where.expert = { slug: params.expertSlug, active: true };
+    } else if (params.onlyExpertColumns) {
+      where.expertId = { not: null };
+      where.expert = { active: true };
     }
     if (params.tagSlug) {
       where.articleTags = { some: { tag: { slug: params.tagSlug } } };
@@ -312,6 +339,8 @@ const loadPaginatedArticlesCached = unstable_cache(
     categorySlug: string,
     format: string,
     authorUsername: string,
+    expertSlug: string,
+    onlyExpertColumns: boolean,
     tagSlug: string,
     dateFrom: string,
     dateTo: string,
@@ -323,13 +352,15 @@ const loadPaginatedArticlesCached = unstable_cache(
       categorySlug: categorySlug || undefined,
       format: format || undefined,
       authorUsername: authorUsername || undefined,
+      expertSlug: expertSlug || undefined,
+      onlyExpertColumns: onlyExpertColumns || undefined,
       tagSlug: tagSlug || undefined,
       dateFrom: dateFrom || undefined,
       dateTo: dateTo || undefined,
     });
   },
   ["paginated-articles-cards"],
-  { revalidate: 300, tags: [CACHE_TAGS.ARTICLES, CACHE_TAGS.CATEGORIES, CACHE_TAGS.TAGS] },
+  { revalidate: 300, tags: [CACHE_TAGS.ARTICLES, CACHE_TAGS.EXPERTS, CACHE_TAGS.CATEGORIES, CACHE_TAGS.TAGS] },
 );
 
 export async function getPaginatedArticlesServer(params: {
@@ -339,6 +370,8 @@ export async function getPaginatedArticlesServer(params: {
   categorySlug?: string;
   format?: string;
   authorUsername?: string;
+  expertSlug?: string;
+  onlyExpertColumns?: boolean;
   tagSlug?: string;
   dateFrom?: string;
   dateTo?: string;
@@ -359,6 +392,8 @@ export async function getPaginatedArticlesServer(params: {
     params.categorySlug ?? "",
     params.format ?? "",
     params.authorUsername ?? "",
+    params.expertSlug ?? "",
+    Boolean(params.onlyExpertColumns),
     params.tagSlug ?? "",
     params.dateFrom ?? "",
     params.dateTo ?? "",
@@ -397,7 +432,10 @@ export async function syncArticleSearchIndex(articleId: string): Promise<void> {
     const prisma = getPrisma();
     const row = await prisma.article.findUnique({
       where: { id: articleId },
-      include: { author: { select: { name: true } } },
+      include: {
+        author: { select: { name: true } },
+        expert: { select: { name: true } },
+      },
     });
     const client = createClient({ url, authToken });
     await client.execute({ sql: `DELETE FROM "ArticleFts" WHERE "articleId" = ?`, args: [articleId] });
@@ -417,7 +455,7 @@ export async function syncArticleSearchIndex(articleId: string): Promise<void> {
         row.category,
         tagsText,
         row.location,
-        row.author?.name ?? "",
+        row.expert?.name ?? row.author?.name ?? "",
       ],
     });
   } catch {
@@ -445,6 +483,7 @@ async function queryArticleBySlug(
         where: { slug },
         include: {
           author: { select: AUTHOR_SELECT },
+          expert: { select: EXPERT_PUBLIC_SELECT },
           reviewedBy: { select: AUTHOR_SELECT },
           categoryRef: { select: { slug: true, name: true } },
         },
@@ -630,7 +669,13 @@ const loadAuthorByUsernameCached = unstable_cache(
       const row = await prisma.editorAccount.findUnique({
         where: { username },
         include: {
-          _count: { select: { authoredArticles: { where: { status: "PUBLISHED", deletedAt: null } } } },
+          _count: {
+            select: {
+              authoredArticles: {
+                where: { status: "PUBLISHED", deletedAt: null, expertId: null },
+              },
+            },
+          },
         },
       });
       if (!row || !row.active) return null;
@@ -713,3 +758,99 @@ export function buildBriefingFromArticles(articles: Article[], limit = 4): Brief
     articleSlug: art.slug,
   }));
 }
+
+const loadPublishedExpertColumnsCached = unstable_cache(
+  async (limit: number): Promise<Article[]> => {
+    if (!hasDatabaseConfig()) return [];
+    try {
+      const prisma = getPrisma();
+      const rows = await prisma.article.findMany({
+        where: {
+          status: "PUBLISHED",
+          deletedAt: null,
+          expertId: { not: null },
+          expert: { active: true },
+        },
+        select: ARTICLE_CARD_SELECT,
+        orderBy: [{ publishedAt: "desc" }, { updatedAt: "desc" }],
+        take: limit,
+      });
+      return rows.map(serializeArticle);
+    } catch (err) {
+      console.error("Failed to fetch published expert columns:", err);
+      return [];
+    }
+  },
+  ["published-expert-columns"],
+  { revalidate: 300, tags: [CACHE_TAGS.ARTICLES, CACHE_TAGS.EXPERTS] },
+);
+
+export const getPublishedExpertColumnsServer = cache(async (limit = 6): Promise<Article[]> => {
+  return loadPublishedExpertColumnsCached(limit);
+});
+
+const loadActiveExpertsCached = unstable_cache(
+  async (): Promise<ExpertColumnistItem[]> => {
+    if (!hasDatabaseConfig()) return [];
+    try {
+      const prisma = getPrisma();
+      const rows = await prisma.expertColumnist.findMany({
+        where: { active: true },
+        orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+        include: {
+          _count: {
+            select: {
+              articles: { where: { status: "PUBLISHED", deletedAt: null } },
+            },
+          },
+        },
+      });
+      return rows.map((row) => ({
+        ...serializeExpertColumnist(row),
+        clearedEditorIds: [],
+        clearedEditors: undefined,
+      }));
+    } catch {
+      return [];
+    }
+  },
+  ["active-experts-public"],
+  { revalidate: 300, tags: [CACHE_TAGS.EXPERTS, CACHE_TAGS.ARTICLES] },
+);
+
+export const getActiveExpertsServer = cache(async (): Promise<ExpertColumnistItem[]> => {
+  return loadActiveExpertsCached();
+});
+
+const loadExpertBySlugCached = unstable_cache(
+  async (slug: string): Promise<ExpertColumnistItem | null> => {
+    if (!hasDatabaseConfig()) return null;
+    try {
+      const prisma = getPrisma();
+      const row = await prisma.expertColumnist.findUnique({
+        where: { slug },
+        include: {
+          _count: {
+            select: {
+              articles: { where: { status: "PUBLISHED", deletedAt: null } },
+            },
+          },
+        },
+      });
+      if (!row || !row.active) return null;
+      return {
+        ...serializeExpertColumnist(row),
+        clearedEditorIds: [],
+        clearedEditors: undefined,
+      };
+    } catch {
+      return null;
+    }
+  },
+  ["expert-by-slug"],
+  { revalidate: 120, tags: [CACHE_TAGS.EXPERTS, CACHE_TAGS.ARTICLES] },
+);
+
+export const getExpertBySlugServer = cache(async (slug: string): Promise<ExpertColumnistItem | null> => {
+  return loadExpertBySlugCached(slug);
+});

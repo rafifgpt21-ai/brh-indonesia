@@ -10,6 +10,7 @@ import {
   canDeleteSpecificArticle,
   canEditArticle,
   getPermissions,
+  hasExpertClearance,
 } from "@/lib/permissions";
 import { getPrisma } from "@/lib/prisma";
 import { ARTICLE_PUBLIC_INCLUDE, AUTHOR_SELECT, syncArticleSearchIndex } from "@/lib/public-data";
@@ -93,7 +94,10 @@ export async function PATCH(
   const prisma = getPrisma();
   const target = await prisma.article.findUnique({
     where: { id },
-    include: { lockedBy: { select: { name: true } } },
+    include: {
+      lockedBy: { select: { name: true } },
+      expert: { select: { id: true, slug: true, name: true, clearanceMode: true } },
+    },
   });
 
   if (!target) {
@@ -115,6 +119,32 @@ export async function PATCH(
   const data = parsed.data;
   const account = session.account;
   const perms = getPermissions(account);
+
+  const targetExpertInfo = target.expert
+    ? {
+        id: target.expert.id,
+        clearanceMode:
+          target.expert.clearanceMode === "ALL_CLEARED"
+            ? ("ALL_CLEARED" as const)
+            : ("RESTRICTED" as const),
+      }
+    : target.expertId
+      ? { id: target.expertId, clearanceMode: "RESTRICTED" as const }
+      : null;
+
+  if (
+    targetExpertInfo &&
+    data.lockAction !== "unlock" &&
+    !hasExpertClearance(account, targetExpertInfo)
+  ) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: "Akun Anda tidak memiliki clearance untuk mengelola artikel Kolom Pakar ini.",
+      },
+      { status: 403 },
+    );
+  }
 
   // Article Locking & Presence handling (lock expires automatically after 10 minutes of inactivity)
   if (data.lockAction) {
@@ -254,6 +284,8 @@ export async function PATCH(
       !canEditArticle(account, {
         authorId: target.authorId,
         status: target.status as ArticleStatus,
+        expertId: target.expertId,
+        expert: targetExpertInfo,
       }) &&
       !perms.canPublish
     ) {
@@ -284,6 +316,8 @@ export async function PATCH(
       !canEditArticle(account, {
         authorId: target.authorId,
         status: target.status as ArticleStatus,
+        expertId: target.expertId,
+        expert: targetExpertInfo,
       }) &&
       !perms.canPublish
     ) {
@@ -436,7 +470,15 @@ export async function PATCH(
     ipAddress,
   });
 
-  invalidateCacheTags([CACHE_TAGS.ARTICLES, CACHE_TAGS.HOMEPAGE], ["/", `/berita/${updated.slug}`]);
+  invalidateCacheTags(
+    [CACHE_TAGS.ARTICLES, CACHE_TAGS.EXPERTS, CACHE_TAGS.HOMEPAGE],
+    [
+      "/",
+      `/berita/${updated.slug}`,
+      "/kolom",
+      ...(target.expert?.slug ? [`/kolom/${target.expert.slug}`] : []),
+    ],
+  );
 
   return NextResponse.json({
     ok: true,
@@ -456,7 +498,10 @@ export async function DELETE(
   const { id } = await ctx.params;
   const permanent = request.nextUrl.searchParams.get("permanent") === "1";
   const prisma = getPrisma();
-  const target = await prisma.article.findUnique({ where: { id } });
+  const target = await prisma.article.findUnique({
+    where: { id },
+    include: { expert: { select: { id: true, slug: true, clearanceMode: true } } },
+  });
 
   if (!target) {
     return NextResponse.json({ ok: false, error: "Artikel tidak ditemukan." }, { status: 404 });
@@ -466,10 +511,23 @@ export async function DELETE(
     !canDeleteSpecificArticle(session.account, {
       authorId: target.authorId,
       status: target.status as ArticleStatus,
+      expertId: target.expertId,
+      expert: target.expert
+        ? {
+            id: target.expert.id,
+            clearanceMode:
+              target.expert.clearanceMode === "ALL_CLEARED" ? "ALL_CLEARED" : "RESTRICTED",
+          }
+        : null,
     })
   ) {
     return NextResponse.json(
-      { ok: false, error: "Anda hanya dapat menghapus draf sendiri atau memerlukan izin hapus artikel." },
+      {
+        ok: false,
+        error: target.expertId
+          ? "Anda tidak memiliki clearance untuk menghapus artikel Kolom Pakar ini."
+          : "Anda hanya dapat menghapus draf sendiri atau memerlukan izin hapus artikel.",
+      },
       { status: 403 },
     );
   }
@@ -500,7 +558,15 @@ export async function DELETE(
       summary: `Memindahkan berita "${target.title.slice(0, 70)}" ke Sampah`,
       ipAddress,
     });
-    invalidateCacheTags([CACHE_TAGS.ARTICLES, CACHE_TAGS.HOMEPAGE], ["/", `/berita/${target.slug}`]);
+    invalidateCacheTags(
+      [CACHE_TAGS.ARTICLES, CACHE_TAGS.EXPERTS, CACHE_TAGS.HOMEPAGE],
+      [
+        "/",
+        `/berita/${target.slug}`,
+        "/kolom",
+        ...(target.expert?.slug ? [`/kolom/${target.expert.slug}`] : []),
+      ],
+    );
     return NextResponse.json({ ok: true, trashed: true });
   }
 
@@ -548,6 +614,9 @@ export async function DELETE(
     ipAddress,
   });
 
-  invalidateCacheTags([CACHE_TAGS.ARTICLES, CACHE_TAGS.HOMEPAGE], ["/"]);
+  invalidateCacheTags(
+    [CACHE_TAGS.ARTICLES, CACHE_TAGS.EXPERTS, CACHE_TAGS.HOMEPAGE],
+    ["/", "/kolom", ...(target.expert?.slug ? [`/kolom/${target.expert.slug}`] : [])],
+  );
   return NextResponse.json({ ok: true, deleted: true });
 }

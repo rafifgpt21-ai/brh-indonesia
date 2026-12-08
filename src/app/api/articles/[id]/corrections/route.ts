@@ -3,7 +3,7 @@ import { z } from "zod";
 import { recordAuditLog } from "@/lib/audit";
 import { getClientMetadata, getCurrentSession } from "@/lib/auth";
 import { CACHE_TAGS, invalidateCacheTags } from "@/lib/cache-tags";
-import { getPermissions } from "@/lib/permissions";
+import { getPermissions, hasExpertClearance } from "@/lib/permissions";
 import { getPrisma } from "@/lib/prisma";
 
 const createCorrectionSchema = z.object({
@@ -67,8 +67,24 @@ export async function POST(
   }
 
   const prisma = getPrisma();
-  const article = await prisma.article.findUnique({ where: { id } });
+  const article = await prisma.article.findUnique({
+    where: { id },
+    include: { expert: { select: { id: true, clearanceMode: true } } },
+  });
   if (!article) return NextResponse.json({ ok: false, error: "Artikel tidak ditemukan." }, { status: 404 });
+
+  if (
+    article.expertId &&
+    !hasExpertClearance(session.account, {
+      id: article.expertId,
+      clearanceMode: article.expert?.clearanceMode ?? "RESTRICTED",
+    })
+  ) {
+    return NextResponse.json(
+      { ok: false, error: "Anda tidak memiliki clearance untuk menambahkan catatan pada artikel Kolom Pakar ini." },
+      { status: 403 },
+    );
+  }
 
   const created = await prisma.articleCorrection.create({
     data: {
@@ -129,6 +145,22 @@ export async function DELETE(
   if (!correctionId) return NextResponse.json({ ok: false, error: "ID catatan wajib diisi." }, { status: 400 });
 
   const prisma = getPrisma();
+  const article = await prisma.article.findUnique({
+    where: { id },
+    include: { expert: { select: { id: true, clearanceMode: true } } },
+  });
+  if (
+    article?.expertId &&
+    !hasExpertClearance(session.account, {
+      id: article.expertId,
+      clearanceMode: article.expert?.clearanceMode ?? "RESTRICTED",
+    })
+  ) {
+    return NextResponse.json(
+      { ok: false, error: "Anda tidak memiliki clearance untuk menghapus catatan artikel Kolom Pakar ini." },
+      { status: 403 },
+    );
+  }
   await prisma.articleCorrection.deleteMany({ where: { id: correctionId, articleId: id } });
   invalidateCacheTags([CACHE_TAGS.ARTICLES]);
   return NextResponse.json({ ok: true });

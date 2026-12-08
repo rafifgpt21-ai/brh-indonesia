@@ -167,7 +167,11 @@ export async function getCurrentSession(): Promise<AuthenticatedSession | null> 
   const session = await prisma.editorSession.findUnique({
     where: { tokenHash },
     include: {
-      account: true,
+      account: {
+        include: {
+          expertClearances: { select: { expertId: true } },
+        },
+      },
     },
   });
 

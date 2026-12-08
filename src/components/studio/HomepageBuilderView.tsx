@@ -33,6 +33,7 @@ const SECTION_TYPE_LABELS: Record<HomepageSection["type"], string> = {
   BROADSHEET_HERO: "Berita Utama & Pilihan",
   SPECIAL_SERIES_BANNER: "Banner Liputan Khusus",
   SPOTLIGHT_DEEP_OPINION: "Laporan Mendalam & Opini",
+  EXPERT_COLUMN: "Kolom Pakar",
   CATEGORY_CLUSTER: "Klaster Rubrik",
   LIVE_BLOG_STRIP: "Strip Liputan Langsung",
   INDEX_FEED: "Indeks Berita",
@@ -86,6 +87,10 @@ export function HomepageBuilderView({
   const publishedArticles = useMemo(
     () => articles.filter((a) => a.status === "PUBLISHED" && !a.deletedAt),
     [articles],
+  );
+  const publishedExpertArticles = useMemo(
+    () => publishedArticles.filter((a) => Boolean(a.expertId)),
+    [publishedArticles],
   );
 
   const loadLayout = async () => {
@@ -174,6 +179,32 @@ export function HomepageBuilderView({
     setSheetZone({ kind: "section", id });
   };
 
+  const hasExpertSection = useMemo(
+    () => sections.some((s) => s.type === "EXPERT_COLUMN"),
+    [sections],
+  );
+
+  const addExpertSection = () => {
+    const id = `sec-expert-${Date.now().toString(36)}`;
+    setSections((prev) => [
+      ...prev,
+      {
+        id,
+        type: "EXPERT_COLUMN",
+        title: "Kolom Pakar",
+        enabled: true,
+        sourceMode: "AUTO",
+        categorySlug: "",
+        format: "",
+        limit: 5,
+        pinnedArticleIds: [],
+        pinExpiresAt: null,
+        deduplicate: false,
+      },
+    ]);
+    setSheetZone({ kind: "section", id });
+  };
+
   const saveLayout = async (action: "save_draft" | "publish") => {
     setBusy(true);
     setErrMsg(null);
@@ -239,6 +270,9 @@ export function HomepageBuilderView({
       if (pinned) return pinned;
     }
     if (sec.type === "BROADSHEET_HERO") return leadArticle;
+    if (sec.type === "EXPERT_COLUMN") {
+      return publishedExpertArticles[0] ?? null;
+    }
     if (sec.type === "CATEGORY_CLUSTER" && sec.categorySlug) {
       const cat = categories.find((c) => c.slug === sec.categorySlug);
       if (cat) {
@@ -286,6 +320,16 @@ export function HomepageBuilderView({
             <IconPlus size={14} />
             <span>Zona Rubrik</span>
           </button>
+          {!hasExpertSection && (
+            <button
+              type="button"
+              className="rdx-btn rdx-btn-raised rdx-btn-sm"
+              onClick={addExpertSection}
+            >
+              <IconPlus size={14} />
+              <span>Zona Pakar</span>
+            </button>
+          )}
           {history.length > 0 && (
             <button
               type="button"
@@ -466,6 +510,7 @@ export function HomepageBuilderView({
           const hasStoryPreview =
             previewStory &&
             (sec.type === "BROADSHEET_HERO" ||
+              sec.type === "EXPERT_COLUMN" ||
               sec.type === "CATEGORY_CLUSTER" ||
               sec.type === "INDEX_FEED");
 
@@ -596,7 +641,9 @@ export function HomepageBuilderView({
         width="sm"
         footer={
           <>
-            {sheetZone?.kind === "section" && activeSection?.type === "CATEGORY_CLUSTER" && (
+            {sheetZone?.kind === "section" &&
+              (activeSection?.type === "CATEGORY_CLUSTER" ||
+                activeSection?.type === "EXPERT_COLUMN") && (
               <button
                 type="button"
                 className="rdx-btn rdx-btn-danger-ghost"
@@ -751,6 +798,68 @@ export function HomepageBuilderView({
                   ))}
                 </select>
               </label>
+            )}
+
+            {activeSection.type === "EXPERT_COLUMN" && (
+              <>
+                <label className="rdx-field">
+                  <span className="rdx-label">Jumlah Kolom Ditampilkan</span>
+                  <select
+                    className="rdx-select"
+                    value={activeSection.limit || 5}
+                    onChange={(e) =>
+                      updateSection(activeSection.id, { limit: Number(e.target.value) || 5 })
+                    }
+                  >
+                    <option value={3}>3 kolom (1 utama + 2 pendamping)</option>
+                    <option value={5}>5 kolom (1 utama + 4 pendamping)</option>
+                    <option value={6}>6 kolom</option>
+                    <option value={8}>8 kolom</option>
+                  </select>
+                </label>
+
+                <label className="rdx-field">
+                  <span className="rdx-label">Kolom Utama Zona</span>
+                  <select
+                    className="rdx-select"
+                    value={activeSection.pinnedArticleIds[0] ?? ""}
+                    onChange={(e) =>
+                      updateSection(activeSection.id, {
+                        pinnedArticleIds: e.target.value ? [e.target.value] : [],
+                        sourceMode: e.target.value ? "HYBRID" : "AUTO",
+                      })
+                    }
+                  >
+                    <option value="">Otomatis (Kolom Terbaru)</option>
+                    {publishedExpertArticles.slice(0, 30).map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.expert?.name ? `${a.expert.name} — ` : ""}
+                        {a.title.slice(0, 62)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                {activeSection.pinnedArticleIds.length > 0 && (
+                  <label className="rdx-field">
+                    <span className="rdx-label">Lepas Sematan Otomatis</span>
+                    <input
+                      type="datetime-local"
+                      className="rdx-input"
+                      value={
+                        activeSection.pinExpiresAt ? activeSection.pinExpiresAt.slice(0, 16) : ""
+                      }
+                      onChange={(e) =>
+                        updateSection(activeSection.id, {
+                          pinExpiresAt: e.target.value
+                            ? new Date(e.target.value).toISOString()
+                            : null,
+                        })
+                      }
+                    />
+                  </label>
+                )}
+              </>
             )}
 
             {(activeSection.type === "BROADSHEET_HERO" ||

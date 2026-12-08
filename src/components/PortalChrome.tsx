@@ -188,19 +188,24 @@ export function PortalChrome({
               <span>Terbaru</span>
               <NavPendingDot />
             </Link>
-            {headerNav.slice(0, 7).map((item) => (
-              <Link
-                key={item.id}
-                href={item.href}
-                target={item.openInNewTab ? "_blank" : undefined}
-                rel={item.openInNewTab ? "noopener noreferrer" : undefined}
-                className="nav-link"
-                data-active={activeCategorySlug && item.targetSlug === activeCategorySlug ? "true" : undefined}
-              >
-                <span>{item.label}</span>
-                <NavPendingDot />
-              </Link>
-            ))}
+            {headerNav.slice(0, 8).map((item) => {
+              const isActive =
+                (activeCategorySlug && item.targetSlug === activeCategorySlug) ||
+                (item.href === "/kolom" && pathname.startsWith("/kolom"));
+              return (
+                <Link
+                  key={item.id}
+                  href={item.href}
+                  target={item.openInNewTab ? "_blank" : undefined}
+                  rel={item.openInNewTab ? "noopener noreferrer" : undefined}
+                  className="nav-link"
+                  data-active={isActive ? "true" : undefined}
+                >
+                  <span>{item.label}</span>
+                  <NavPendingDot />
+                </Link>
+              );
+            })}
           </nav>
 
           <div className="header-actions">
@@ -309,6 +314,7 @@ export function PortalChrome({
                   ? footerLayanan
                   : [
                       { id: "1", label: "Indeks Berita", href: "/indeks", openInNewTab: false },
+                      { id: "1b", label: "Kolom Pakar", href: "/kolom", openInNewTab: false },
                       { id: "2", label: "Untuk Anda", href: "/untuk-anda", openInNewTab: false },
                       { id: "3", label: "Hak Jawab & Koreksi", href: "/hak-jawab", openInNewTab: false },
                       { id: "4", label: "Kirim Laporan Warga", href: "/kirim-laporan", openInNewTab: false },
@@ -414,6 +420,9 @@ export function PortalChrome({
                       {item.label}
                     </Link>
                   ))}
+                  <Link href="/kolom" className="trending-pill" onClick={() => setSearchOpen(false)}>
+                    Kolom Pakar
+                  </Link>
                   <Link href="/indeks" className="trending-pill" onClick={() => setSearchOpen(false)}>
                     Indeks Berita
                   </Link>

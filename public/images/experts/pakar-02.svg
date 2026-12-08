@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240" role="img" aria-label="Potret Dr. Ratna Puspitasari">
+  <defs>
+    <linearGradient id="bg2" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#e8eceb"/>
+      <stop offset="100%" stop-color="#d2dbd8"/>
+    </linearGradient>
+  </defs>
+  <rect width="240" height="240" fill="url(#bg2)"/>
+  <path d="M72 98 C72 52, 168 52, 168 98 L174 166 C158 176, 82 176, 66 166 Z" fill="#2c2a2e"/>
+  <circle cx="120" cy="252" r="96" fill="#3a4c4b"/>
+  <path d="M98 166 Q120 186 142 166 L146 212 L94 212 Z" fill="#f3efe9"/>
+  <rect x="108" y="138" width="24" height="32" rx="11" fill="#deb391"/>
+  <ellipse cx="120" cy="104" rx="36" ry="43" fill="#e7bf9f"/>
+  <path d="M84 96 C88 64, 152 64, 156 96 C142 80, 98 80, 84 96 Z" fill="#2c2a2e"/>
+  <circle cx="105" cy="104" r="2.6" fill="#2b2f36"/>
+  <circle cx="135" cy="104" r="2.6" fill="#2b2f36"/>
+  <path d="M109 124 Q120 132 131 124" fill="none" stroke="#a66957" stroke-width="2.6" stroke-linecap="round"/>
+</svg>

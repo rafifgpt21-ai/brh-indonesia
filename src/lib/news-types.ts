@@ -96,6 +96,8 @@ export interface EditorPermissions {
   canSetPlacement: boolean;
   canDeleteArticle: boolean;
   canAssignAuthor: boolean;
+  canWriteExpertColumn: boolean;
+  canManageExperts: boolean;
   canUploadMedia: boolean;
   canManageRubrics: boolean;
   canManageHomepage: boolean;
@@ -139,6 +141,16 @@ export const PERMISSION_LIST: Array<{
     key: "canAssignAuthor",
     label: "Atur Atribusi Penulis",
     description: "Mengubah penulis utama, ko-penulis, fotografer, dan pemeriksa fakta.",
+  },
+  {
+    key: "canWriteExpertColumn",
+    label: "Tulis Artikel Kolom Pakar",
+    description: "Membuat dan menyunting artikel atas nama pakar yang terbuka bagi editor berizin.",
+  },
+  {
+    key: "canManageExperts",
+    label: "Kelola Profil & Clearance Pakar",
+    description: "Menambah profil pakar dan membatasi editor mana yang punya clearance untuk menulis atas nama pakar.",
   },
   {
     key: "canDeleteArticle",
@@ -261,6 +273,38 @@ export interface ArticleBlock {
   platform?: "x" | "instagram" | "tiktok" | "threads" | "other";
 }
 
+export type ExpertClearanceMode = "RESTRICTED" | "ALL_CLEARED";
+
+export interface ExpertSummary {
+  id: string;
+  slug: string;
+  name: string;
+  title: string;
+  organization: string;
+  expertise: string;
+  avatarUrl: string | null;
+  bio: string;
+  clearanceMode?: ExpertClearanceMode;
+  active?: boolean;
+}
+
+export interface ExpertColumnistItem extends ExpertSummary {
+  clearanceMode: ExpertClearanceMode;
+  active: boolean;
+  sortOrder: number;
+  articleCount: number;
+  clearedEditorIds: string[];
+  clearedEditors?: Array<{
+    id: string;
+    name: string;
+    username: string;
+    role: EditorRole;
+    avatarUrl: string | null;
+  }>;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface AuthorSummary {
   id: string;
   name: string;
@@ -334,6 +378,7 @@ export interface EditorAccount {
   mustChangePassword: boolean;
   customPermissions: Partial<EditorPermissions> | null;
   allowedCategories: string[];
+  clearedExpertIds?: string[];
   showInMasthead?: boolean;
   mastheadOrder?: number;
   ukwLevel?: string | null;
@@ -389,6 +434,8 @@ export interface Article {
   views: number;
   authorId: string;
   author?: AuthorSummary;
+  expertId?: string | null;
+  expert?: ExpertSummary | null;
   reviewedById: string | null;
   reviewedBy?: AuthorSummary | null;
   coAuthors?: ArticleCoAuthorItem[];
@@ -601,6 +648,7 @@ export type HomepageSectionType =
   | "BROADSHEET_HERO"
   | "SPECIAL_SERIES_BANNER"
   | "SPOTLIGHT_DEEP_OPINION"
+  | "EXPERT_COLUMN"
   | "CATEGORY_CLUSTER"
   | "LIVE_BLOG_STRIP"
   | "INDEX_FEED"

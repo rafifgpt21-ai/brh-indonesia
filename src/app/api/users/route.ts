@@ -19,6 +19,8 @@ const permissionsOverrideSchema = z
     canSetPlacement: z.boolean().optional(),
     canDeleteArticle: z.boolean().optional(),
     canAssignAuthor: z.boolean().optional(),
+    canWriteExpertColumn: z.boolean().optional(),
+    canManageExperts: z.boolean().optional(),
     canUploadMedia: z.boolean().optional(),
     canManageRubrics: z.boolean().optional(),
     canManageHomepage: z.boolean().optional(),
@@ -69,6 +71,7 @@ const createUserSchema = z.object({
   active: z.boolean().optional().default(true),
   customPermissions: permissionsOverrideSchema,
   allowedCategories: z.array(z.string().trim().min(1).max(80)).optional().default([]),
+  clearedExpertIds: z.array(z.string().trim().min(1)).optional(),
 });
 
 export async function GET(request: NextRequest) {
@@ -120,6 +123,7 @@ export async function GET(request: NextRequest) {
   const rows = await prisma.editorAccount.findMany({
     orderBy: [{ createdAt: "asc" }],
     include: {
+      expertClearances: { select: { expertId: true } },
       _count: {
         select: {
           authoredArticles: true,
@@ -226,6 +230,19 @@ export async function POST(request: Request) {
       ? JSON.stringify(data.allowedCategories)
       : null;
 
+  const validExpertIds =
+    perms.canManageExperts &&
+    data.role !== "SUPER_ADMIN" &&
+    Array.isArray(data.clearedExpertIds) &&
+    data.clearedExpertIds.length > 0
+      ? (
+          await prisma.expertColumnist.findMany({
+            where: { id: { in: Array.from(new Set(data.clearedExpertIds)) } },
+            select: { id: true },
+          })
+        ).map((e) => e.id)
+      : [];
+
   const created = await prisma.editorAccount.create({
     data: {
       name: data.name,
@@ -245,8 +262,18 @@ export async function POST(request: Request) {
       mastheadOrder: data.mastheadOrder,
       ukwLevel: data.ukwLevel || null,
       ukwNumber: data.ukwNumber || null,
+      expertClearances:
+        validExpertIds.length > 0
+          ? {
+              create: validExpertIds.map((expertId) => ({
+                expertId,
+                grantedBy: session.account.id,
+              })),
+            }
+          : undefined,
     },
     include: {
+      expertClearances: { select: { expertId: true } },
       _count: {
         select: {
           authoredArticles: true,

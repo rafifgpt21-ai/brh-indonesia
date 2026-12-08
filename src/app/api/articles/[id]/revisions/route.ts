@@ -40,10 +40,26 @@ export async function POST(
   const { id } = await ctx.params;
   const prisma = getPrisma();
 
-  const article = await prisma.article.findUnique({ where: { id } });
+  const article = await prisma.article.findUnique({
+    where: { id },
+    include: { expert: { select: { id: true, clearanceMode: true } } },
+  });
   if (!article) return NextResponse.json({ ok: false, error: "Artikel tidak ditemukan." }, { status: 404 });
 
-  if (!canEditArticle(session.account, { authorId: article.authorId, status: article.status as ArticleStatus })) {
+  if (
+    !canEditArticle(session.account, {
+      authorId: article.authorId,
+      status: article.status as ArticleStatus,
+      expertId: article.expertId,
+      expert: article.expert
+        ? {
+            id: article.expert.id,
+            clearanceMode:
+              article.expert.clearanceMode === "ALL_CLEARED" ? "ALL_CLEARED" : "RESTRICTED",
+          }
+        : null,
+    })
+  ) {
     return NextResponse.json({ ok: false, error: "Anda tidak memiliki izin memulihkan versi naskah ini." }, { status: 403 });
   }
 

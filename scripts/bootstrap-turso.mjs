@@ -299,9 +299,201 @@ const DEFAULT_SITE_SETTINGS = [
 const DEFAULT_HOMEPAGE_SECTIONS = [
   { id: "sec-broadsheet", type: "BROADSHEET_HERO", title: "Berita Utama & Pilihan", enabled: true, sourceMode: "HYBRID", categorySlug: "", format: "", limit: 4, pinnedArticleIds: [], pinExpiresAt: null, deduplicate: true },
   { id: "sec-special", type: "SPECIAL_SERIES_BANNER", title: "Liputan Khusus", enabled: true, sourceMode: "AUTO", categorySlug: "", format: "", limit: 1, pinnedArticleIds: [], pinExpiresAt: null, deduplicate: false },
+  { id: "sec-expert-column", type: "EXPERT_COLUMN", title: "Kolom Pakar", enabled: true, sourceMode: "AUTO", categorySlug: "", format: "", limit: 5, pinnedArticleIds: [], pinExpiresAt: null, deduplicate: true },
   { id: "sec-spotlight", type: "SPOTLIGHT_DEEP_OPINION", title: "Laporan Mendalam & Kolom Opini", enabled: true, sourceMode: "AUTO", categorySlug: "", format: "", limit: 2, pinnedArticleIds: [], pinExpiresAt: null, deduplicate: true },
   { id: "sec-index", type: "INDEX_FEED", title: "Indeks Berita", enabled: true, sourceMode: "AUTO", categorySlug: "", format: "", limit: 8, pinnedArticleIds: [], pinExpiresAt: null, deduplicate: true },
   { id: "sec-briefing", type: "DAILY_BRIEFING", title: "Ringkasan Hari Ini", enabled: true, sourceMode: "AUTO", categorySlug: "", format: "", limit: 4, pinnedArticleIds: [], pinExpiresAt: null, deduplicate: false },
+];
+
+const SEED_EXPERTS = [
+  {
+    id: "exp-hendra-wijaya",
+    slug: "prof-hendra-wijaya",
+    name: "Prof. Dr. Hendra Wijaya",
+    title: "Guru Besar Kebijakan Publik",
+    organization: "Universitas Nusantara",
+    avatarUrl: "/images/experts/pakar-01.svg",
+    bio: "Akademisi kebijakan publik dan keuangan negara yang banyak meneliti desentralisasi fiskal, tata kelola anggaran daerah, dan reformasi birokrasi.",
+    clearanceMode: "ALL_CLEARED",
+  },
+  {
+    id: "exp-ratna-puspitasari",
+    slug: "dr-ratna-puspitasari",
+    name: "Dr. Ratna Puspitasari",
+    title: "Peneliti Senior Transportasi",
+    organization: "Institut Mobilitas Indonesia",
+    avatarUrl: "/images/experts/pakar-02.svg",
+    bio: "Peneliti transportasi perkotaan dan perencanaan ruang yang berfokus pada integrasi angkutan massal serta mobilitas ramah komuter.",
+    clearanceMode: "ALL_CLEARED",
+  },
+  {
+    id: "exp-bambang-sutrisno",
+    slug: "prof-bambang-sutrisno",
+    name: "Prof. Bambang Sutrisno",
+    title: "Pakar Geopolitik & Energi",
+    organization: "Pusat Kajian Strategis Nasional",
+    avatarUrl: "/images/experts/pakar-03.svg",
+    bio: "Pengamat geopolitik kawasan Indo-Pasifik, ketahanan energi nasional, dan diplomasi mineral strategis.",
+    clearanceMode: "ALL_CLEARED",
+  },
+  {
+    id: "exp-dimas-prakoso",
+    slug: "dr-dimas-prakoso",
+    name: "Dr. Ir. Dimas Prakoso",
+    title: "Praktisi Infrastruktur Digital & AI",
+    organization: "Forum Tata Kelola Data",
+    avatarUrl: "/images/experts/pakar-04.svg",
+    bio: "Insinyur sistem komputasi skala besar yang aktif mengkaji arsitektur pusat data rendah karbon dan regulasi kecerdasan buatan di Asia Tenggara.",
+    clearanceMode: "ALL_CLEARED",
+  },
+  {
+    id: "exp-sari-indrawati",
+    slug: "dr-sari-indrawati",
+    name: "dr. Sari Indrawati, M.P.H.",
+    title: "Analis Kebijakan Kesehatan",
+    organization: "Jaringan Kesehatan Masyarakat",
+    avatarUrl: "/images/experts/pakar-05.svg",
+    bio: "Epidemiolog dan analis sistem kesehatan yang menekankan penguatan layanan kesehatan primer serta ketahanan tenaga medis daerah.",
+    clearanceMode: "ALL_CLEARED",
+  },
+];
+
+const SEED_EXPERT_ARTICLES = [
+  {
+    id: "art-kolom-01",
+    expertId: "exp-hendra-wijaya",
+    slug: "menata-ulang-arsitektur-fiskal-daerah-di-tengah-perlambatan-global",
+    title: "Menata Ulang Arsitektur Fiskal Daerah di Tengah Perlambatan Global",
+    summary:
+      "Ketergantungan pemerintah daerah pada dana transfer pusat perlu diimbangi reformasi basis pendapatan lokal yang produktif dan tidak membebani usaha kecil.",
+    content: `Arsitektur fiskal daerah tidak pernah berdiri di ruang hampa. Ia selalu berhadapan dengan dinamika ekonomi global, kebutuhan layanan dasar warga, serta keterbatasan ruang belanja produktif di tingkat kabupaten dan kota. Bagi Indonesia, penataan ulang relasi fiskal pusat dan daerah kini menjadi kebutuhan mendesak.
+
+Sebagian besar pemerintah daerah masih mengandalkan lebih dari 65 persen anggarannya dari transfer ke daerah. Ketika penerimaan nasional menghadapi tekanan siklikal, belanja infrastruktur lokal dan layanan publik menjadi pos yang paling cepat terkena penyesuaian.
+
+## Menggeser fokus dari belanja rutin ke daya ungkit
+
+Reformasi fiskal daerah tidak cukup dijawab dengan menaikkan tarif pajak daerah secara mekanis. Kenaikan pungutan tanpa perbaikan kepastian berusaha justru berisiko mengerem pertumbuhan ekonomi lokal yang baru pulih.
+
+- Integrasi data wajib pajak lintas instansi dapat menutup kebocoran penerimaan tanpa menambah beban pelaku usaha mikro.
+- Belanja modal daerah perlu diarahkan pada proyek konektivitas dan logistik pangan yang langsung menurunkan biaya hidup warga.
+- Insentif kinerja fiskal dari pemerintah pusat sebaiknya diukur dari kualitas layanan dasar, bukan semata serapan anggaran akhir tahun.
+
+Pada akhirnya, kemandirian fiskal daerah bukan soal seberapa cepat pungutan dinaikkan, melainkan seberapa transparan dan terukur setiap rupiah anggaran kembali menjadi produktivitas masyarakat.`,
+    category: "Opini",
+    format: "OPINION",
+    status: "PUBLISHED",
+    tags: ["Kolom Pakar", "Fiskal Daerah", "Kebijakan Publik"],
+    location: "Jakarta",
+    readMinutes: 4,
+    views: 3420,
+    publishedAt: "2026-12-08T08:15:00+07:00",
+  },
+  {
+    id: "art-kolom-02",
+    expertId: "exp-ratna-puspitasari",
+    slug: "integrasi-angkutan-massal-menggeser-kebiasaan-komuter-tanpa-meminggirkan-pekerja",
+    title: "Integrasi Angkutan Massal: Menggeser Kebiasaan Komuter Tanpa Meminggirkan Pekerja",
+    summary:
+      "Tarif tunggal lintas moda baru akan efektif memindahkan pengguna kendaraan pribadi jika rute pengumpan menjangkau permukiman padat sejak pagi hari.",
+    content: `Keberhasilan sistem transportasi perkotaan tidak diukur dari megahnya stasiun transit, melainkan dari seberapa mudah warga keluar dari pintu rumah menuju halte pertama dengan biaya yang masuk akal.
+
+Uji coba integrasi tarif tunggal lintas moda di kawasan aglomerasi merupakan langkah maju yang patut diapresiasi. Namun data perjalanan harian menunjukkan hambatan terbesar komuter masih berada pada jarak pertama dan terakhir (first and last mile).
+
+## Menyelaraskan angkutan pengumpan dan pekerja informal
+
+Di banyak kota penyangga, angkutan lingkungan dan pengemudi ojek menjadi tulang punggung mobilitas sekaligus sumber penghidupan ratusan ribu keluarga. Penataan rute pengumpan perlu melibatkan mereka dalam skema kemitraan terstruktur, bukan menyingkirkannya begitu saja.
+
+> "Transportasi publik yang adil bukan sekadar cepat di koridor utama, melainkan mampu menyambungkan kantong permukiman pekerja tanpa memaksa mereka membayar berulang kali."
+
+Jika jadwal angkutan pengumpan dibuat pasti, jalur pedestrian diperbaiki, dan skema kemitraan operator lokal berjalan transparan, peralihan komuter dari kendaraan pribadi ke angkutan massal akan terjadi secara alami dan berkelanjutan.`,
+    category: "Opini",
+    format: "OPINION",
+    status: "PUBLISHED",
+    tags: ["Kolom Pakar", "Transportasi Publik", "Perkotaan"],
+    location: "Bandung",
+    readMinutes: 4,
+    views: 2890,
+    publishedAt: "2026-12-07T16:40:00+07:00",
+  },
+  {
+    id: "art-kolom-03",
+    expertId: "exp-bambang-sutrisno",
+    slug: "geopolitik-energi-bersih-indonesia-di-tengah-dinamika-rantai-pasok-global",
+    title: "Geopolitik Energi Bersih Indonesia di Tengah Dinamika Rantai Pasok Global",
+    summary:
+      "Posisi strategis Indonesia dalam mineral transisi energi menuntut diplomasi industri yang cerdas agar nilai tambah tidak berhenti di tahap pengolahan awal.",
+    content: `Transisi energi global bukan semata persoalan teknologi pembangkit dan penurunan emisi, melainkan pertarungan ulang peta kekuatan geopolitik serta penguasaan rantai pasok industri masa depan.
+
+Indonesia berada di persimpangan strategis antara jalur perdagangan Indo-Pasifik dan cadangan mineral penting bagi ekosistem baterai serta penyimpanan energi. Keunggulan geografis dan sumber daya tersebut hanya akan menjadi daya tawar jangka panjang apabila diterjemahkan menjadi kapabilitas industri nasional.
+
+## Melampaui hilirisasi tahap pertama
+
+Tantangan kita beberapa tahun ke depan adalah memastikan investasi pengolahan tidak terkunci pada satu blok pasar atau satu sumber teknologi. Diversifikasi mitra riset, kepastian standar lingkungan, serta penguatan jaringan transmisi listrik bersih di dalam negeri menjadi syarat utama.
+
+- Standar jejak karbon industri pengolahan kini menentukan akses ekspor ke pasar Eropa dan Amerika Utara.
+- Kemitraan riset baterai dan manufaktur komponen surya perlu diperluas ke perguruan tinggi serta industri menengah domestik.
+- Ketahanan energi nasional harus dibangun serentak dengan stabilitas pasokan listrik bersih untuk kawasan industri baru.
+
+Dengan membaca peta geopolitik energi secara jernih, Indonesia dapat melangkah dari sekadar pemasok bahan baku menjadi pusat manufaktur energi bersih kawasan.`,
+    category: "Opini",
+    format: "OPINION",
+    status: "PUBLISHED",
+    tags: ["Kolom Pakar", "Geopolitik", "Energi Bersih"],
+    location: "Jakarta",
+    readMinutes: 4,
+    views: 3150,
+    publishedAt: "2026-12-07T09:10:00+07:00",
+  },
+  {
+    id: "art-kolom-04",
+    expertId: "exp-dimas-prakoso",
+    slug: "kedaulatan-data-dan-efisiensi-energi-pekerjaan-rumah-pusat-komputasi-nasional",
+    title: "Kedaulatan Data dan Efisiensi Energi: Pekerjaan Rumah Pusat Komputasi Nasional",
+    summary:
+      "Lonjakan kapasitas pusat data kecerdasan buatan membuka peluang ekonomi digital, tetapi menuntut standar efisiensi air, listrik, dan tata kelola data lokal yang jelas.",
+    content: `Pertumbuhan kapasitas pusat data kecerdasan buatan di koridor Batam dan Jawa Barat menandai fase baru ekonomi digital Indonesia. Namun di balik angka gigawatt yang terus menanjak, ada dua pekerjaan rumah besar yang harus dijawab serentak: efisiensi sumber daya dan kedaulatan tata kelola data.
+
+Rak server komputasi AI mengonsumsi daya dan kebutuhan pendinginan berkali lipat dibandingkan pusat data konvensional. Tanpa pedoman efisiensi energi dan pemanfaatan listrik rendah karbon, ekspansi infrastruktur digital berisiko membebani pasokan listrik serta air di wilayah sekitar kawasan industri.
+
+## Standar teknis yang memberi kepastian
+
+Regulator dan operator sebenarnya memiliki kepentingan yang sama: kepastian jangka panjang. Klasifikasi data strategis sektor publik, kesehatan, dan keuangan perlu diperjelas agar pelaku industri tahu persis beban kerja mana yang wajib diproses di dalam negeri.
+
+Di saat bersamaan, insentif fiskal bagi pembangunan pusat data sebaiknya dikaitkan langsung dengan pencapaian rasio efisiensi energi (PUE), penggunaan pendinginan hemat air, serta keterlibatan talenta rekayasa domestik.`,
+    category: "Opini",
+    format: "OPINION",
+    status: "PUBLISHED",
+    tags: ["Kolom Pakar", "Infrastruktur Digital", "AI"],
+    location: "Batam",
+    readMinutes: 3,
+    views: 2410,
+    publishedAt: "2026-12-06T14:20:00+07:00",
+  },
+  {
+    id: "art-kolom-05",
+    expertId: "exp-sari-indrawati",
+    slug: "memperkuat-layanan-kesehatan-primer-sebelum-bonus-demografi-berbalik-arah",
+    title: "Memperkuat Layanan Kesehatan Primer Sebelum Bonus Demografi Berbalik Arah",
+    summary:
+      "Investasi pada puskesmas, deteksi dini penyakit tidak menular, dan distribusi tenaga medis daerah jauh lebih efektif menekan biaya kesehatan jangka panjang.",
+    content: `Setiap kali membicarakan pembiayaan kesehatan nasional, perhatian publik umumnya tertuju pada antrean rumah sakit rujukan. Padahal akar persoalan pembengkakan biaya justru berada di hulu: lemahnya deteksi dini dan kesinambungan layanan kesehatan primer.
+
+Dalam satu dekade ke depan, proporsi penduduk usia lanjut Indonesia akan meningkat pesat. Tanpa penguatan pencegahan hipertensi, diabetes, dan penyakit kardiovaskular sejak usia produktif, beban sistem jaminan kesehatan akan tumbuh jauh lebih cepat daripada kapasitas fiskalnya.
+
+## Menempatkan puskesmas sebagai garda depan
+
+Layanan primer yang kuat bukan berarti menumpuk beban administratif di bahu tenaga kesehatan daerah. Digitalisasi rekam medis yang saling terhubung, ketersediaan alat diagnostik dasar yang merata, serta skema insentif bagi dokter di wilayah terpencil adalah fondasi yang tidak bisa ditunda.
+
+Menjaga warga tetap sehat jauh lebih murah dan manusiawi daripada mengobati komplikasi berat di ruang gawat darurat. Di sanalah ukuran keberhasilan kebijakan kesehatan kita sesungguhnya diuji.`,
+    category: "Opini",
+    format: "OPINION",
+    status: "PUBLISHED",
+    tags: ["Kolom Pakar", "Kesehatan Publik", "Kebijakan Publik"],
+    location: "Yogyakarta",
+    readMinutes: 4,
+    views: 2180,
+    publishedAt: "2026-12-06T07:50:00+07:00",
+  },
 ];
 
 const SEED_ARTICLES = [
@@ -689,6 +881,7 @@ async function main() {
       "readMinutes" INTEGER NOT NULL DEFAULT 3,
       "views" INTEGER NOT NULL DEFAULT 0,
       "authorId" TEXT NOT NULL,
+      "expertId" TEXT,
       "reviewedById" TEXT,
       "publishedAt" DATETIME,
       "scheduledAt" DATETIME,
@@ -1103,6 +1296,29 @@ async function main() {
       "ipAddress" TEXT,
       "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
     )`,
+    `CREATE TABLE IF NOT EXISTS "ExpertColumnist" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "slug" TEXT NOT NULL,
+      "name" TEXT NOT NULL,
+      "title" TEXT NOT NULL DEFAULT '',
+      "organization" TEXT NOT NULL DEFAULT '',
+      "expertise" TEXT NOT NULL DEFAULT '',
+      "avatarUrl" TEXT,
+      "bio" TEXT NOT NULL DEFAULT '',
+      "clearanceMode" TEXT NOT NULL DEFAULT 'RESTRICTED',
+      "active" BOOLEAN NOT NULL DEFAULT true,
+      "sortOrder" INTEGER NOT NULL DEFAULT 100,
+      "createdById" TEXT,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS "ExpertEditorClearance" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "expertId" TEXT NOT NULL,
+      "editorId" TEXT NOT NULL,
+      "grantedBy" TEXT,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
   ];
 
   for (const sql of createStatements) {
@@ -1156,6 +1372,7 @@ async function main() {
     ["lockedAt", "DATETIME"],
     ["allowComments", "BOOLEAN NOT NULL DEFAULT true"],
     ["retractionReason", "TEXT"],
+    ["expertId", "TEXT"],
   ]);
 
   // 3. Indexes
@@ -1216,6 +1433,11 @@ async function main() {
     `CREATE INDEX IF NOT EXISTS "EditorialAssignment_status_dueDate_idx" ON "EditorialAssignment"("status", "dueDate")`,
     `CREATE INDEX IF NOT EXISTS "AuditLog_createdAt_idx" ON "AuditLog"("createdAt")`,
     `CREATE INDEX IF NOT EXISTS "AuditLog_entityType_entityId_idx" ON "AuditLog"("entityType", "entityId")`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "ExpertColumnist_slug_key" ON "ExpertColumnist"("slug")`,
+    `CREATE INDEX IF NOT EXISTS "ExpertColumnist_active_sortOrder_idx" ON "ExpertColumnist"("active", "sortOrder")`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "ExpertEditorClearance_expertId_editorId_key" ON "ExpertEditorClearance"("expertId", "editorId")`,
+    `CREATE INDEX IF NOT EXISTS "ExpertEditorClearance_editorId_idx" ON "ExpertEditorClearance"("editorId")`,
+    `CREATE INDEX IF NOT EXISTS "Article_expertId_status_publishedAt_idx" ON "Article"("expertId", "status", "publishedAt")`,
   ];
   for (const sql of indexes) {
     await client.execute(sql);
@@ -1397,9 +1619,9 @@ async function main() {
     console.log("✓ Default navigation menus seeded.");
   }
 
-  // 11. Seed Default Published Homepage Layout if empty
-  const layoutCountRes = await client.execute(`SELECT COUNT(*) AS c FROM "HomepageLayout" WHERE "status" = 'PUBLISHED'`);
-  if (Number(layoutCountRes.rows[0].c) === 0) {
+  // 11. Seed Default Published Homepage Layout if empty (or ensure EXPERT_COLUMN exists in default layout)
+  const layoutRows = await client.execute(`SELECT "id", "sectionsJson" FROM "HomepageLayout" WHERE "status" = 'PUBLISHED'`);
+  if (layoutRows.rows.length === 0) {
     await client.execute({
       sql: `
         INSERT INTO "HomepageLayout" (
@@ -1418,6 +1640,27 @@ async function main() {
       ],
     });
     console.log("✓ Default HomepageLayout seeded.");
+  } else {
+    const expertSec = DEFAULT_HOMEPAGE_SECTIONS.find((s) => s.type === "EXPERT_COLUMN");
+    for (const row of layoutRows.rows) {
+      let parsed = [];
+      try {
+        const raw = JSON.parse(String(row.sectionsJson || "[]"));
+        if (Array.isArray(raw)) parsed = raw;
+      } catch {}
+      if (expertSec && !parsed.some((s) => s && s.type === "EXPERT_COLUMN")) {
+        const specialIdx = parsed.findIndex((s) => s && s.type === "SPECIAL_SERIES_BANNER");
+        const heroIdx = parsed.findIndex((s) => s && s.type === "BROADSHEET_HERO");
+        const insertAt = specialIdx >= 0 ? specialIdx + 1 : heroIdx >= 0 ? heroIdx + 1 : 0;
+        const next = [...parsed];
+        next.splice(insertAt, 0, expertSec);
+        await client.execute({
+          sql: `UPDATE "HomepageLayout" SET "sectionsJson" = ?, "updatedAt" = ? WHERE "id" = ?`,
+          args: [JSON.stringify(next), nowIso, String(row.id)],
+        });
+        console.log(`✓ Added dedicated Kolom Pakar section to HomepageLayout (${row.id}).`);
+      }
+    }
   }
 
   // 12. Seed Default Ad Slots
@@ -1480,13 +1723,81 @@ async function main() {
     console.log(`✓ Seeded ${SEED_ARTICLES.length} articles into Turso.`);
   }
 
+  // 13b. Seed placeholder ExpertColumnists & Kolom Pakar articles if ExpertColumnist table is empty
+  const expertCountRes = await client.execute(`SELECT COUNT(*) AS c FROM "ExpertColumnist"`);
+  if (Number(expertCountRes.rows[0].c) === 0) {
+    for (const exp of SEED_EXPERTS) {
+      await client.execute({
+        sql: `
+          INSERT OR IGNORE INTO "ExpertColumnist" (
+            "id", "slug", "name", "title", "organization", "avatarUrl", "bio",
+            "active", "clearanceMode", "createdById", "createdAt", "updatedAt"
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+        `,
+        args: [
+          exp.id,
+          exp.slug,
+          exp.name,
+          exp.title,
+          exp.organization,
+          exp.avatarUrl,
+          exp.bio,
+          exp.clearanceMode,
+          masterId,
+          nowIso,
+          nowIso,
+        ],
+      });
+    }
+
+    for (const col of SEED_EXPERT_ARTICLES) {
+      const blocks = markdownToBlocks(col.content, col.id);
+      const catId = categoryNameToId.get(col.category) ?? null;
+      await client.execute({
+        sql: `
+          INSERT OR IGNORE INTO "Article" (
+            "id", "slug", "title", "summary", "content", "blocksJson",
+            "category", "categoryId", "format", "status", "isLead", "isBreaking",
+            "coverImage", "coverCaption", "coverCredit", "tagsJson",
+            "location", "readMinutes", "views", "authorId", "reviewedById", "expertId",
+            "publishedAt", "createdAt", "updatedAt"
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, '', '', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `,
+        args: [
+          col.id,
+          col.slug,
+          col.title,
+          col.summary,
+          col.content,
+          JSON.stringify(blocks),
+          col.category,
+          catId,
+          col.format,
+          col.status,
+          JSON.stringify(col.tags),
+          col.location,
+          col.readMinutes,
+          col.views,
+          masterId,
+          masterId,
+          col.expertId,
+          col.publishedAt,
+          col.publishedAt,
+          col.publishedAt,
+        ],
+      });
+    }
+    console.log(`✓ Seeded ${SEED_EXPERTS.length} placeholder experts & ${SEED_EXPERT_ARTICLES.length} Kolom Pakar articles.`);
+  }
+
   // 14. Backfill CategoryId, Tags, MediaAsset, and ArticleFts for all existing articles
   const allArticles = await client.execute(`
     SELECT a."id", a."title", a."summary", a."content", a."category", a."categoryId",
            a."tagsJson", a."location", a."coverImage", a."coverCaption", a."coverCredit",
-           a."status", u."name" AS authorName
+           a."status", COALESCE(e."name", u."name") AS authorName
     FROM "Article" a
     LEFT JOIN "EditorAccount" u ON u."id" = a."authorId"
+    LEFT JOIN "ExpertColumnist" e ON e."id" = a."expertId"
   `);
 
   for (const row of allArticles.rows) {

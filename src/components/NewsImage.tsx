@@ -15,21 +15,22 @@ export function NewsImage({
   sizes = "(max-width: 768px) 100vw, 50vw",
   className = "media-img",
 }: NewsImageProps) {
+  const safeSrc = src?.trim() || "/api/media/placeholders/jakarta-transit.jpg";
   const isInline =
-    src.startsWith("data:") ||
-    src.startsWith("blob:") ||
-    src.startsWith("/api/media/");
+    safeSrc.startsWith("data:") ||
+    safeSrc.startsWith("blob:") ||
+    safeSrc.startsWith("/api/media/");
 
   if (isInline) {
     return (
       // eslint-disable-next-line @next/next/no-img-element
-      <img src={src} alt={alt} className={className} />
+      <img src={safeSrc} alt={alt} className={className} />
     );
   }
 
   return (
     <Image
-      src={src}
+      src={safeSrc}
       alt={alt}
       fill
       preload={priority}

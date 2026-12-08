@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { Article } from "@/lib/news-types";
-import { formatShortDateWib, formatTimeWib } from "@/lib/format";
+import { formatShortDateWib, formatTimeWib, getInitials } from "@/lib/format";
 import { NewsImage } from "./NewsImage";
 
 export function ArticleFeedGrid({
@@ -28,8 +28,14 @@ export function ArticleFeedGrid({
               className="editorial-link story-link feature-item"
             >
               <div className="media-frame">
-                <span className="glass-media-badge">{article.category}</span>
-                <NewsImage src={article.coverImage} alt={article.coverCaption || article.title} sizes="(max-width:768px) 100vw, 31vw" />
+                <span className="glass-media-badge">
+                  {article.expert ? "Kolom Pakar" : article.category}
+                </span>
+                <NewsImage
+                  src={article.coverImage || article.expert?.avatarUrl || ""}
+                  alt={article.coverCaption || article.title}
+                  sizes="(max-width:768px) 100vw, 31vw"
+                />
               </div>
               <div className="meta-line">
                 <span>{article.location}</span>
@@ -55,7 +61,9 @@ export function ArticleFeedGrid({
           >
             <div className="index-copy">
               <div className="meta-line">
-                <span className="desk-tag">{article.category}</span>
+                <span className="desk-tag">
+                  {article.expert ? `Kolom · ${article.expert.name}` : article.category}
+                </span>
                 <span className="meta-dot">·</span>
                 <span>{article.location}</span>
                 <span className="meta-dot">·</span>
@@ -64,9 +72,22 @@ export function ArticleFeedGrid({
               <h2 className="headline-row">{article.title}</h2>
               <p className="card-summary card-summary-clamp">{article.summary}</p>
             </div>
-            <div className="index-thumb">
-              <NewsImage src={article.coverImage} alt={article.coverCaption || article.title} sizes="156px" />
-            </div>
+            {article.expert && !article.coverImage ? (
+              <div className="index-thumb index-thumb-expert">
+                <span className="kolom-avatar kolom-avatar-index" aria-hidden="true">
+                  {article.expert.avatarUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={article.expert.avatarUrl} alt={article.expert.name} loading="lazy" />
+                  ) : (
+                    <span>{getInitials(article.expert.name)}</span>
+                  )}
+                </span>
+              </div>
+            ) : (
+              <div className="index-thumb">
+                <NewsImage src={article.coverImage} alt={article.coverCaption || article.title} sizes="156px" />
+              </div>
+            )}
           </Link>
         </article>
       ))}

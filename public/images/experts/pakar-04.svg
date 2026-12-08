@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240" role="img" aria-label="Potret Dr. Ir. Dimas Prakoso">
+  <defs>
+    <linearGradient id="bg4" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#e6eaef"/>
+      <stop offset="100%" stop-color="#cfd7e1"/>
+    </linearGradient>
+  </defs>
+  <rect width="240" height="240" fill="url(#bg4)"/>
+  <circle cx="120" cy="252" r="96" fill="#243a54"/>
+  <path d="M100 166 L120 194 L140 166 Z" fill="#e5ebf2"/>
+  <rect x="107" y="138" width="26" height="32" rx="12" fill="#d7ac8a"/>
+  <ellipse cx="120" cy="103" rx="37" ry="44" fill="#e1b897"/>
+  <path d="M83 94 C83 54, 157 54, 157 94 C150 72, 134 68, 120 70 C106 72, 90 72, 83 94 Z" fill="#2b2e34"/>
+  <circle cx="104" cy="103" r="2.6" fill="#24272d"/>
+  <circle cx="136" cy="103" r="2.6" fill="#24272d"/>
+  <path d="M108 124 Q120 132 132 124" fill="none" stroke="#99674e" stroke-width="2.6" stroke-linecap="round"/>
+</svg>

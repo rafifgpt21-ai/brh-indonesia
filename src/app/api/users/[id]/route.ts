@@ -7,7 +7,7 @@ import {
   type EditorRole,
 } from "@/lib/news-types";
 import { hashPassword, validatePasswordStrength } from "@/lib/password";
-import { canManageTargetAccount, ROLE_RANK } from "@/lib/permissions";
+import { canManageTargetAccount, getPermissions, ROLE_RANK } from "@/lib/permissions";
 import { getPrisma } from "@/lib/prisma";
 import { serializeAccount } from "@/lib/serializers";
 
@@ -55,6 +55,8 @@ const updateUserSchema = z.object({
       canSetPlacement: z.boolean().optional(),
       canDeleteArticle: z.boolean().optional(),
       canAssignAuthor: z.boolean().optional(),
+      canWriteExpertColumn: z.boolean().optional(),
+      canManageExperts: z.boolean().optional(),
       canUploadMedia: z.boolean().optional(),
       canManageRubrics: z.boolean().optional(),
       canManageHomepage: z.boolean().optional(),
@@ -69,6 +71,7 @@ const updateUserSchema = z.object({
     .nullable()
     .optional(),
   allowedCategories: z.array(z.string().trim().min(1).max(80)).optional(),
+  clearedExpertIds: z.array(z.string().trim().min(1)).optional(),
   revokeSessions: z.boolean().optional(),
 });
 
@@ -231,17 +234,53 @@ export async function PATCH(
   }
 
   const now = new Date();
-  const updated = await prisma.editorAccount.update({
-    where: { id: target.id },
-    data: updatePayload,
-    include: {
-      _count: {
-        select: {
-          authoredArticles: true,
-          sessions: { where: { expiresAt: { gt: now } } },
+  const actorPerms = getPermissions(session.account);
+  let validExpertIds: string[] | undefined;
+  if (data.clearedExpertIds !== undefined && actorPerms.canManageExperts) {
+    if (nextRole === "SUPER_ADMIN") {
+      validExpertIds = [];
+    } else {
+      const uniq = Array.from(new Set(data.clearedExpertIds));
+      validExpertIds =
+        uniq.length > 0
+          ? (
+              await prisma.expertColumnist.findMany({
+                where: { id: { in: uniq } },
+                select: { id: true },
+              })
+            ).map((e) => e.id)
+          : [];
+    }
+  }
+
+  const updated = await prisma.$transaction(async (tx) => {
+    if (validExpertIds !== undefined) {
+      await tx.expertEditorClearance.deleteMany({ where: { editorId: target.id } });
+      for (const expertId of validExpertIds) {
+        await tx.expertEditorClearance
+          .create({
+            data: {
+              expertId,
+              editorId: target.id,
+              grantedBy: session.account.id,
+            },
+          })
+          .catch(() => {});
+      }
+    }
+    return tx.editorAccount.update({
+      where: { id: target.id },
+      data: updatePayload,
+      include: {
+        expertClearances: { select: { expertId: true } },
+        _count: {
+          select: {
+            authoredArticles: true,
+            sessions: { where: { expiresAt: { gt: now } } },
+          },
         },
       },
-    },
+    });
   });
 
   if (shouldRevokeSessions && !isSelf) {

@@ -283,10 +283,12 @@ export function ArticleDetailView({
   const categorySlug = article.categorySlug || slugify(article.category);
   const pinnedLive = liveItems.filter((e) => e.isPinned);
   const features = settings?.features;
+  const expert = article.expert ?? null;
 
   const formatLabel = article.format !== "STANDARD" ? FORMAT_LABELS[article.format] : "";
   const showFormatTag = Boolean(
-    formatLabel &&
+    !expert &&
+      formatLabel &&
       formatLabel.trim().toLowerCase() !== article.category.trim().toLowerCase(),
   );
   const hasTakeaways = Boolean(article.keyTakeaways && article.keyTakeaways.length > 0);
@@ -372,9 +374,23 @@ export function ArticleDetailView({
                   <span className="meta-dot" aria-hidden="true">·</span>
                 </>
               )}
-              <Link href={`/rubrik/${categorySlug}`} className="desk-tag">
-                {article.category}
-              </Link>
+              {expert ? (
+                <>
+                  <Link href="/kolom" className="desk-tag">
+                    Kolom Pakar
+                  </Link>
+                  {article.category.trim().toLowerCase() !== "opini" && (
+                    <>
+                      <span className="meta-dot" aria-hidden="true">·</span>
+                      <Link href={`/rubrik/${categorySlug}`}>{article.category}</Link>
+                    </>
+                  )}
+                </>
+              ) : (
+                <Link href={`/rubrik/${categorySlug}`} className="desk-tag">
+                  {article.category}
+                </Link>
+              )}
               {showFormatTag && (
                 <>
                   <span className="meta-dot" aria-hidden="true">·</span>
@@ -406,43 +422,76 @@ export function ArticleDetailView({
 
             <div className="article-byline-bar">
               <div className="meta-line" style={{ gap: 10, flexWrap: "wrap" }}>
-                {article.author?.avatarUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={article.author.avatarUrl} alt={article.author.name} className="avatar-img-xs" />
-                ) : (
-                  <span className="avatar-badge" aria-hidden="true">
-                    {getInitials(article.author?.name ?? "BRH")}
-                  </span>
-                )}
-                {article.author?.username ? (
-                  <Link
-                    href={`/penulis/${article.author.username}`}
-                    style={{ color: "var(--text-primary)", fontWeight: 600 }}
-                  >
-                    {article.author.name}
-                  </Link>
-                ) : (
-                  <strong style={{ color: "var(--text-primary)", fontWeight: 600 }}>
-                    {article.author?.name ?? "Redaksi BRH"}
-                  </strong>
-                )}
-                {article.coAuthors &&
-                  article.coAuthors.map((ca) =>
-                    ca.account ? (
-                      <span key={ca.id} style={{ fontSize: 12 }}>
-                        · {COAUTHOR_LABELS[ca.role] ?? ca.role}:{" "}
-                        {ca.account.username ? (
-                          <Link href={`/penulis/${ca.account.username}`}>{ca.account.name}</Link>
-                        ) : (
-                          ca.account.name
-                        )}
-                      </span>
-                    ) : null,
-                  )}
-                {article.reviewedBy && article.reviewedBy.id !== article.author?.id && (
+                {expert ? (
                   <>
-                    <span className="meta-dot" aria-hidden="true">·</span>
-                    <span>Editor: {article.reviewedBy.name}</span>
+                    {expert.avatarUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={expert.avatarUrl} alt={expert.name} className="avatar-img-xs" />
+                    ) : (
+                      <span className="avatar-badge" aria-hidden="true">
+                        {getInitials(expert.name)}
+                      </span>
+                    )}
+                    <Link
+                      href={`/kolom/${expert.slug}`}
+                      style={{ color: "var(--text-primary)", fontWeight: 600 }}
+                    >
+                      {expert.name}
+                    </Link>
+                    {expert.title && (
+                      <>
+                        <span className="meta-dot" aria-hidden="true">·</span>
+                        <span>{expert.title}</span>
+                      </>
+                    )}
+                    {(article.reviewedBy?.name || article.author?.name) && (
+                      <>
+                        <span className="meta-dot" aria-hidden="true">·</span>
+                        <span>Editor: {article.reviewedBy?.name ?? article.author?.name}</span>
+                      </>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {article.author?.avatarUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={article.author.avatarUrl} alt={article.author.name} className="avatar-img-xs" />
+                    ) : (
+                      <span className="avatar-badge" aria-hidden="true">
+                        {getInitials(article.author?.name ?? "BRH")}
+                      </span>
+                    )}
+                    {article.author?.username ? (
+                      <Link
+                        href={`/penulis/${article.author.username}`}
+                        style={{ color: "var(--text-primary)", fontWeight: 600 }}
+                      >
+                        {article.author.name}
+                      </Link>
+                    ) : (
+                      <strong style={{ color: "var(--text-primary)", fontWeight: 600 }}>
+                        {article.author?.name ?? "Redaksi BRH"}
+                      </strong>
+                    )}
+                    {article.coAuthors &&
+                      article.coAuthors.map((ca) =>
+                        ca.account ? (
+                          <span key={ca.id} style={{ fontSize: 12 }}>
+                            · {COAUTHOR_LABELS[ca.role] ?? ca.role}:{" "}
+                            {ca.account.username ? (
+                              <Link href={`/penulis/${ca.account.username}`}>{ca.account.name}</Link>
+                            ) : (
+                              ca.account.name
+                            )}
+                          </span>
+                        ) : null,
+                      )}
+                    {article.reviewedBy && article.reviewedBy.id !== article.author?.id && (
+                      <>
+                        <span className="meta-dot" aria-hidden="true">·</span>
+                        <span>Editor: {article.reviewedBy.name}</span>
+                      </>
+                    )}
                   </>
                 )}
                 <span className="meta-dot" aria-hidden="true">·</span>
@@ -470,22 +519,24 @@ export function ArticleDetailView({
 
             {article.status !== "RETRACTED" && (
               <>
-                <figure className="article-figure">
-                  <div className="media-frame media-frame-wide">
-                    <NewsImage
-                      src={article.coverImage}
-                      alt={article.coverCaption || article.title}
-                      priority
-                      sizes="(max-width: 1024px) 100vw, 820px"
-                    />
-                  </div>
-                  {(article.coverCaption || article.coverCredit) && (
-                    <figcaption className="article-figcaption">
-                      <span>{article.coverCaption}</span>
-                      <span>{article.coverCredit}</span>
-                    </figcaption>
-                  )}
-                </figure>
+                {Boolean(article.coverImage) && (
+                  <figure className="article-figure">
+                    <div className="media-frame media-frame-wide">
+                      <NewsImage
+                        src={article.coverImage}
+                        alt={article.coverCaption || article.title}
+                        priority
+                        sizes="(max-width: 1024px) 100vw, 820px"
+                      />
+                    </div>
+                    {(article.coverCaption || article.coverCredit) && (
+                      <figcaption className="article-figcaption">
+                        <span>{article.coverCaption}</span>
+                        <span>{article.coverCredit}</span>
+                      </figcaption>
+                    )}
+                  </figure>
+                )}
 
               {/* Dewan Pers Corrections / Right of Reply Transparency Box */}
               {article.corrections && article.corrections.length > 0 && (
@@ -584,13 +635,41 @@ export function ArticleDetailView({
                 </section>
               )}
 
-              <ArticleContent
-                content={article.content}
-                blocks={article.blocks}
-                scale={textScale}
-                articleTitle={article.title}
-                inArticleAd={ads.IN_ARTICLE ?? null}
-              />
+              {expert ? (
+                <div className="expert-article-flow">
+                  <figure className="expert-lead-portrait">
+                    <Link href={`/kolom/${expert.slug}`} className="expert-lead-link">
+                      <span className="expert-lead-avatar">
+                        {expert.avatarUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={expert.avatarUrl} alt={expert.name} />
+                        ) : (
+                          <span className="expert-lead-initials">{getInitials(expert.name)}</span>
+                        )}
+                      </span>
+                      <figcaption className="expert-lead-caption">
+                        <strong>{expert.name}</strong>
+                        {expert.title && <span>{expert.title}</span>}
+                      </figcaption>
+                    </Link>
+                  </figure>
+                  <ArticleContent
+                    content={article.content}
+                    blocks={article.blocks}
+                    scale={textScale}
+                    articleTitle={article.title}
+                    inArticleAd={ads.IN_ARTICLE ?? null}
+                  />
+                </div>
+              ) : (
+                <ArticleContent
+                  content={article.content}
+                  blocks={article.blocks}
+                  scale={textScale}
+                  articleTitle={article.title}
+                  inArticleAd={ads.IN_ARTICLE ?? null}
+                />
+              )}
 
               {article.aiDisclosure && (
                 <div className="ai-disclosure-note">
@@ -612,7 +691,48 @@ export function ArticleDetailView({
             </>
           )}
 
-          {article.author && (
+          {expert ? (
+            <div className="author-bio-card">
+              <Link href={`/kolom/${expert.slug}`} style={{ flexShrink: 0 }}>
+                {expert.avatarUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={expert.avatarUrl}
+                    alt={expert.name}
+                    className="avatar-img-sm"
+                    style={{ width: 52, height: 52 }}
+                  />
+                ) : (
+                  <span className="avatar-badge" style={{ width: 52, height: 52, fontSize: 16 }}>
+                    {getInitials(expert.name)}
+                  </span>
+                )}
+              </Link>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+                  <Link href={`/kolom/${expert.slug}`} style={{ fontWeight: 600, fontSize: 15 }}>
+                    {expert.name}
+                  </Link>
+                  <Link
+                    href={`/kolom/${expert.slug}`}
+                    style={{ fontSize: 12, fontWeight: 600, color: "var(--accent-text)" }}
+                  >
+                    Semua kolom →
+                  </Link>
+                </div>
+                {(expert.title || expert.organization || expert.expertise) && (
+                  <div className="field-hint" style={{ marginBottom: 4 }}>
+                    {[expert.title, expert.organization, expert.expertise].filter(Boolean).join(" · ")}
+                  </div>
+                )}
+                {expert.bio && (
+                  <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)", lineHeight: "20px" }}>
+                    {expert.bio}
+                  </p>
+                )}
+              </div>
+            </div>
+          ) : article.author ? (
             <div className="author-bio-card">
               {article.author.avatarUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
@@ -647,7 +767,7 @@ export function ArticleDetailView({
                 )}
               </div>
             </div>
-          )}
+          ) : null}
 
           {article.tags.length > 0 && (
             <div className="article-tags" aria-label="Topik terkait">
@@ -737,9 +857,11 @@ export function ArticleDetailView({
                 <article key={item.id} className="related-cell">
                   <Link href={`/berita/${item.slug}`} className="editorial-link story-link feature-item">
                     <div className="media-frame">
-                      <span className="glass-media-badge">{item.category}</span>
+                      <span className="glass-media-badge">
+                        {item.expert ? "Kolom Pakar" : item.category}
+                      </span>
                       <NewsImage
-                        src={item.coverImage}
+                        src={item.coverImage || item.expert?.avatarUrl || ""}
                         alt={item.coverCaption || item.title}
                         sizes="(max-width: 768px) 100vw, 31vw"
                       />
