@@ -27,14 +27,17 @@ import {
   IconVolume,
 } from "@/components/Icons";
 import { StudioImage } from "./StudioImage";
+import { StudioArticleBodySkeleton } from "./StudioSkeletons";
+import { TactileSelect } from "@/components/TactileSelect";
 
 const RichTextBlockEditor = dynamic(
   () => import("./RichTextBlockEditor").then((m) => m.RichTextBlockEditor),
   {
     ssr: false,
     loading: () => (
-      <div style={{ padding: "18px 28px", fontSize: 13, color: "var(--st-text-muted)" }}>
-        Memuat editor teks...
+      <div style={{ padding: "14px 28px", display: "grid", gap: 12 }} aria-busy="true" aria-label="Memuat editor teks">
+        <div className="rdx-skel" style={{ width: "100%", height: 34, borderRadius: 8 }} />
+        <StudioArticleBodySkeleton />
       </div>
     ),
   },
@@ -812,15 +815,22 @@ export const ArticleBlockCard = memo(function ArticleBlockCard({
                   placeholder="Judul grafik/tabel data..."
                 />
                 <div style={{ display: "flex", gap: 6 }}>
-                  <select
-                    className="rdx-select"
+                  <TactileSelect
                     disabled={!editable}
+                    ariaLabel="Tipe tampilan data"
+                    searchPlaceholder="Cari tampilan..."
+                    style={{ flex: 1 }}
                     value={block.chartType ?? "bar"}
-                    onChange={(e) => onUpdate(block.id, { chartType: e.target.value as "bar" | "line" | "table" })}
-                  >
-                    <option value="bar">Grafik Batang</option>
-                    <option value="table">Tabel Rapi</option>
-                  </select>
+                    onChange={(val) =>
+                      onUpdate(block.id, {
+                        chartType: val as "bar" | "line" | "table",
+                      })
+                    }
+                    options={[
+                      { value: "bar", label: "Grafik Batang" },
+                      { value: "table", label: "Tabel Rapi" },
+                    ]}
+                  />
                   <input
                     className="rdx-input"
                     style={{ width: 84 }}
@@ -1060,10 +1070,11 @@ export const ArticleBlockCard = memo(function ArticleBlockCard({
                   <label htmlFor={`wa-pick-${block.id}`} className="rdx-label">
                     Kontak Redaksi
                   </label>
-                  <select
+                  <TactileSelect
                     id={`wa-pick-${block.id}`}
-                    className="rdx-select"
                     disabled={!editable}
+                    ariaLabel="Kontak Redaksi"
+                    searchPlaceholder="Cari kontak redaksi..."
                     value={
                       contacts.some((c) => c.phone === block.content)
                         ? block.content
@@ -1071,23 +1082,22 @@ export const ArticleBlockCard = memo(function ArticleBlockCard({
                           ? "__custom__"
                           : ""
                     }
-                    onChange={(e) => {
-                      const val = e.target.value;
+                    onChange={(val) => {
                       if (val === "__custom__") {
                         onUpdate(block.id, { content: "62" });
                       } else {
                         onUpdate(block.id, { content: val });
                       }
                     }}
-                  >
-                    <option value="">Pilih kontak tim...</option>
-                    {contacts.map((c) => (
-                      <option key={c.id} value={c.phone}>
-                        {c.name} ({c.phone})
-                      </option>
-                    ))}
-                    <option value="__custom__">Masukkan nomor manual...</option>
-                  </select>
+                    options={[
+                      { value: "", label: "Pilih kontak tim..." },
+                      ...contacts.map((c) => ({
+                        value: c.phone,
+                        label: `${c.name} (${c.phone})`,
+                      })),
+                      { value: "__custom__", label: "Masukkan nomor manual..." },
+                    ]}
+                  />
                 </div>
 
                 <div className="rdx-field">

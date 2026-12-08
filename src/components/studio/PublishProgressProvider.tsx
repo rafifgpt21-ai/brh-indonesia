@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import Link from "next/link";
+import { SmartLink as Link } from "@/components/SmartLink";
 import type { Article } from "@/lib/news-types";
 import {
   IconAlertCircle,

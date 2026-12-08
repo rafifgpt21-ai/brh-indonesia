@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
+import { SmartLink as Link } from "@/components/SmartLink";
 import type {
   Article,
   CategoryItem,
@@ -23,6 +23,9 @@ import {
 import { MediaPickerModal } from "./MediaLibraryView";
 import { usePublishProgress } from "./PublishProgressProvider";
 import { SegmentedControl, StudioSheet, TactileSwitch } from "./StudioPrimitives";
+import { StudioListSkeleton } from "./StudioSkeletons";
+import { fetchStudioCached, getStudioCache, invalidateStudioCache } from "./studioDataCache";
+import { TactileSelect } from "@/components/TactileSelect";
 
 interface LocationPresetItem {
   id: string;
@@ -76,7 +79,10 @@ export function RubricsTopicsView({
   const [moveToCatId, setMoveToCatId] = useState("");
 
   // ---- Topik/Tag Sheet state ----
-  const [tags, setTags] = useState<TagItem[]>([]);
+  const [tags, setTags] = useState<TagItem[]>(
+    () => getStudioCache<TagItem[]>("rubrics:tags")?.data ?? [],
+  );
+  const [loadingTags, setLoadingTags] = useState(false);
   const [tagSheetOpen, setTagSheetOpen] = useState(false);
   const [mergeSheetOpen, setMergeSheetOpen] = useState(false);
   const [tagName, setTagName] = useState("");
@@ -86,7 +92,10 @@ export function RubricsTopicsView({
   const [mergeIntoId, setMergeIntoId] = useState("");
 
   // ---- Liputan Khusus Sheet state ----
-  const [seriesList, setSeriesList] = useState<SpecialSeriesItem[]>([]);
+  const [seriesList, setSeriesList] = useState<SpecialSeriesItem[]>(
+    () => getStudioCache<SpecialSeriesItem[]>("rubrics:series")?.data ?? [],
+  );
+  const [loadingSeries, setLoadingSeries] = useState(false);
   const [seriesSheetOpen, setSeriesSheetOpen] = useState(false);
   const [editingSeriesId, setEditingSeriesId] = useState<string | null>(null);
   const [seriesTitle, setSeriesTitle] = useState("");
@@ -103,7 +112,10 @@ export function RubricsTopicsView({
   const [pickerOpen, setPickerOpen] = useState(false);
 
   // ---- Daftar Kota state ----
-  const [locations, setLocations] = useState<LocationPresetItem[]>([]);
+  const [locations, setLocations] = useState<LocationPresetItem[]>(
+    () => getStudioCache<LocationPresetItem[]>("rubrics:locations")?.data ?? [],
+  );
+  const [loadingLocations, setLoadingLocations] = useState(false);
   const [locName, setLocName] = useState("");
   const [locProvince, setLocProvince] = useState("");
 
@@ -115,32 +127,92 @@ export function RubricsTopicsView({
     }
   }, [onCategoriesChange]);
 
-  const loadTags = useCallback(async () => {
-    const res = await fetch("/api/tags");
-    const data = (await res.json()) as { ok?: boolean; tags?: TagItem[] };
-    if (data.ok && Array.isArray(data.tags)) setTags(data.tags);
+  const loadTags = useCallback(async (force = false) => {
+    const cached = !force ? getStudioCache<TagItem[]>("rubrics:tags") : null;
+    if (cached) {
+      setTags(cached.data);
+      setLoadingTags(false);
+      if (cached.fresh) return;
+    } else {
+      setLoadingTags(true);
+    }
+    try {
+      const list = await fetchStudioCached<TagItem[]>(
+        "rubrics:tags",
+        async () => {
+          const res = await fetch("/api/tags");
+          const data = (await res.json()) as { ok?: boolean; tags?: TagItem[] };
+          return data.ok && Array.isArray(data.tags) ? data.tags : [];
+        },
+        { force },
+      );
+      setTags(list);
+    } finally {
+      setLoadingTags(false);
+    }
   }, []);
 
-  const loadSeries = useCallback(async () => {
-    const res = await fetch("/api/series");
-    const data = (await res.json()) as { ok?: boolean; series?: SpecialSeriesItem[] };
-    if (data.ok && Array.isArray(data.series)) setSeriesList(data.series);
+  const loadSeries = useCallback(async (force = false) => {
+    const cached = !force ? getStudioCache<SpecialSeriesItem[]>("rubrics:series") : null;
+    if (cached) {
+      setSeriesList(cached.data);
+      setLoadingSeries(false);
+      if (cached.fresh) return;
+    } else {
+      setLoadingSeries(true);
+    }
+    try {
+      const list = await fetchStudioCached<SpecialSeriesItem[]>(
+        "rubrics:series",
+        async () => {
+          const res = await fetch("/api/series");
+          const data = (await res.json()) as { ok?: boolean; series?: SpecialSeriesItem[] };
+          return data.ok && Array.isArray(data.series) ? data.series : [];
+        },
+        { force },
+      );
+      setSeriesList(list);
+    } finally {
+      setLoadingSeries(false);
+    }
   }, []);
 
-  const loadLocations = useCallback(async () => {
-    const res = await fetch("/api/locations");
-    const data = (await res.json()) as { ok?: boolean; locations?: LocationPresetItem[] };
-    if (data.ok && Array.isArray(data.locations)) setLocations(data.locations);
+  const loadLocations = useCallback(async (force = false) => {
+    const cached = !force ? getStudioCache<LocationPresetItem[]>("rubrics:locations") : null;
+    if (cached) {
+      setLocations(cached.data);
+      setLoadingLocations(false);
+      if (cached.fresh) return;
+    } else {
+      setLoadingLocations(true);
+    }
+    try {
+      const list = await fetchStudioCached<LocationPresetItem[]>(
+        "rubrics:locations",
+        async () => {
+          const res = await fetch("/api/locations");
+          const data = (await res.json()) as { ok?: boolean; locations?: LocationPresetItem[] };
+          return data.ok && Array.isArray(data.locations) ? data.locations : [];
+        },
+        { force },
+      );
+      setLocations(list);
+    } finally {
+      setLoadingLocations(false);
+    }
   }, []);
 
+  const effectiveTab = onlyLocations ? "locations" : tab;
+
+  // Fetch ONLY the active tab's dataset (zero wasted API calls on Rubrik tab!)
   useEffect(() => {
     const id = window.setTimeout(() => {
-      void loadTags();
-      void loadSeries();
-      void loadLocations();
+      if (effectiveTab === "tags") void loadTags();
+      else if (effectiveTab === "series") void loadSeries();
+      else if (effectiveTab === "locations") void loadLocations();
     }, 0);
     return () => window.clearTimeout(id);
-  }, [loadTags, loadSeries, loadLocations]);
+  }, [effectiveTab, loadTags, loadSeries, loadLocations]);
 
   const openNewCat = () => {
     setEditingCatId(null);
@@ -268,7 +340,8 @@ export function RubricsTopicsView({
       setTagDesc("");
       setTagTrending(false);
       setTagSheetOpen(false);
-      await loadTags();
+      invalidateStudioCache("rubrics:tags");
+      await loadTags(true);
       notify({ tone: "success", message: "Topik baru dibuat" });
     } finally {
       setBusy(false);
@@ -281,7 +354,8 @@ export function RubricsTopicsView({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: tag.id, isTrending: !tag.isTrending }),
     });
-    await loadTags();
+    invalidateStudioCache("rubrics:tags");
+      await loadTags(true);
   };
 
   const handleMergeTags = async (e?: React.FormEvent) => {
@@ -303,7 +377,8 @@ export function RubricsTopicsView({
       setMergeFromId("");
       setMergeIntoId("");
       setMergeSheetOpen(false);
-      await loadTags();
+      invalidateStudioCache("rubrics:tags");
+      await loadTags(true);
       notify({ tone: "success", message: "Topik digabungkan & dialihkan (301)" });
     } finally {
       setBusy(false);
@@ -312,7 +387,8 @@ export function RubricsTopicsView({
 
   const handleDeleteTag = async (id: string) => {
     await fetch(`/api/tags?id=${encodeURIComponent(id)}`, { method: "DELETE" });
-    await loadTags();
+    invalidateStudioCache("rubrics:tags");
+      await loadTags(true);
     notify({ tone: "neutral", message: "Topik dihapus" });
   };
 
@@ -375,7 +451,8 @@ export function RubricsTopicsView({
         setErrMsg(data.error ?? "Gagal menyimpan liputan khusus.");
         return;
       }
-      await loadSeries();
+      invalidateStudioCache("rubrics:series");
+      await loadSeries(true);
       setSeriesSheetOpen(false);
       notify({ tone: "success", message: "Liputan khusus disimpan" });
     } finally {
@@ -385,7 +462,8 @@ export function RubricsTopicsView({
 
   const handleDeleteSeries = async (id: string) => {
     await fetch(`/api/series?id=${encodeURIComponent(id)}`, { method: "DELETE" });
-    await loadSeries();
+    invalidateStudioCache("rubrics:series");
+      await loadSeries(true);
     notify({ tone: "neutral", message: "Liputan khusus dihapus" });
   };
 
@@ -402,7 +480,8 @@ export function RubricsTopicsView({
       if (res.ok) {
         setLocName("");
         setLocProvince("");
-        await loadLocations();
+        invalidateStudioCache("rubrics:locations");
+      await loadLocations(true);
         notify({ tone: "success", message: "Kota ditambahkan" });
       }
     } finally {
@@ -412,11 +491,11 @@ export function RubricsTopicsView({
 
   const handleDeleteLocation = async (id: string) => {
     await fetch(`/api/locations?id=${encodeURIComponent(id)}`, { method: "DELETE" });
-    await loadLocations();
+    invalidateStudioCache("rubrics:locations");
+      await loadLocations(true);
   };
 
   const publishedArticles = articles.filter((a) => !a.deletedAt && a.status === "PUBLISHED");
-  const effectiveTab = onlyLocations ? "locations" : tab;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
@@ -586,6 +665,9 @@ export function RubricsTopicsView({
 
         {/* TAB 2: FULL-WIDTH CLEAN TOPIK LIST */}
         {effectiveTab === "tags" && (
+          loadingTags && tags.length === 0 ? (
+            <StudioListSkeleton rows={4} />
+          ) : (
           <div className="rdx-col-surface">
             {tags.length === 0 ? (
               <div className="rdx-col-empty">
@@ -636,10 +718,14 @@ export function RubricsTopicsView({
               ))
             )}
           </div>
+          )
         )}
 
         {/* TAB 3: FULL-WIDTH LIPUTAN KHUSUS */}
         {effectiveTab === "series" && (
+          loadingSeries && seriesList.length === 0 ? (
+            <StudioListSkeleton rows={4} />
+          ) : (
           <div className="rdx-col-surface">
             {seriesList.length === 0 ? (
               <div className="rdx-col-empty">
@@ -697,6 +783,7 @@ export function RubricsTopicsView({
               ))
             )}
           </div>
+          )
         )}
 
         {/* TAB 4: SLEEK INLINE DAFTAR KOTA */}
@@ -727,6 +814,9 @@ export function RubricsTopicsView({
               </button>
             </form>
 
+            {loadingLocations && locations.length === 0 ? (
+              <StudioListSkeleton rows={3} compact />
+            ) : (
             <div className="rdx-city-grid">
               {locations.map((loc) => (
                 <span key={loc.id} className="rdx-city-pill">
@@ -749,6 +839,7 @@ export function RubricsTopicsView({
                 </span>
               ))}
             </div>
+            )}
           </div>
         )}
       </div>
@@ -835,32 +926,34 @@ export function RubricsTopicsView({
         <div className="rdx-os-grid-2">
           <div className="rdx-field">
             <label className="rdx-label">Tampilan Halaman</label>
-            <select
-              className="rdx-select"
+            <TactileSelect
               value={catLayout}
-              onChange={(e) => setCatLayout(e.target.value as CategoryItem["layoutMode"])}
-            >
-              <option value="BROADSHEET">Surat Kabar</option>
-              <option value="LIST">Kronologis</option>
-              <option value="GALLERY">Galeri Visual</option>
-            </select>
+              ariaLabel="Tampilan Halaman"
+              searchPlaceholder="Cari tampilan..."
+              onChange={(val) =>
+                setCatLayout(val as CategoryItem["layoutMode"])
+              }
+              options={[
+                { value: "BROADSHEET", label: "Surat Kabar" },
+                { value: "LIST", label: "Kronologis" },
+                { value: "GALLERY", label: "Galeri Visual" },
+              ]}
+            />
           </div>
           <div className="rdx-field">
             <label className="rdx-label">Penanggung Jawab</label>
-            <select
-              className="rdx-select"
+            <TactileSelect
               value={catLeadId}
-              onChange={(e) => setCatLeadId(e.target.value)}
-            >
-              <option value="">Belum ditetapkan</option>
-              {users
-                .filter((u) => u.active)
-                .map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.name}
-                  </option>
-                ))}
-            </select>
+              ariaLabel="Penanggung Jawab"
+              searchPlaceholder="Cari anggota tim..."
+              onChange={(val) => setCatLeadId(val)}
+              options={[
+                { value: "", label: "Belum ditetapkan" },
+                ...users
+                  .filter((u) => u.active)
+                  .map((u) => ({ value: u.id, label: u.name })),
+              ]}
+            />
           </div>
         </div>
         <TactileSwitch
@@ -949,27 +1042,37 @@ export function RubricsTopicsView({
         {errMsg && <div className="rdx-banner" data-tone="danger">{errMsg}</div>}
         <div className="rdx-field">
           <label className="rdx-label">Topik Lama (akan dihapus)</label>
-          <select className="rdx-select" value={mergeFromId} onChange={(e) => setMergeFromId(e.target.value)}>
-            <option value="">Pilih topik lama...</option>
-            {tags.map((t) => (
-              <option key={t.id} value={t.id}>
-                #{t.name} ({t.articleCount ?? 0} berita)
-              </option>
-            ))}
-          </select>
+          <TactileSelect
+            value={mergeFromId}
+            ariaLabel="Topik Lama"
+            searchPlaceholder="Cari topik lama..."
+            onChange={(val) => setMergeFromId(val)}
+            options={[
+              { value: "", label: "Pilih topik lama..." },
+              ...tags.map((t) => ({
+                value: t.id,
+                label: `#${t.name} (${t.articleCount ?? 0} berita)`,
+              })),
+            ]}
+          />
         </div>
         <div className="rdx-field">
           <label className="rdx-label">Gabungkan ke Topik Utama</label>
-          <select className="rdx-select" value={mergeIntoId} onChange={(e) => setMergeIntoId(e.target.value)}>
-            <option value="">Pilih topik tujuan...</option>
-            {tags
-              .filter((t) => t.id !== mergeFromId)
-              .map((t) => (
-                <option key={t.id} value={t.id}>
-                  #{t.name}
-                </option>
-              ))}
-          </select>
+          <TactileSelect
+            value={mergeIntoId}
+            ariaLabel="Gabungkan ke Topik Utama"
+            searchPlaceholder="Cari topik tujuan..."
+            onChange={(val) => setMergeIntoId(val)}
+            options={[
+              { value: "", label: "Pilih topik tujuan..." },
+              ...tags
+                .filter((t) => t.id !== mergeFromId)
+                .map((t) => ({
+                  value: t.id,
+                  label: `#${t.name}`,
+                })),
+            ]}
+          />
         </div>
       </StudioSheet>
 
@@ -1057,21 +1160,22 @@ export function RubricsTopicsView({
           })}
 
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-            <select
-              className="rdx-select"
+            <TactileSelect
               style={{ flex: "1 1 200px" }}
               value={addArticleId}
-              onChange={(e) => setAddArticleId(e.target.value)}
-            >
-              <option value="">Tambah berita terbit...</option>
-              {publishedArticles
-                .filter((a) => !seriesArticles.some((s) => s.articleId === a.id))
-                .map((a) => (
-                  <option key={a.id} value={a.id}>
-                    [{a.category}] {a.title.slice(0, 65)}
-                  </option>
-                ))}
-            </select>
+              ariaLabel="Tambah berita terbit"
+              searchPlaceholder="Cari berita terbit..."
+              onChange={(val) => setAddArticleId(val)}
+              options={[
+                { value: "", label: "Tambah berita terbit..." },
+                ...publishedArticles
+                  .filter((a) => !seriesArticles.some((s) => s.articleId === a.id))
+                  .map((a) => ({
+                    value: a.id,
+                    label: `[${a.category}] ${a.title}`,
+                  })),
+              ]}
+            />
             <input
               className="rdx-input"
               style={{ width: 120 }}
@@ -1130,19 +1234,18 @@ export function RubricsTopicsView({
                   <p style={{ margin: 0, fontSize: 13 }}>
                     Rubrik ini memiliki <strong>{deleteCatTarget.articleCount} berita</strong>. Pilih rubrik tujuan (pengalihan 301 dibuat otomatis):
                   </p>
-                  <select
-                    className="rdx-select"
+                  <TactileSelect
                     value={moveToCatId}
-                    onChange={(e) => setMoveToCatId(e.target.value)}
-                  >
-                    {categories
+                    ariaLabel="Rubrik tujuan pemindahan berita"
+                    searchPlaceholder="Cari rubrik tujuan..."
+                    onChange={(val) => setMoveToCatId(val)}
+                    options={categories
                       .filter((c) => c.id !== deleteCatTarget.id)
-                      .map((c) => (
-                        <option key={c.id} value={c.id}>
-                          Pindahkan ke: {c.name}
-                        </option>
-                      ))}
-                  </select>
+                      .map((c) => ({
+                        value: c.id,
+                        label: `Pindahkan ke: ${c.name}`,
+                      }))}
+                  />
                 </>
               ) : (
                 <p style={{ margin: 0, fontSize: 13 }}>

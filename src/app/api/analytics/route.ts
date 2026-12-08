@@ -62,29 +62,41 @@ export async function POST(request: Request) {
     else sourceInc.sourceDirect = { increment: 1 };
   }
 
-  await prisma.articleAnalyticsDaily
-    .upsert({
-      where: { articleId_dateKey: { articleId: d.articleId, dateKey } },
-      create: {
-        articleId: d.articleId,
-        dateKey,
-        views: d.event === "view" ? 1 : 0,
-        completions: d.event === "complete" ? 1 : 0,
-        totalReadSeconds: d.readSeconds,
-        sourceSearch: d.event === "view" && d.source === "search" ? 1 : 0,
-        sourceDiscover: d.event === "view" && d.source === "discover" ? 1 : 0,
-        sourceSocial: d.event === "view" && d.source === "social" ? 1 : 0,
-        sourceDirect: d.event === "view" && d.source === "direct" ? 1 : 0,
-        sourceNewsletter: d.event === "view" && d.source === "newsletter" ? 1 : 0,
-      },
-      update: {
-        ...(d.event === "view" ? { views: { increment: 1 } } : {}),
-        ...(d.event === "complete" ? { completions: { increment: 1 } } : {}),
-        ...(d.readSeconds > 0 ? { totalReadSeconds: { increment: d.readSeconds } } : {}),
-        ...sourceInc,
-      },
-    })
-    .catch(() => {});
+  await Promise.all([
+    prisma.articleAnalyticsDaily
+      .upsert({
+        where: { articleId_dateKey: { articleId: d.articleId, dateKey } },
+        create: {
+          articleId: d.articleId,
+          dateKey,
+          views: d.event === "view" ? 1 : 0,
+          completions: d.event === "complete" ? 1 : 0,
+          totalReadSeconds: d.readSeconds,
+          sourceSearch: d.event === "view" && d.source === "search" ? 1 : 0,
+          sourceDiscover: d.event === "view" && d.source === "discover" ? 1 : 0,
+          sourceSocial: d.event === "view" && d.source === "social" ? 1 : 0,
+          sourceDirect: d.event === "view" && d.source === "direct" ? 1 : 0,
+          sourceNewsletter: d.event === "view" && d.source === "newsletter" ? 1 : 0,
+        },
+        update: {
+          ...(d.event === "view" ? { views: { increment: 1 } } : {}),
+          ...(d.event === "complete" ? { completions: { increment: 1 } } : {}),
+          ...(d.readSeconds > 0 ? { totalReadSeconds: { increment: d.readSeconds } } : {}),
+          ...sourceInc,
+        },
+      })
+      .catch(() => {}),
+    ...(d.event === "view"
+      ? [
+          prisma.article
+            .updateMany({
+              where: { id: d.articleId, status: "PUBLISHED" },
+              data: { views: { increment: 1 } },
+            })
+            .catch(() => {}),
+        ]
+      : []),
+  ]);
 
   return NextResponse.json({ ok: true });
 }
@@ -108,7 +120,17 @@ export async function GET(request: NextRequest) {
   const [articles, dailyRows, experiments] = await Promise.all([
     prisma.article.findMany({
       where: { status: "PUBLISHED", deletedAt: null },
-      include: { author: { select: { id: true, name: true } } },
+      select: {
+        id: true,
+        slug: true,
+        title: true,
+        category: true,
+        authorId: true,
+        views: true,
+        readMinutes: true,
+        publishedAt: true,
+        author: { select: { id: true, name: true } },
+      },
       orderBy: { views: "desc" },
       take: 200,
     }),

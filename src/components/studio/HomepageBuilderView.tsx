@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type {
   AnnouncementConfig,
   Article,
@@ -21,6 +21,18 @@ import {
 } from "@/components/Icons";
 import { usePublishProgress } from "./PublishProgressProvider";
 import { SegmentedControl, StudioSheet, TactileSwitch } from "./StudioPrimitives";
+import { StudioFormSkeleton } from "./StudioSkeletons";
+import { fetchStudioCached, getStudioCache, invalidateStudioCache } from "./studioDataCache";
+import { TactileDatePicker } from "@/components/TactileDatePicker";
+import { TactileSelect } from "@/components/TactileSelect";
+
+function isoToLocalInput(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 16);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
 
 const PRESETS: Array<{ id: HomepagePreset; label: string }> = [
   { id: "BROADSHEET", label: "Harian" },
@@ -93,14 +105,14 @@ export function HomepageBuilderView({
     [publishedArticles],
   );
 
-  const loadLayout = async () => {
-    const res = await fetch("/api/homepage");
-    const data = (await res.json()) as {
-      ok?: boolean;
-      published?: HomepageLayoutData | null;
-      draft?: HomepageLayoutData | null;
-      history?: HomepageLayoutData[];
-    };
+  type HomepagePayload = {
+    ok?: boolean;
+    published?: HomepageLayoutData | null;
+    draft?: HomepageLayoutData | null;
+    history?: HomepageLayoutData[];
+  };
+
+  const applyPayload = useCallback((data: HomepagePayload) => {
     if (!data.ok) return;
     const active = data.draft ?? data.published;
     if (active) {
@@ -113,14 +125,31 @@ export function HomepageBuilderView({
       setLoaded(true);
     }
     if (Array.isArray(data.history)) setHistory(data.history);
-  };
+  }, []);
+
+  const loadLayout = useCallback(async (force = false) => {
+    const cached = !force ? getStudioCache<HomepagePayload>("homepage:layout") : null;
+    if (cached) {
+      applyPayload(cached.data);
+      if (cached.fresh) return;
+    }
+    const data = await fetchStudioCached<HomepagePayload>(
+      "homepage:layout",
+      async () => {
+        const res = await fetch("/api/homepage");
+        return (await res.json()) as HomepagePayload;
+      },
+      { force },
+    );
+    applyPayload(data);
+  }, [applyPayload]);
 
   useEffect(() => {
     const id = window.setTimeout(() => {
       void loadLayout();
     }, 0);
     return () => window.clearTimeout(id);
-  }, []);
+  }, [loadLayout]);
 
   const applyPreset = (p: HomepagePreset) => {
     setPreset(p);
@@ -226,7 +255,8 @@ export function HomepageBuilderView({
         setErrMsg(data.error ?? "Gagal menyimpan tata letak.");
         return;
       }
-      await loadLayout();
+      invalidateStudioCache("homepage:layout");
+      await loadLayout(true);
       notify({
         tone: "success",
         message: action === "publish" ? "Susunan beranda diterapkan" : "Draf beranda disimpan",
@@ -247,7 +277,8 @@ export function HomepageBuilderView({
         body: JSON.stringify({ action: "restore", restoreLayoutId: layoutId }),
       });
       if (res.ok) {
-        await loadLayout();
+        invalidateStudioCache("homepage:layout");
+        await loadLayout(true);
         setHistoryOpen(false);
         notify({ tone: "success", message: "Susunan beranda dipulihkan dari riwayat" });
       }
@@ -299,6 +330,10 @@ export function HomepageBuilderView({
         : activeSection
           ? SECTION_TYPE_LABELS[activeSection.type]
           : undefined;
+
+  if (!loaded) {
+    return <StudioFormSkeleton cards={3} />;
+  }
 
   return (
     <div className="rdx-os-pane rdx-scroll">
@@ -673,14 +708,18 @@ export function HomepageBuilderView({
             />
             <label className="rdx-field">
               <span className="rdx-label">Sumber Teks</span>
-              <select
-                className="rdx-select"
+              <TactileSelect
                 value={breaking.mode}
-                onChange={(e) => setBreaking({ ...breaking, mode: e.target.value as "AUTO" | "CUSTOM" })}
-              >
-                <option value="AUTO">Otomatis dari berita Kilas</option>
-                <option value="CUSTOM">Tulis teks khusus</option>
-              </select>
+                onChange={(val) =>
+                  setBreaking({ ...breaking, mode: val as "AUTO" | "CUSTOM" })
+                }
+                ariaLabel="Sumber Teks"
+                searchPlaceholder="Cari sumber teks..."
+                options={[
+                  { value: "AUTO", label: "Otomatis dari berita Kilas" },
+                  { value: "CUSTOM", label: "Tulis teks khusus" },
+                ]}
+              />
             </label>
             {breaking.mode === "CUSTOM" && (
               <>
@@ -706,14 +745,14 @@ export function HomepageBuilderView({
             )}
             <label className="rdx-field">
               <span className="rdx-label">Berakhir Otomatis</span>
-              <input
-                type="datetime-local"
-                className="rdx-input"
-                value={breaking.expiresAt ? breaking.expiresAt.slice(0, 16) : ""}
-                onChange={(e) =>
+              <TactileDatePicker
+                mode="datetime"
+                value={isoToLocalInput(breaking.expiresAt)}
+                ariaLabel="Berakhir Otomatis"
+                onChange={(val) =>
                   setBreaking({
                     ...breaking,
-                    expiresAt: e.target.value ? new Date(e.target.value).toISOString() : null,
+                    expiresAt: val ? new Date(val).toISOString() : null,
                   })
                 }
               />
@@ -748,17 +787,22 @@ export function HomepageBuilderView({
             </label>
             <label className="rdx-field">
               <span className="rdx-label">Gaya Warna</span>
-              <select
-                className="rdx-select"
+              <TactileSelect
                 value={announcement.tone}
-                onChange={(e) =>
-                  setAnnouncement({ ...announcement, tone: e.target.value as AnnouncementConfig["tone"] })
+                ariaLabel="Gaya Warna"
+                searchPlaceholder="Cari gaya warna..."
+                onChange={(val) =>
+                  setAnnouncement({
+                    ...announcement,
+                    tone: val as AnnouncementConfig["tone"],
+                  })
                 }
-              >
-                <option value="neutral">Matte Netral</option>
-                <option value="info">Biru Tenang</option>
-                <option value="accent">Merah Sorotan</option>
-              </select>
+                options={[
+                  { value: "neutral", label: "Matte Netral" },
+                  { value: "info", label: "Biru Tenang" },
+                  { value: "accent", label: "Merah Sorotan" },
+                ]}
+              />
             </label>
           </div>
         )}
@@ -783,20 +827,18 @@ export function HomepageBuilderView({
             {activeSection.type === "CATEGORY_CLUSTER" && (
               <label className="rdx-field">
                 <span className="rdx-label">Rubrik Sumber</span>
-                <select
-                  className="rdx-select"
+                <TactileSelect
                   value={activeSection.categorySlug}
-                  onChange={(e) =>
-                    updateSection(activeSection.id, { categorySlug: e.target.value })
+                  ariaLabel="Rubrik Sumber"
+                  searchPlaceholder="Cari rubrik..."
+                  onChange={(val) =>
+                    updateSection(activeSection.id, { categorySlug: val })
                   }
-                >
-                  <option value="">Semua Rubrik</option>
-                  {categories.map((c) => (
-                    <option key={c.id} value={c.slug}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
+                  options={[
+                    { value: "", label: "Semua Rubrik" },
+                    ...categories.map((c) => ({ value: c.slug, label: c.name })),
+                  ]}
+                />
               </label>
             )}
 
@@ -804,56 +846,56 @@ export function HomepageBuilderView({
               <>
                 <label className="rdx-field">
                   <span className="rdx-label">Jumlah Kolom Ditampilkan</span>
-                  <select
-                    className="rdx-select"
-                    value={activeSection.limit || 5}
-                    onChange={(e) =>
-                      updateSection(activeSection.id, { limit: Number(e.target.value) || 5 })
+                  <TactileSelect
+                    value={String(activeSection.limit || 5)}
+                    ariaLabel="Jumlah Kolom Ditampilkan"
+                    searchPlaceholder="Cari jumlah kolom..."
+                    onChange={(val) =>
+                      updateSection(activeSection.id, {
+                        limit: Number(val) || 5,
+                      })
                     }
-                  >
-                    <option value={3}>3 kolom (1 utama + 2 pendamping)</option>
-                    <option value={5}>5 kolom (1 utama + 4 pendamping)</option>
-                    <option value={6}>6 kolom</option>
-                    <option value={8}>8 kolom</option>
-                  </select>
+                    options={[
+                      { value: "3", label: "3 kolom" },
+                      { value: "5", label: "5 kolom" },
+                      { value: "6", label: "6 kolom" },
+                      { value: "8", label: "8 kolom" },
+                    ]}
+                  />
                 </label>
 
                 <label className="rdx-field">
                   <span className="rdx-label">Kolom Utama Zona</span>
-                  <select
-                    className="rdx-select"
+                  <TactileSelect
                     value={activeSection.pinnedArticleIds[0] ?? ""}
-                    onChange={(e) =>
+                    ariaLabel="Kolom Utama Zona"
+                    searchPlaceholder="Cari judul kolom atau pakar..."
+                    onChange={(val) =>
                       updateSection(activeSection.id, {
-                        pinnedArticleIds: e.target.value ? [e.target.value] : [],
-                        sourceMode: e.target.value ? "HYBRID" : "AUTO",
+                        pinnedArticleIds: val ? [val] : [],
+                        sourceMode: val ? "HYBRID" : "AUTO",
                       })
                     }
-                  >
-                    <option value="">Otomatis (Kolom Terbaru)</option>
-                    {publishedExpertArticles.slice(0, 30).map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.expert?.name ? `${a.expert.name} — ` : ""}
-                        {a.title.slice(0, 62)}
-                      </option>
-                    ))}
-                  </select>
+                    options={[
+                      { value: "", label: "Otomatis (Kolom Terbaru)" },
+                      ...publishedExpertArticles.slice(0, 30).map((a) => ({
+                        value: a.id,
+                        label: `${a.expert?.name ? `${a.expert.name} — ` : ""}${a.title}`,
+                      })),
+                    ]}
+                  />
                 </label>
 
                 {activeSection.pinnedArticleIds.length > 0 && (
                   <label className="rdx-field">
                     <span className="rdx-label">Lepas Sematan Otomatis</span>
-                    <input
-                      type="datetime-local"
-                      className="rdx-input"
-                      value={
-                        activeSection.pinExpiresAt ? activeSection.pinExpiresAt.slice(0, 16) : ""
-                      }
-                      onChange={(e) =>
+                    <TactileDatePicker
+                      mode="datetime"
+                      value={isoToLocalInput(activeSection.pinExpiresAt)}
+                      ariaLabel="Lepas Sematan Otomatis"
+                      onChange={(val) =>
                         updateSection(activeSection.id, {
-                          pinExpiresAt: e.target.value
-                            ? new Date(e.target.value).toISOString()
-                            : null,
+                          pinExpiresAt: val ? new Date(val).toISOString() : null,
                         })
                       }
                     />
@@ -868,39 +910,37 @@ export function HomepageBuilderView({
               <>
                 <label className="rdx-field">
                   <span className="rdx-label">Berita Utama Zona</span>
-                  <select
-                    className="rdx-select"
+                  <TactileSelect
                     value={activeSection.pinnedArticleIds[0] ?? ""}
-                    onChange={(e) =>
+                    ariaLabel="Berita Utama Zona"
+                    searchPlaceholder="Cari judul berita..."
+                    onChange={(val) =>
                       updateSection(activeSection.id, {
-                        pinnedArticleIds: e.target.value ? [e.target.value] : [],
-                        sourceMode: e.target.value ? "HYBRID" : "AUTO",
+                        pinnedArticleIds: val ? [val] : [],
+                        sourceMode: val ? "HYBRID" : "AUTO",
                       })
                     }
-                  >
-                    <option value="">Otomatis (Berita Terbaru)</option>
-                    {publishedArticles.slice(0, 30).map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.title.slice(0, 68)}
-                      </option>
-                    ))}
-                  </select>
+                    options={[
+                      { value: "", label: "Otomatis (Berita Terbaru)" },
+                      ...publishedArticles.slice(0, 30).map((a) => ({
+                        value: a.id,
+                        label: a.title,
+                        description: a.category,
+                      })),
+                    ]}
+                  />
                 </label>
 
                 {activeSection.pinnedArticleIds.length > 0 && (
                   <label className="rdx-field">
                     <span className="rdx-label">Lepas Sematan Otomatis</span>
-                    <input
-                      type="datetime-local"
-                      className="rdx-input"
-                      value={
-                        activeSection.pinExpiresAt ? activeSection.pinExpiresAt.slice(0, 16) : ""
-                      }
-                      onChange={(e) =>
+                    <TactileDatePicker
+                      mode="datetime"
+                      value={isoToLocalInput(activeSection.pinExpiresAt)}
+                      ariaLabel="Lepas Sematan Otomatis"
+                      onChange={(val) =>
                         updateSection(activeSection.id, {
-                          pinExpiresAt: e.target.value
-                            ? new Date(e.target.value).toISOString()
-                            : null,
+                          pinExpiresAt: val ? new Date(val).toISOString() : null,
                         })
                       }
                     />

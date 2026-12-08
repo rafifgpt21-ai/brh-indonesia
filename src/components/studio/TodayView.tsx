@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
+import dynamic from "next/dynamic";
 import type {
   Article,
   ArticleStatus,
@@ -17,9 +18,14 @@ import {
   IconPlus,
   IconRadio,
 } from "@/components/Icons";
-import { EditorialCalendarView } from "./EditorialCalendarView";
 import { SegmentedControl, StoryRow } from "./StudioPrimitives";
+import { StudioListSkeleton } from "./StudioSkeletons";
 import type { StudioRoute } from "./studioNavigation";
+
+const EditorialCalendarView = dynamic(
+  () => import("./EditorialCalendarView").then((m) => m.EditorialCalendarView),
+  { loading: () => <StudioListSkeleton rows={4} /> },
+);
 
 interface TodayViewProps {
   currentUser: EditorAccount;

@@ -22,6 +22,7 @@ import {
   ROLE_RANK,
 } from "@/lib/permissions";
 import { formatShortDateWib, getInitials } from "@/lib/format";
+import { TactileSelect } from "@/components/TactileSelect";
 import {
   IconAlertCircle,
   IconCheck,
@@ -479,30 +480,35 @@ export function TeamAccountsView({
             )}
           </div>
 
-          <select
-            className="rdx-select rdx-filter-select"
-            aria-label="Filter peran"
+          <TactileSelect
+            className="rdx-filter-select"
+            ariaLabel="Filter peran"
+            searchPlaceholder="Cari peran..."
             value={roleFilter}
-            onChange={(e) => setRoleFilter(e.target.value as "ALL" | EditorRole)}
-          >
-            <option value="ALL">Semua Peran</option>
-            {EDITOR_ROLES.map((r) => (
-              <option key={r} value={r}>
-                {ROLE_LABELS[r]}
-              </option>
-            ))}
-          </select>
+            onChange={(val) => setRoleFilter(val as "ALL" | EditorRole)}
+            options={[
+              { value: "ALL", label: "Semua Peran" },
+              ...EDITOR_ROLES.map((r) => ({
+                value: r,
+                label: ROLE_LABELS[r],
+              })),
+            ]}
+          />
 
-          <select
-            className="rdx-select rdx-filter-select rdx-filter-select-sm"
-            aria-label="Filter status akun"
+          <TactileSelect
+            className="rdx-filter-select rdx-filter-select-sm"
+            ariaLabel="Filter status akun"
+            searchPlaceholder="Cari status..."
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as "ALL" | "ACTIVE" | "INACTIVE")}
-          >
-            <option value="ALL">Semua Status</option>
-            <option value="ACTIVE">Aktif</option>
-            <option value="INACTIVE">Nonaktif</option>
-          </select>
+            onChange={(val) =>
+              setStatusFilter(val as "ALL" | "ACTIVE" | "INACTIVE")
+            }
+            options={[
+              { value: "ALL", label: "Semua Status" },
+              { value: "ACTIVE", label: "Aktif" },
+              { value: "INACTIVE", label: "Nonaktif" },
+            ]}
+          />
         </div>
 
         {actorPerms.canManageAccounts && (
@@ -961,17 +967,19 @@ export function TeamAccountsView({
                         <label htmlFor="u-ukw" className="rdx-label">
                           Sertifikasi UKW (Opsional)
                         </label>
-                        <select
+                        <TactileSelect
                           id="u-ukw"
-                          className="rdx-select"
                           value={ukwLevel}
-                          onChange={(e) => setUkwLevel(e.target.value)}
-                        >
-                          <option value="">Belum diisi</option>
-                          <option value="Muda">UKW Muda</option>
-                          <option value="Madya">UKW Madya</option>
-                          <option value="Utama">UKW Utama</option>
-                        </select>
+                          ariaLabel="Sertifikasi UKW"
+                          searchPlaceholder="Cari tingkat UKW..."
+                          onChange={(val) => setUkwLevel(val)}
+                          options={[
+                            { value: "", label: "Belum diisi" },
+                            { value: "Muda", label: "UKW Muda" },
+                            { value: "Madya", label: "UKW Madya" },
+                            { value: "Utama", label: "UKW Utama" },
+                          ]}
+                        />
                       </div>
                       <div className="rdx-field" style={{ justifyContent: "flex-end" }}>
                         <label className="rdx-switch-row" style={{ marginTop: 18 }}>
@@ -1091,12 +1099,13 @@ export function TeamAccountsView({
                       <label htmlFor="u-role" className="rdx-label">
                         Peran Dasar
                       </label>
-                      <select
+                      <TactileSelect
                         id="u-role"
-                        className="rdx-select"
                         value={role}
-                        onChange={(e) => {
-                          const nextRole = e.target.value as EditorRole;
+                        ariaLabel="Peran Dasar"
+                        searchPlaceholder="Cari peran..."
+                        onChange={(val) => {
+                          const nextRole = val as EditorRole;
                           setRole(nextRole);
                           setCustomPerms({});
                           if (nextRole === "SUPER_ADMIN") {
@@ -1104,13 +1113,11 @@ export function TeamAccountsView({
                             setClearedExpertIds([]);
                           }
                         }}
-                      >
-                        {assignableRoles.map((r) => (
-                          <option key={r} value={r}>
-                            {ROLE_LABELS[r]}
-                          </option>
-                        ))}
-                      </select>
+                        options={assignableRoles.map((r) => ({
+                          value: r,
+                          label: ROLE_LABELS[r],
+                        }))}
+                      />
                       <span className="rdx-hint">{ROLE_DESCRIPTIONS[role]}</span>
                     </div>
 
@@ -1373,20 +1380,19 @@ export function TeamAccountsView({
                   <label htmlFor="reassign-owner" className="rdx-label">
                     Alihkan {deleteTarget.articleCount} naskah ke:
                   </label>
-                  <select
+                  <TactileSelect
                     id="reassign-owner"
-                    className="rdx-select"
                     value={reassignToId}
-                    onChange={(e) => setReassignToId(e.target.value)}
-                  >
-                    {users
+                    ariaLabel="Alihkan naskah ke penulis lain"
+                    searchPlaceholder="Cari penulis aktif..."
+                    onChange={(val) => setReassignToId(val)}
+                    options={users
                       .filter((u) => u.id !== deleteTarget.id && u.active)
-                      .map((u) => (
-                        <option key={u.id} value={u.id}>
-                          {u.name} ({ROLE_LABELS[u.role]})
-                        </option>
-                      ))}
-                  </select>
+                      .map((u) => ({
+                        value: u.id,
+                        label: `${u.name} (${ROLE_LABELS[u.role]})`,
+                      }))}
+                  />
                 </div>
               )}
             </div>

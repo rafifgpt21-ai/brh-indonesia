@@ -12,6 +12,7 @@ import {
 import { getAllowedCategories, getPermissions } from "@/lib/permissions";
 import { formatShortDateWib, getInitials } from "@/lib/format";
 import { compressImage, formatFileSize } from "@/lib/image-compression";
+import { TactileSelect } from "@/components/TactileSelect";
 import {
   IconAlertCircle,
   IconCheckCircle,
@@ -26,6 +27,8 @@ import {
   IconTrash,
   IconUser,
 } from "@/components/Icons";
+import { StudioListSkeleton } from "./StudioSkeletons";
+import { fetchStudioCached, getStudioCache, setStudioCache } from "./studioDataCache";
 
 interface MyAccountViewProps {
   account: EditorAccount;
@@ -101,8 +104,12 @@ export function MyAccountView({
   const [pwSaving, setPwSaving] = useState(false);
   const [pwMsg, setPwMsg] = useState<{ type: "ok" | "error"; text: string } | null>(null);
 
-  const [sessions, setSessions] = useState<SessionInfo[]>([]);
-  const [sessionsLoading, setSessionsLoading] = useState(true);
+  const [sessions, setSessions] = useState<SessionInfo[]>(
+    () => getStudioCache<SessionInfo[]>("account:sessions")?.data ?? [],
+  );
+  const [sessionsLoading, setSessionsLoading] = useState<boolean>(
+    () => !getStudioCache("account:sessions"),
+  );
   const [sessionBusyId, setSessionBusyId] = useState<string | null>(null);
 
   const perms = getPermissions(account);
@@ -111,12 +118,15 @@ export function MyAccountView({
 
   useEffect(() => {
     let active = true;
-    fetch("/api/account/sessions")
-      .then((res) => res.json())
-      .then((data: { ok?: boolean; sessions?: SessionInfo[] }) => {
-        if (active && data.ok && Array.isArray(data.sessions)) {
-          setSessions(data.sessions);
-        }
+    const cached = getStudioCache<SessionInfo[]>("account:sessions");
+    if (cached?.fresh) return;
+    fetchStudioCached<SessionInfo[]>("account:sessions", async () => {
+      const res = await fetch("/api/account/sessions");
+      const data = (await res.json()) as { ok?: boolean; sessions?: SessionInfo[] };
+      return data.ok && Array.isArray(data.sessions) ? data.sessions : [];
+    })
+      .then((list) => {
+        if (active) setSessions(list);
       })
       .catch(() => {})
       .finally(() => {
@@ -243,6 +253,7 @@ export function MyAccountView({
       const sessData = (await sessRes.json()) as { ok?: boolean; sessions?: SessionInfo[] };
       if (sessData.ok && Array.isArray(sessData.sessions)) {
         setSessions(sessData.sessions);
+        setStudioCache("account:sessions", sessData.sessions);
       }
     } catch {
       setPwMsg({ type: "error", text: "Gagal menghubungi server." });
@@ -260,6 +271,7 @@ export function MyAccountView({
       const data = (await res.json()) as { ok?: boolean; sessions?: SessionInfo[] };
       if (data.ok && Array.isArray(data.sessions)) {
         setSessions(data.sessions);
+        setStudioCache("account:sessions", data.sessions);
       }
     } finally {
       setSessionBusyId(null);
@@ -275,6 +287,7 @@ export function MyAccountView({
       const data = (await res.json()) as { ok?: boolean; sessions?: SessionInfo[] };
       if (data.ok && Array.isArray(data.sessions)) {
         setSessions(data.sessions);
+        setStudioCache("account:sessions", data.sessions);
       }
     } finally {
       setSessionBusyId(null);
@@ -489,17 +502,19 @@ export function MyAccountView({
                       <label htmlFor="me-ukw-lvl" className="rdx-label">
                         Tingkat UKW Dewan Pers (Opsional)
                       </label>
-                      <select
+                      <TactileSelect
                         id="me-ukw-lvl"
-                        className="rdx-select"
                         value={ukwLevel}
-                        onChange={(e) => setUkwLevel(e.target.value)}
-                      >
-                        <option value="">Belum diisi</option>
-                        <option value="Muda">Wartawan Muda</option>
-                        <option value="Madya">Wartawan Madya</option>
-                        <option value="Utama">Wartawan Utama</option>
-                      </select>
+                        ariaLabel="Tingkat UKW Dewan Pers"
+                        searchPlaceholder="Cari tingkat UKW..."
+                        onChange={(val) => setUkwLevel(val)}
+                        options={[
+                          { value: "", label: "Belum diisi" },
+                          { value: "Muda", label: "Wartawan Muda" },
+                          { value: "Madya", label: "Wartawan Madya" },
+                          { value: "Utama", label: "Wartawan Utama" },
+                        ]}
+                      />
                     </div>
                     <div className="rdx-field">
                       <label htmlFor="me-ukw-num" className="rdx-label">
@@ -823,7 +838,7 @@ export function MyAccountView({
 
               <div className="rdx-card-body">
                 {sessionsLoading ? (
-                  <p className="rdx-hint" style={{ margin: 0 }}>Memuat perangkat...</p>
+                  <StudioListSkeleton rows={2} compact />
                 ) : sessions.length === 0 ? (
                   <p className="rdx-hint" style={{ margin: 0 }}>Tidak ada sesi tercatat.</p>
                 ) : (

@@ -4,8 +4,12 @@ import { useEffect, useState } from "react";
 import type { Article, CategoryItem, EditorAccount, EditorialAssignmentItem } from "@/lib/news-types";
 import { formatShortDateWib } from "@/lib/format";
 import { IconPen, IconPlus, IconTrash } from "@/components/Icons";
+import { TactileDatePicker } from "@/components/TactileDatePicker";
+import { TactileSelect } from "@/components/TactileSelect";
 import { usePublishProgress } from "./PublishProgressProvider";
 import { StudioSheet } from "./StudioPrimitives";
+import { StudioListSkeleton } from "./StudioSkeletons";
+import { fetchStudioCached, getStudioCache, invalidateStudioCache } from "./studioDataCache";
 
 interface EditorialCalendarViewProps {
   categories: CategoryItem[];
@@ -36,7 +40,10 @@ export function EditorialCalendarView({
   onOpenArticleId,
 }: EditorialCalendarViewProps) {
   const { notify } = usePublishProgress();
-  const [items, setItems] = useState<EditorialAssignmentItem[]>([]);
+  const [items, setItems] = useState<EditorialAssignmentItem[]>(
+    () => getStudioCache<EditorialAssignmentItem[]>("assignments:list")?.data ?? [],
+  );
+  const [loading, setLoading] = useState<boolean>(() => !getStudioCache("assignments:list"));
   const [sheetOpen, setSheetOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [brief, setBrief] = useState("");
@@ -46,10 +53,29 @@ export function EditorialCalendarView({
   const [dueDate, setDueDate] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const load = async () => {
-    const res = await fetch("/api/assignments");
-    const data = (await res.json()) as { ok?: boolean; assignments?: EditorialAssignmentItem[] };
-    if (data.ok && Array.isArray(data.assignments)) setItems(data.assignments);
+  const load = async (force = false) => {
+    const cached = !force ? getStudioCache<EditorialAssignmentItem[]>("assignments:list") : null;
+    if (cached) {
+      setItems(cached.data);
+      setLoading(false);
+      if (cached.fresh) return;
+    } else {
+      setLoading(true);
+    }
+    try {
+      const list = await fetchStudioCached<EditorialAssignmentItem[]>(
+        "assignments:list",
+        async () => {
+          const res = await fetch("/api/assignments");
+          const data = (await res.json()) as { ok?: boolean; assignments?: EditorialAssignmentItem[] };
+          return data.ok && Array.isArray(data.assignments) ? data.assignments : [];
+        },
+        { force },
+      );
+      setItems(list);
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -81,7 +107,8 @@ export function EditorialCalendarView({
         setBrief("");
         setDueDate("");
         setSheetOpen(false);
-        await load();
+        invalidateStudioCache("assignments:list");
+        await load(true);
         notify({ tone: "success", message: "Rencana liputan ditambahkan" });
       }
     } finally {
@@ -115,6 +142,9 @@ export function EditorialCalendarView({
         </button>
       </div>
 
+      {loading && items.length === 0 ? (
+        <StudioListSkeleton rows={4} />
+      ) : (
       <div className="rdx-col-surface">
         {items.length === 0 ? (
           <div className="rdx-col-empty">
@@ -161,25 +191,27 @@ export function EditorialCalendarView({
                   </div>
 
                   <div style={{ display: "flex", gap: 6, alignItems: "center", flexShrink: 0 }}>
-                    <select
-                      className="rdx-select"
-                      style={{ height: 32, fontSize: 12, width: "auto" }}
+                    <TactileSelect
+                      size="sm"
+                      align="end"
+                      style={{ width: "auto", minWidth: 118 }}
+                      ariaLabel="Status rencana liputan"
+                      searchPlaceholder="Cari status..."
                       value={item.status}
-                      onChange={async (e) => {
+                      onChange={async (val) => {
                         await fetch("/api/assignments", {
                           method: "PATCH",
                           headers: { "Content-Type": "application/json" },
-                          body: JSON.stringify({ id: item.id, status: e.target.value }),
+                          body: JSON.stringify({ id: item.id, status: val }),
                         });
-                        await load();
+                        invalidateStudioCache("assignments:list");
+        await load(true);
                       }}
-                    >
-                      {Object.entries(STATUS_ID).map(([k, v]) => (
-                        <option key={k} value={k}>
-                          {v}
-                        </option>
-                      ))}
-                    </select>
+                      options={Object.entries(STATUS_ID).map(([k, v]) => ({
+                        value: k,
+                        label: v,
+                      }))}
+                    />
                     <button
                       type="button"
                       className="rdx-btn rdx-btn-raised rdx-btn-sm"
@@ -194,7 +226,8 @@ export function EditorialCalendarView({
                       aria-label="Hapus rencana"
                       onClick={async () => {
                         await fetch(`/api/assignments?id=${encodeURIComponent(item.id)}`, { method: "DELETE" });
-                        await load();
+                        invalidateStudioCache("assignments:list");
+        await load(true);
                       }}
                     >
                       <IconTrash size={13} />
@@ -211,6 +244,7 @@ export function EditorialCalendarView({
           })
         )}
       </div>
+      )}
 
       <StudioSheet
         open={sheetOpen}
@@ -254,49 +288,55 @@ export function EditorialCalendarView({
         <div className="rdx-os-grid-2">
           <label className="rdx-field">
             <span className="rdx-label">Rubrik</span>
-            <select className="rdx-select" value={category} onChange={(e) => setCategory(e.target.value)}>
-              {categories.map((c) => (
-                <option key={c.id} value={c.name}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
+            <TactileSelect
+              value={category}
+              onChange={(val) => setCategory(val)}
+              ariaLabel="Rubrik"
+              searchPlaceholder="Cari rubrik..."
+              options={categories.map((c) => ({ value: c.name, label: c.name }))}
+            />
           </label>
           <label className="rdx-field">
             <span className="rdx-label">Prioritas</span>
-            <select
-              className="rdx-select"
+            <TactileSelect
               value={priority}
-              onChange={(e) => setPriority(e.target.value as EditorialAssignmentItem["priority"])}
-            >
-              <option value="LOW">Rendah</option>
-              <option value="NORMAL">Normal</option>
-              <option value="HIGH">Tinggi</option>
-              <option value="URGENT">Mendesak</option>
-            </select>
+              onChange={(val) =>
+                setPriority(val as EditorialAssignmentItem["priority"])
+              }
+              ariaLabel="Prioritas"
+              searchPlaceholder="Cari prioritas..."
+              options={[
+                { value: "LOW", label: "Rendah" },
+                { value: "NORMAL", label: "Normal" },
+                { value: "HIGH", label: "Tinggi" },
+                { value: "URGENT", label: "Mendesak" },
+              ]}
+            />
           </label>
         </div>
         <div className="rdx-os-grid-2">
           <label className="rdx-field">
             <span className="rdx-label">Penanggung Jawab</span>
-            <select className="rdx-select" value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)}>
-              <option value="">Diri sendiri</option>
-              {users
-                .filter((u) => u.active)
-                .map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.name}
-                  </option>
-                ))}
-            </select>
+            <TactileSelect
+              value={assigneeId}
+              onChange={(val) => setAssigneeId(val)}
+              ariaLabel="Penanggung Jawab"
+              searchPlaceholder="Cari anggota tim..."
+              options={[
+                { value: "", label: "Diri sendiri" },
+                ...users
+                  .filter((u) => u.active)
+                  .map((u) => ({ value: u.id, label: u.name })),
+              ]}
+            />
           </label>
           <label className="rdx-field">
             <span className="rdx-label">Tenggat</span>
-            <input
-              type="datetime-local"
-              className="rdx-input"
+            <TactileDatePicker
+              mode="datetime"
               value={dueDate}
-              onChange={(e) => setDueDate(e.target.value)}
+              onChange={(val) => setDueDate(val)}
+              ariaLabel="Tenggat"
             />
           </label>
         </div>

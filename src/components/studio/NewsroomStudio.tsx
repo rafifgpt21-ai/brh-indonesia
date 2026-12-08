@@ -1,8 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
+import { useInstantNavigation } from "@/components/InstantNavigationProvider";
+import { SmartLink as Link } from "@/components/SmartLink";
 import {
   NEWS_CATEGORIES,
   ROLE_LABELS,
@@ -35,15 +37,33 @@ import {
   IconUser,
   IconUsers,
 } from "@/components/Icons";
-import { ArticleComposer } from "./ArticleComposer";
-import { AudienceHubView } from "./AudienceHubView";
-import { MediaLibraryView } from "./MediaLibraryView";
-import { PortalHubView } from "./PortalHubView";
 import { PublishProgressProvider, usePublishProgress } from "./PublishProgressProvider";
-import { SettingsHubView } from "./SettingsHubView";
 import { StoriesHubView } from "./StoriesHubView";
 import { CommandPalette, StoryPreviewDrawer } from "./StudioPrimitives";
+import { StudioComposerSkeleton, StudioViewSkeleton } from "./StudioSkeletons";
+import { clearStudioCache, fetchStudioCached } from "./studioDataCache";
 import { TodayView } from "./TodayView";
+
+const ArticleComposer = dynamic(
+  () => import("./ArticleComposer").then((m) => m.ArticleComposer),
+  { loading: () => <StudioComposerSkeleton /> },
+);
+const PortalHubView = dynamic(
+  () => import("./PortalHubView").then((m) => m.PortalHubView),
+  { loading: () => <StudioViewSkeleton kind="hub" /> },
+);
+const MediaLibraryView = dynamic(
+  () => import("./MediaLibraryView").then((m) => m.MediaLibraryView),
+  { loading: () => <StudioViewSkeleton kind="grid" /> },
+);
+const AudienceHubView = dynamic(
+  () => import("./AudienceHubView").then((m) => m.AudienceHubView),
+  { loading: () => <StudioViewSkeleton kind="hub" /> },
+);
+const SettingsHubView = dynamic(
+  () => import("./SettingsHubView").then((m) => m.SettingsHubView),
+  { loading: () => <StudioViewSkeleton kind="hub" /> },
+);
 import {
   getDesktopNavItems,
   getMobileBottomNavItems,
@@ -118,6 +138,7 @@ function StudioInner({
   initialFallbackNotice,
 }: NewsroomStudioProps) {
   const router = useRouter();
+  const { startNavigation } = useInstantNavigation();
   const { notify } = usePublishProgress();
 
   const [currentUser, setCurrentUser] = useState<EditorAccount>(initialUser);
@@ -139,6 +160,7 @@ function StudioInner({
   const [cmdOpen, setCmdOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [busyArticleId, setBusyArticleId] = useState<string | null>(null);
+  const [hydratingArticleId, setHydratingArticleId] = useState<string | null>(null);
   const accountDockRef = useRef<HTMLDivElement>(null);
 
   const perms = getPermissions(currentUser);
@@ -265,13 +287,48 @@ function StudioInner({
     [currentUser, syncUrl, notify],
   );
 
+  const mergeHydratedArticle = useCallback((full: Article) => {
+    setArticles((prev) => {
+      const hydrated = { ...full, bodyLoaded: true };
+      const exists = prev.some((a) => a.id === hydrated.id);
+      return exists ? prev.map((a) => (a.id === hydrated.id ? hydrated : a)) : [hydrated, ...prev];
+    });
+  }, []);
+
+  const hydrateArticleBody = useCallback(
+    async (articleId: string) => {
+      const existing = articles.find((a) => a.id === articleId);
+      if (existing?.bodyLoaded) return;
+      setHydratingArticleId(articleId);
+      try {
+        const data = await fetchStudioCached<{ ok?: boolean; article?: Article }>(
+          `article:full:${articleId}`,
+          async () => {
+            const res = await fetch(`/api/articles/${encodeURIComponent(articleId)}`);
+            return (await res.json()) as { ok?: boolean; article?: Article };
+          },
+          { freshTtlMs: 30_000 },
+        );
+        if (data.ok && data.article) {
+          mergeHydratedArticle(data.article);
+        }
+      } catch {
+        // Ignore
+      } finally {
+        setHydratingArticleId((cur) => (cur === articleId ? null : cur));
+      }
+    },
+    [articles, mergeHydratedArticle],
+  );
+
   const openPreview = useCallback(
     (articleId: string) => {
       const next: StudioRoute = { ...route, story: articleId, edit: undefined };
       setRoute(next);
       syncUrl(next, false);
+      void hydrateArticleBody(articleId);
     },
-    [route, syncUrl],
+    [route, syncUrl, hydrateArticleBody],
   );
 
   const closePreview = useCallback(() => {
@@ -397,10 +454,21 @@ function StudioInner({
 
   const refreshArticles = useCallback(async () => {
     try {
-      const res = await fetch("/api/articles?scope=all&trash=1");
+      const res = await fetch("/api/articles?scope=studio&includeAll=1");
       const data = (await res.json()) as { ok?: boolean; articles?: Article[] };
       if (data.ok && Array.isArray(data.articles)) {
-        setArticles(data.articles);
+        setArticles((prev) => {
+          const hydratedMap = new Map(
+            prev.filter((a) => a.bodyLoaded).map((a) => [a.id, a]),
+          );
+          return data.articles!.map((item) => {
+            const prevHydrated = hydratedMap.get(item.id);
+            if (prevHydrated && prevHydrated.updatedAt === item.updatedAt) {
+              return prevHydrated;
+            }
+            return item;
+          });
+        });
       }
     } catch {
       // Ignore
@@ -408,13 +476,15 @@ function StudioInner({
   }, []);
 
   const handleLogout = useCallback(async () => {
+    clearStudioCache();
+    startNavigation("/redaksi/masuk");
     try {
       await fetch("/api/auth/logout", { method: "POST" });
     } finally {
       router.replace("/redaksi/masuk");
       router.refresh();
     }
-  }, [router]);
+  }, [router, startNavigation]);
 
   const handleQuickStatus = useCallback(
     async (articleId: string, nextStatus: ArticleStatus) => {
@@ -588,7 +658,11 @@ function StudioInner({
       {/* Slim Apple-Clean Desktop Left Rail (5 Main Spaces + Bottom Pengaturan) */}
       <aside className="rdx-sidebar" aria-label="Navigasi ruang redaksi">
         <div className="rdx-sidebar-head">
-          <BrandWordmark href="/redaksi" suffix="Redaksi" />
+          <BrandWordmark
+            href="/redaksi"
+            suffix="Redaksi"
+            onClick={() => navigate({ tab: "today" })}
+          />
           <Link
             href="/"
             className="rdx-btn rdx-btn-ghost rdx-btn-icon rdx-btn-sm"
@@ -753,6 +827,7 @@ function StudioInner({
           onBack={closeComposer}
           onSaved={handleArticleSaved}
           onDeleted={handleArticleDeleted}
+          onHydrated={mergeHydratedArticle}
         />
       ) : (
         <div className="rdx-main">
@@ -760,7 +835,11 @@ function StudioInner({
           <header className="rdx-topbar">
             <div className="rdx-topbar-left">
               <span className="rdx-mobile-only">
-                <BrandWordmark href="/redaksi" compact />
+                <BrandWordmark
+                  href="/redaksi"
+                  compact
+                  onClick={() => navigate({ tab: "today" })}
+                />
               </span>
               <span className="rdx-topbar-sep rdx-mobile-only" aria-hidden="true" />
               <h1 className="rdx-view-title">{TAB_TITLES[route.tab]}</h1>
@@ -1002,6 +1081,11 @@ function StudioInner({
             : "Redaksi"
         }
         busy={previewArticle ? busyArticleId === previewArticle.id : false}
+        bodyLoading={
+          previewArticle
+            ? !previewArticle.bodyLoaded && hydratingArticleId === previewArticle.id
+            : false
+        }
         onClose={closePreview}
         onEdit={openEditComposer}
         onQuickStatus={(id, status) => void handleQuickStatus(id, status)}

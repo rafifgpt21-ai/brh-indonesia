@@ -2,15 +2,25 @@
 
 import { useCallback, useEffect, useState } from "react";
 import dynamic from "next/dynamic";
-import Link from "next/link";
+import { SmartLink as Link } from "@/components/SmartLink";
 import type { CategoryItem, NavigationItemData, StaticPageItem } from "@/lib/news-types";
 import { IconArrowDown, IconArrowUp, IconArrowUpRight, IconPlus, IconTrash } from "@/components/Icons";
+import { TactileSelect } from "@/components/TactileSelect";
 import { usePublishProgress } from "./PublishProgressProvider";
 import { SegmentedControl, StudioSheet, TactileSwitch } from "./StudioPrimitives";
+import { StudioArticleBodySkeleton, StudioListSkeleton } from "./StudioSkeletons";
+import { fetchStudioCached, getStudioCache, invalidateStudioCache } from "./studioDataCache";
 
 const RichTextBlockEditor = dynamic(
   () => import("./RichTextBlockEditor").then((m) => m.RichTextBlockEditor),
-  { ssr: false },
+  {
+    ssr: false,
+    loading: () => (
+      <div style={{ padding: "12px 0" }}>
+        <StudioArticleBodySkeleton />
+      </div>
+    ),
+  },
 );
 
 const MENU_LOCATIONS: Array<{ id: NavigationItemData["menuLocation"]; label: string }> = [
@@ -31,8 +41,16 @@ export function PagesMenusView({
   const { notify } = usePublishProgress();
   const [subTab, setSubTab] = useState<"menus" | "pages">(lockedTab ?? "menus");
   const activeTab = lockedTab ?? subTab;
-  const [navItems, setNavItems] = useState<NavigationItemData[]>([]);
-  const [pages, setPages] = useState<StaticPageItem[]>([]);
+  const [navItems, setNavItems] = useState<NavigationItemData[]>(
+    () => getStudioCache<NavigationItemData[]>("pagesmenus:nav")?.data ?? [],
+  );
+  const [pages, setPages] = useState<StaticPageItem[]>(
+    () => getStudioCache<StaticPageItem[]>("pagesmenus:pages")?.data ?? [],
+  );
+  const [loadingTab, setLoadingTab] = useState<{ menus: boolean; pages: boolean }>(() => ({
+    menus: !getStudioCache("pagesmenus:nav"),
+    pages: !getStudioCache("pagesmenus:pages"),
+  }));
   const [activeLoc, setActiveLoc] = useState<NavigationItemData["menuLocation"]>("HEADER");
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -53,14 +71,38 @@ export function PagesMenusView({
   const [pagePublished, setPagePublished] = useState(true);
   const [pageIsSystem, setPageIsSystem] = useState(false);
 
-  const loadAll = useCallback(async () => {
-    const [nRes, pRes] = await Promise.all([
-      fetch("/api/navigation").then((r) => r.json()).catch(() => ({})),
-      fetch("/api/pages").then((r) => r.json()).catch(() => ({})),
-    ]);
-    if (Array.isArray(nRes.items)) setNavItems(nRes.items as NavigationItemData[]);
-    if (Array.isArray(pRes.pages)) setPages(pRes.pages as StaticPageItem[]);
-  }, []);
+  const loadAll = useCallback(async (force = false) => {
+    const targetKey = activeTab === "menus" ? "pagesmenus:nav" : "pagesmenus:pages";
+    const cached = !force ? getStudioCache<unknown>(targetKey) : null;
+    if (!cached) {
+      setLoadingTab((prev) => ({ ...prev, [activeTab]: true }));
+    }
+    try {
+      if (activeTab === "menus") {
+        const items = await fetchStudioCached<NavigationItemData[]>(
+          "pagesmenus:nav",
+          async () => {
+            const nRes = await fetch("/api/navigation").then((r) => r.json()).catch(() => ({}));
+            return Array.isArray(nRes.items) ? (nRes.items as NavigationItemData[]) : [];
+          },
+          { force },
+        );
+        setNavItems(items);
+      } else {
+        const list = await fetchStudioCached<StaticPageItem[]>(
+          "pagesmenus:pages",
+          async () => {
+            const pRes = await fetch("/api/pages").then((r) => r.json()).catch(() => ({}));
+            return Array.isArray(pRes.pages) ? (pRes.pages as StaticPageItem[]) : [];
+          },
+          { force },
+        );
+        setPages(list);
+      }
+    } finally {
+      setLoadingTab((prev) => ({ ...prev, [activeTab]: false }));
+    }
+  }, [activeTab]);
 
   useEffect(() => {
     const id = window.setTimeout(() => {
@@ -96,7 +138,8 @@ export function PagesMenusView({
       setNavLabel("");
       setNavHref("");
       setMenuSheetOpen(false);
-      await loadAll();
+      invalidateStudioCache("pagesmenus:", true);
+      await loadAll(true);
       notify({ tone: "success", message: "Tautan menu ditambahkan" });
     } finally {
       setBusy(false);
@@ -164,7 +207,8 @@ export function PagesMenusView({
         return;
       }
       setPageSheetOpen(false);
-      await loadAll();
+      invalidateStudioCache("pagesmenus:", true);
+      await loadAll(true);
       notify({ tone: "success", message: "Halaman disimpan & langsung tayang" });
     } finally {
       setBusy(false);
@@ -218,6 +262,9 @@ export function PagesMenusView({
               </div>
             </div>
 
+            {loadingTab.menus && navItems.length === 0 ? (
+              <StudioListSkeleton rows={4} />
+            ) : (
             <div className="rdx-col-surface">
               {locItems.length === 0 ? (
                 <div className="rdx-col-empty">Belum ada tautan pada posisi menu ini.</div>
@@ -253,7 +300,8 @@ export function PagesMenusView({
                         aria-label="Hapus tautan"
                         onClick={async () => {
                           await fetch(`/api/navigation?id=${encodeURIComponent(item.id)}`, { method: "DELETE" });
-                          await loadAll();
+                          invalidateStudioCache("pagesmenus:", true);
+      await loadAll(true);
                         }}
                       >
                         <IconTrash size={14} />
@@ -263,6 +311,7 @@ export function PagesMenusView({
                 ))
               )}
             </div>
+            )}
           </>
         )}
 
@@ -277,6 +326,9 @@ export function PagesMenusView({
               </button>
             </div>
 
+            {loadingTab.pages && pages.length === 0 ? (
+              <StudioListSkeleton rows={4} />
+            ) : (
             <div className="rdx-col-surface">
               {/* Auto-generated Dewan Pers Masthead */}
               <div className="rdx-col-row" style={{ background: "var(--st-panel)" }}>
@@ -331,6 +383,7 @@ export function PagesMenusView({
                 </div>
               ))}
             </div>
+            )}
           </>
         )}
       </div>
@@ -360,34 +413,33 @@ export function PagesMenusView({
         {errMsg && <div className="rdx-banner" data-tone="danger">{errMsg}</div>}
         <label className="rdx-field">
           <span className="rdx-label">Isi Cepat</span>
-          <select
-            className="rdx-select"
+          <TactileSelect
             defaultValue=""
-            onChange={(e) => {
-              const val = e.target.value;
+            ariaLabel="Isi Cepat"
+            searchPlaceholder="Cari rubrik atau halaman..."
+            onChange={(val) => {
               if (!val) return;
               const [t, label, href] = val.split("|");
               setNavType(t as NavigationItemData["targetType"]);
               setNavLabel(label);
               setNavHref(href);
             }}
-          >
-            <option value="">— Pilih rubrik atau halaman —</option>
-            {categories.map((c) => (
-              <option key={c.id} value={`CATEGORY|${c.name}|/rubrik/${c.slug}`}>
-                Rubrik: {c.name}
-              </option>
-            ))}
-            {pages.map((p) => (
-              <option key={p.id} value={`PAGE|${p.title}|/${p.slug}`}>
-                Halaman: {p.title}
-              </option>
-            ))}
-            <option value="ROUTE|Indeks Berita|/indeks">Indeks Berita</option>
-            <option value="ROUTE|Susunan Redaksi|/redaksi-kami">Box Redaksi</option>
-            <option value="ROUTE|Hak Jawab|/hak-jawab">Hak Jawab</option>
-            <option value="ROUTE|Buletin|/buletin">Buletin</option>
-          </select>
+            options={[
+              { value: "", label: "— Pilih rubrik atau halaman —" },
+              ...categories.map((c) => ({
+                value: `CATEGORY|${c.name}|/rubrik/${c.slug}`,
+                label: `Rubrik: ${c.name}`,
+              })),
+              ...pages.map((p) => ({
+                value: `PAGE|${p.title}|/${p.slug}`,
+                label: `Halaman: ${p.title}`,
+              })),
+              { value: "ROUTE|Indeks Berita|/indeks", label: "Indeks Berita" },
+              { value: "ROUTE|Susunan Redaksi|/redaksi-kami", label: "Box Redaksi" },
+              { value: "ROUTE|Hak Jawab|/hak-jawab", label: "Hak Jawab" },
+              { value: "ROUTE|Buletin|/buletin", label: "Buletin" },
+            ]}
+          />
         </label>
         <label className="rdx-field">
           <span className="rdx-label">Label Menu *</span>

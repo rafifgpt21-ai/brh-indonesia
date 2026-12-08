@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { TactileSelect } from "./TactileSelect";
 
 export function PublicSubmissionForm({
   defaultType,
@@ -87,15 +88,16 @@ export function PublicSubmissionForm({
       {allowedTypes.length > 1 && (
         <label style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 13 }}>
           <strong>Jenis Pengajuan</strong>
-          <select
-            className="well-select"
+          <TactileSelect
             value={type}
-            onChange={(e) => setType(e.target.value as typeof type)}
-          >
-            {allowedTypes.map((opt) => (
-              <option key={opt.value} value={opt.value}>{opt.label}</option>
-            ))}
-          </select>
+            onChange={(val) => setType(val as typeof type)}
+            ariaLabel="Jenis Pengajuan"
+            searchPlaceholder="Cari jenis pengajuan..."
+            options={allowedTypes.map((opt) => ({
+              value: opt.value,
+              label: opt.label,
+            }))}
+          />
         </label>
       )}
 

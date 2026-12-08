@@ -1,8 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import Link, { useLinkStatus } from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLinkStatus } from "next/link";
+import { usePathname } from "next/navigation";
+import { useInstantNavigation } from "./InstantNavigationProvider";
+import { RouteContentSkeleton } from "./RouteSkeletons";
+import { SmartLink as Link } from "./SmartLink";
 import type {
   AnnouncementConfig,
   CategoryItem,
@@ -21,6 +24,8 @@ import {
   IconSun,
 } from "./Icons";
 
+export const READER_THEME_EVENT = "brhid:theme-change";
+
 interface PortalChromeProps {
   settings: SiteSettingsBundle;
   categories: CategoryItem[];
@@ -32,9 +37,258 @@ interface PortalChromeProps {
   children: React.ReactNode;
 }
 
-function NavPendingDot() {
+interface TopNavEntry {
+  id: string;
+  label: string;
+  href: string;
+  targetSlug: string | null;
+  openInNewTab: boolean;
+}
+
+function NavPendingDot({ optimisticPending }: { optimisticPending: boolean }) {
   const { pending } = useLinkStatus();
-  return <span aria-hidden="true" className={`nav-link-pending${pending ? " is-pending" : ""}`} />;
+  const active = pending || optimisticPending;
+  return <span aria-hidden="true" className={`nav-link-pending${active ? " is-pending" : ""}`} />;
+}
+
+function normalizePathname(raw: string): string {
+  if (!raw) return "/";
+  const clean = raw.split(/[?#]/)[0] || "/";
+  if (clean.length > 1 && clean.endsWith("/")) return clean.slice(0, -1);
+  return clean;
+}
+
+function resolveActiveNavId(
+  effectivePathname: string,
+  entries: TopNavEntry[],
+  categories: CategoryItem[],
+  explicitCategorySlug?: string,
+): string | null {
+  const path = normalizePathname(effectivePathname);
+
+  if (path === "/") {
+    return explicitCategorySlug
+      ? entries.find((item) => item.targetSlug === explicitCategorySlug)?.id ?? "__home__"
+      : "__home__";
+  }
+
+  if (path.startsWith("/rubrik/")) {
+    const rawSlug = path.slice("/rubrik/".length).split("/")[0] || "";
+    let slug = rawSlug;
+    try {
+      slug = decodeURIComponent(rawSlug);
+    } catch {}
+
+    const directMatch = entries.find(
+      (item) => item.targetSlug === slug || normalizePathname(item.href) === `/rubrik/${slug}`,
+    );
+    if (directMatch) return directMatch.id;
+
+    // Resolve sub-category slug to its parent rubrik in top bar
+    const matchedCat = categories.find((c) => c.slug === slug);
+    if (matchedCat?.parentId) {
+      const parentCat = categories.find((c) => c.id === matchedCat.parentId);
+      if (parentCat) {
+        const parentMatch = entries.find(
+          (item) =>
+            item.targetSlug === parentCat.slug ||
+            normalizePathname(item.href) === `/rubrik/${parentCat.slug}`,
+        );
+        if (parentMatch) return parentMatch.id;
+      }
+    }
+    return null;
+  }
+
+  if (explicitCategorySlug) {
+    const explicitMatch = entries.find((item) => item.targetSlug === explicitCategorySlug);
+    if (explicitMatch) return explicitMatch.id;
+  }
+
+  for (const item of entries) {
+    if (item.id === "__home__") continue;
+    const itemPath = normalizePathname(item.href);
+    if (itemPath === "/") continue;
+    if (path === itemPath || path.startsWith(`${itemPath}/`)) {
+      return item.id;
+    }
+  }
+
+  return null;
+}
+
+interface SlidingPortalNavProps {
+  items: TopNavEntry[];
+  activeId: string | null;
+  pendingId: string | null;
+  className: string;
+  ariaLabel?: string;
+  asNav?: boolean;
+  scrollActiveIntoView?: boolean;
+}
+
+function SlidingPortalNav({
+  items,
+  activeId,
+  pendingId,
+  className,
+  ariaLabel,
+  asNav = false,
+  scrollActiveIntoView = false,
+}: SlidingPortalNavProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const sliderRef = useRef<HTMLSpanElement | null>(null);
+  const itemRefs = useRef<Map<string, HTMLAnchorElement>>(new Map());
+  const hadVisiblePillRef = useRef(false);
+  const activeIdRef = useRef<string | null>(activeId);
+  const scrollIntoViewRef = useRef(scrollActiveIntoView);
+
+  const setItemRef = useCallback((id: string) => {
+    return (node: HTMLAnchorElement | null) => {
+      if (node) {
+        itemRefs.current.set(id, node);
+      } else {
+        itemRefs.current.delete(id);
+      }
+    };
+  }, []);
+
+  const syncIndicator = useCallback((animate: boolean, scrollToTarget: boolean) => {
+    const container = containerRef.current;
+    const slider = sliderRef.current;
+    if (!container || !slider) return;
+
+    const currentActiveId = activeIdRef.current;
+    const targetEl = currentActiveId ? itemRefs.current.get(currentActiveId) ?? null : null;
+
+    if (!targetEl || targetEl.offsetWidth === 0 || targetEl.offsetHeight === 0) {
+      slider.dataset.visible = "false";
+      hadVisiblePillRef.current = false;
+      return;
+    }
+
+    const x = targetEl.offsetLeft;
+    const y = targetEl.offsetTop;
+    const w = targetEl.offsetWidth;
+    const h = targetEl.offsetHeight;
+
+    const shouldSlide = animate && hadVisiblePillRef.current;
+
+    if (!shouldSlide) {
+      // Snap geometry silently on first paint, resize, or re-entry from non-topbar route
+      slider.dataset.animate = "false";
+      slider.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+      slider.style.width = `${w}px`;
+      slider.style.height = `${h}px`;
+      // Force layout commit before enabling transitions so opacity fades cleanly at target
+      void slider.offsetWidth;
+      slider.dataset.animate = "true";
+      slider.dataset.visible = "true";
+    } else {
+      slider.dataset.animate = "true";
+      slider.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+      slider.style.width = `${w}px`;
+      slider.style.height = `${h}px`;
+      slider.dataset.visible = "true";
+    }
+
+    container.dataset.sliderReady = "true";
+    hadVisiblePillRef.current = true;
+
+    if (scrollToTarget && scrollIntoViewRef.current) {
+      const targetScrollLeft = Math.max(
+        0,
+        x - (container.clientWidth - w) / 2,
+      );
+      const reducedMotion =
+        typeof window !== "undefined" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      container.scrollTo({
+        left: targetScrollLeft,
+        behavior: animate && !reducedMotion ? "smooth" : "auto",
+      });
+    }
+  }, []);
+
+  // Measure synchronously before paint on mount & whenever activeId or nav items change
+  useLayoutEffect(() => {
+    activeIdRef.current = activeId;
+    scrollIntoViewRef.current = scrollActiveIntoView;
+    syncIndicator(hadVisiblePillRef.current, true);
+  }, [activeId, scrollActiveIntoView, items, syncIndicator]);
+
+  // Keep pill locked to exact rect on viewport resize, breakpoint crossing, or webfont load
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    let rafId: number | null = null;
+    const scheduleResync = () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        syncIndicator(false, false);
+      });
+    };
+
+    const ro =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(scheduleResync) : null;
+    ro?.observe(container);
+    window.addEventListener("resize", scheduleResync, { passive: true });
+    void document.fonts?.ready.then(scheduleResync);
+
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      ro?.disconnect();
+      window.removeEventListener("resize", scheduleResync);
+    };
+  }, [syncIndicator]);
+
+  const content = (
+    <>
+      <span ref={sliderRef} className="nav-pill-slider" aria-hidden="true" />
+      {items.map((item) => {
+        const isActive = item.id === activeId;
+        const isPending = item.id === pendingId;
+        return (
+          <Link
+            key={item.id}
+            ref={setItemRef(item.id)}
+            href={item.href}
+            target={item.openInNewTab ? "_blank" : undefined}
+            rel={item.openInNewTab ? "noopener noreferrer" : undefined}
+            className="nav-link"
+            data-active={isActive ? "true" : undefined}
+            data-pending={isPending ? "true" : undefined}
+            aria-current={isActive ? "page" : undefined}
+          >
+            <span className="nav-link-label" data-label={item.label}>
+              {item.label}
+            </span>
+            <NavPendingDot optimisticPending={isPending} />
+          </Link>
+        );
+      })}
+    </>
+  );
+
+  if (asNav) {
+    return (
+      <nav
+        ref={containerRef as React.RefObject<HTMLElement>}
+        className={className}
+        aria-label={ariaLabel}
+      >
+        {content}
+      </nav>
+    );
+  }
+
+  return (
+    <div ref={containerRef} className={className}>
+      {content}
+    </div>
+  );
 }
 
 export function PortalChrome({
@@ -47,15 +301,37 @@ export function PortalChrome({
   isAuthenticated = false,
   children,
 }: PortalChromeProps) {
-  const router = useRouter();
-  const pathname = usePathname();
+  const {
+    navigateInstant,
+    hasNavigated,
+    pendingHref,
+    pendingPathname,
+    pendingKind,
+    pendingSurface,
+  } = useInstantNavigation();
+  const pathname = usePathname() || "/";
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [theme, setTheme] = useState<"light" | "dark" | "sepia">("light");
   const [editorAuthenticated, setEditorAuthenticated] = useState(isAuthenticated);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Register PWA Service Worker + restore reader theme preference + detect editor hint cookie
+  const isPortalTransition = pendingSurface === "portal" && pendingKind !== null;
+  const effectivePathname =
+    isPortalTransition && pendingPathname ? pendingPathname : pathname;
+  const normalizedEffectivePath = normalizePathname(effectivePathname);
+  const isArticleView =
+    normalizedEffectivePath.startsWith("/berita/") ||
+    normalizedEffectivePath.startsWith("/live/");
+
+  // Scroll smoothly to top of the new content skeleton on within-portal route transitions
+  useEffect(() => {
+    if (isPortalTransition && pendingHref) {
+      window.scrollTo(0, 0);
+    }
+  }, [isPortalTransition, pendingHref]);
+
+  // Register PWA Service Worker + restore/sync reader theme + detect editor hint cookie
   useEffect(() => {
     let active = true;
     void Promise.resolve().then(() => {
@@ -71,11 +347,21 @@ export function PortalChrome({
         }
       } catch {}
     });
+
+    const onThemeSync = (event: Event) => {
+      const next = (event as CustomEvent<"light" | "dark" | "sepia">).detail;
+      if (next === "light" || next === "dark" || next === "sepia") {
+        setTheme(next);
+      }
+    };
+    window.addEventListener(READER_THEME_EVENT, onThemeSync);
+
     if ("serviceWorker" in navigator) {
       void navigator.serviceWorker.register("/sw.js").catch(() => {});
     }
     return () => {
       active = false;
+      window.removeEventListener(READER_THEME_EVENT, onThemeSync);
     };
   }, []);
 
@@ -122,6 +408,7 @@ export function PortalChrome({
     try {
       window.localStorage.setItem("brhid_reader_theme", next);
     } catch {}
+    window.dispatchEvent(new CustomEvent(READER_THEME_EVENT, { detail: next }));
   };
 
   const handleSearchSubmit = (e: React.FormEvent) => {
@@ -129,24 +416,77 @@ export function PortalChrome({
     const q = query.trim();
     if (!q) return;
     setSearchOpen(false);
-    router.push(`/cari?q=${encodeURIComponent(q)}`);
+    navigateInstant(`/cari?q=${encodeURIComponent(q)}`);
   };
 
-  const headerNav =
-    navItems.filter((n) => n.menuLocation === "HEADER" && n.active).length > 0
-      ? navItems.filter((n) => n.menuLocation === "HEADER" && n.active)
-      : categories
-          .filter((c) => c.active && c.showInNav && !c.parentId)
-          .map((c) => ({
-            id: c.id,
-            label: c.name,
-            href: `/rubrik/${c.slug}`,
-            targetSlug: c.slug,
-            openInNewTab: false,
-          }));
+  const headerNav = useMemo<TopNavEntry[]>(() => {
+    const configured = navItems.filter((n) => n.menuLocation === "HEADER" && n.active);
+    if (configured.length > 0) {
+      return configured.map((n) => ({
+        id: n.id,
+        label: n.label,
+        href: n.href,
+        targetSlug: n.targetSlug ?? null,
+        openInNewTab: Boolean(n.openInNewTab),
+      }));
+    }
+    return categories
+      .filter((c) => c.active && c.showInNav && !c.parentId)
+      .map((c) => ({
+        id: c.id,
+        label: c.name,
+        href: `/rubrik/${c.slug}`,
+        targetSlug: c.slug,
+        openInNewTab: false,
+      }));
+  }, [navItems, categories]);
 
-  const footerInfo = navItems.filter((n) => n.menuLocation === "FOOTER_INFO" && n.active);
-  const footerLayanan = navItems.filter((n) => n.menuLocation === "FOOTER_LAYANAN" && n.active);
+  const desktopNavEntries = useMemo<TopNavEntry[]>(
+    () => [
+      { id: "__home__", label: "Terbaru", href: "/", targetSlug: null, openInNewTab: false },
+      ...headerNav.slice(0, 8),
+    ],
+    [headerNav],
+  );
+
+  const mobileNavEntries = useMemo<TopNavEntry[]>(
+    () => [
+      { id: "__home__", label: "Terbaru", href: "/", targetSlug: null, openInNewTab: false },
+      ...headerNav,
+    ],
+    [headerNav],
+  );
+
+  const desktopActiveId = useMemo(
+    () =>
+      resolveActiveNavId(
+        effectivePathname,
+        desktopNavEntries,
+        categories,
+        isPortalTransition ? undefined : activeCategorySlug,
+      ),
+    [effectivePathname, desktopNavEntries, categories, isPortalTransition, activeCategorySlug],
+  );
+
+  const mobileActiveId = useMemo(
+    () =>
+      resolveActiveNavId(
+        effectivePathname,
+        mobileNavEntries,
+        categories,
+        isPortalTransition ? undefined : activeCategorySlug,
+      ),
+    [effectivePathname, mobileNavEntries, categories, isPortalTransition, activeCategorySlug],
+  );
+
+  const footerInfo = useMemo(
+    () => navItems.filter((n) => n.menuLocation === "FOOTER_INFO" && n.active),
+    [navItems],
+  );
+  const footerLayanan = useMemo(
+    () => navItems.filter((n) => n.menuLocation === "FOOTER_LAYANAN" && n.active),
+    [navItems],
+  );
 
   const showAnnouncement = Boolean(
     announcement?.enabled &&
@@ -154,10 +494,8 @@ export function PortalChrome({
       (!announcement.expiresAt || new Date(announcement.expiresAt) > new Date()),
   );
 
-  const isHomeActive = pathname === "/" && !activeCategorySlug;
-
   return (
-    <div className="portal-shell">
+    <div className="portal-shell" data-hide-mobile-dock={isArticleView ? "true" : undefined}>
       {showAnnouncement && announcement && (
         <div className="announcement-bar" data-tone={announcement.tone}>
           <div className="page-wrap announcement-bar-inner">
@@ -172,41 +510,21 @@ export function PortalChrome({
         </div>
       )}
 
-      {/* Sticky Frosted Glass Header (Page visibly scrolls behind it) */}
+      {/* Persistent Sticky Frosted Glass Top Bar (Never unloads across portal pages) */}
       <header className="portal-header">
         <div className="page-wrap portal-header-inner">
           <div className="portal-brand-cluster">
             <BrandWordmark href="/" />
           </div>
 
-          <nav className="portal-nav portal-nav-desktop" aria-label="Rubrik berita">
-            <Link
-              href="/"
-              className="nav-link"
-              data-active={isHomeActive ? "true" : undefined}
-            >
-              <span>Terbaru</span>
-              <NavPendingDot />
-            </Link>
-            {headerNav.slice(0, 8).map((item) => {
-              const isActive =
-                (activeCategorySlug && item.targetSlug === activeCategorySlug) ||
-                (item.href === "/kolom" && pathname.startsWith("/kolom"));
-              return (
-                <Link
-                  key={item.id}
-                  href={item.href}
-                  target={item.openInNewTab ? "_blank" : undefined}
-                  rel={item.openInNewTab ? "noopener noreferrer" : undefined}
-                  className="nav-link"
-                  data-active={isActive ? "true" : undefined}
-                >
-                  <span>{item.label}</span>
-                  <NavPendingDot />
-                </Link>
-              );
-            })}
-          </nav>
+          <SlidingPortalNav
+            items={desktopNavEntries}
+            activeId={desktopActiveId}
+            pendingId={isPortalTransition ? desktopActiveId : null}
+            className="portal-nav portal-nav-desktop"
+            ariaLabel="Rubrik berita"
+            asNav
+          />
 
           <div className="header-actions">
             <button
@@ -225,6 +543,7 @@ export function PortalChrome({
               className="btn-ghost btn-icon desktop-only"
               title="Daftar baca tersimpan"
               aria-label="Daftar baca tersimpan"
+              data-active={normalizedEffectivePath === "/tersimpan" ? "true" : undefined}
             >
               <IconBookmark size={17} />
             </Link>
@@ -243,6 +562,7 @@ export function PortalChrome({
 
             <Link
               href={editorAuthenticated ? "/redaksi" : "/redaksi/masuk"}
+              prefetchStrategy="none"
               className="btn-raised btn-compact"
             >
               {editorAuthenticated ? "Ruang Redaksi" : "Redaksi"}
@@ -251,26 +571,39 @@ export function PortalChrome({
         </div>
       </header>
 
-      {/* Mobile Sticky Frosted Rubrik Strip */}
+      {/* Persistent Mobile Sticky Frosted Rubrik Strip */}
       <nav className="mobile-desk-bar" aria-label="Rubrik berita seluler">
-        <div className="portal-nav">
-          <Link href="/" className="nav-link" data-active={isHomeActive ? "true" : undefined}>
-            Terbaru
-          </Link>
-          {headerNav.map((item) => (
-            <Link
-              key={item.id}
-              href={item.href}
-              className="nav-link"
-              data-active={activeCategorySlug && item.targetSlug === activeCategorySlug ? "true" : undefined}
-            >
-              {item.label}
-            </Link>
-          ))}
-        </div>
+        <SlidingPortalNav
+          items={mobileNavEntries}
+          activeId={mobileActiveId}
+          pendingId={isPortalTransition ? mobileActiveId : null}
+          className="portal-nav"
+          scrollActiveIntoView
+        />
       </nav>
 
-      <main style={{ flex: 1 }}>{children}</main>
+      {/* Only <main> content transitions while header & top bar remain mounted and interactive */}
+      <main className="portal-main-stage">
+        {isPortalTransition && pendingKind ? (
+          <div
+            key={pendingHref ?? pendingKind}
+            className="portal-stage-skeleton"
+            role="status"
+            aria-live="polite"
+            aria-label="Memuat halaman"
+          >
+            <RouteContentSkeleton kind={pendingKind} />
+          </div>
+        ) : (
+          <div
+            key={hasNavigated ? pathname : "initial"}
+            className="portal-stage-content"
+            data-transitioned={hasNavigated ? "true" : undefined}
+          >
+            {children}
+          </div>
+        )}
+      </main>
 
       <footer className="portal-footer">
         <div className="page-wrap">
@@ -336,7 +669,11 @@ export function PortalChrome({
               <Link href="/rss.xml" className="footer-link">RSS</Link>
               <Link href="/sitemap.xml" className="footer-link">Sitemap</Link>
               <Link href="/kebijakan-privasi" className="footer-link">Privasi</Link>
-              <Link href={editorAuthenticated ? "/redaksi" : "/redaksi/masuk"} className="footer-link">
+              <Link
+                href={editorAuthenticated ? "/redaksi" : "/redaksi/masuk"}
+                prefetchStrategy="none"
+                className="footer-link"
+              >
                 Ruang Redaksi
               </Link>
             </div>
@@ -344,29 +681,44 @@ export function PortalChrome({
         </div>
       </footer>
 
-      {/* Floating Frosted Glass Mobile Navigation Dock */}
-      <nav className="mobile-glass-dock" aria-label="Navigasi cepat seluler">
-        <Link href="/" className="mobile-dock-item" data-active={pathname === "/" ? "true" : undefined}>
-          <IconHome size={16} />
-          <span>Beranda</span>
-        </Link>
-        <Link href="/indeks" className="mobile-dock-item" data-active={pathname === "/indeks" ? "true" : undefined}>
-          <IconLayers size={16} />
-          <span>Indeks</span>
-        </Link>
-        <button type="button" className="mobile-dock-item" onClick={openSearch}>
-          <IconSearch size={16} />
-          <span>Cari</span>
-        </button>
-        <Link
-          href="/tersimpan"
-          className="mobile-dock-item"
-          data-active={pathname === "/tersimpan" || pathname === "/untuk-anda" ? "true" : undefined}
-        >
-          <IconBookmark size={16} />
-          <span>Simpan</span>
-        </Link>
-      </nav>
+      {/* Floating Frosted Glass Mobile Navigation Dock (hidden on article/live where reader dock lives) */}
+      {!isArticleView && (
+        <nav className="mobile-glass-dock" aria-label="Navigasi cepat seluler">
+          <Link
+            href="/"
+            className="mobile-dock-item"
+            data-active={normalizedEffectivePath === "/" ? "true" : undefined}
+          >
+            <IconHome size={16} />
+            <span>Beranda</span>
+          </Link>
+          <Link
+            href="/indeks"
+            className="mobile-dock-item"
+            data-active={normalizedEffectivePath === "/indeks" ? "true" : undefined}
+          >
+            <IconLayers size={16} />
+            <span>Indeks</span>
+          </Link>
+          <button type="button" className="mobile-dock-item" onClick={openSearch}>
+            <IconSearch size={16} />
+            <span>Cari</span>
+          </button>
+          <Link
+            href="/tersimpan"
+            className="mobile-dock-item"
+            data-active={
+              normalizedEffectivePath === "/tersimpan" ||
+              normalizedEffectivePath === "/untuk-anda"
+                ? "true"
+                : undefined
+            }
+          >
+            <IconBookmark size={16} />
+            <span>Simpan</span>
+          </Link>
+        </nav>
+      )}
 
       {/* Floating Frosted Glass Spotlight Search Palette */}
       {searchOpen && (

@@ -4,14 +4,23 @@ import { useCallback, useEffect, useState } from "react";
 import type { AdCampaignItem, AdSlotItem, CategoryItem } from "@/lib/news-types";
 import { formatCount } from "@/lib/format";
 import { IconPlus, IconTrash } from "@/components/Icons";
+import { TactileDatePicker } from "@/components/TactileDatePicker";
+import { TactileSelect } from "@/components/TactileSelect";
 import { MediaPickerModal } from "./MediaLibraryView";
 import { usePublishProgress } from "./PublishProgressProvider";
 import { StudioSheet, TactileSwitch } from "./StudioPrimitives";
+import { StudioListSkeleton } from "./StudioSkeletons";
+import { fetchStudioCached, getStudioCache, invalidateStudioCache } from "./studioDataCache";
 
 export function AdsMonetizationView({ categories }: { categories: CategoryItem[] }) {
   const { notify } = usePublishProgress();
-  const [slots, setSlots] = useState<AdSlotItem[]>([]);
-  const [campaigns, setCampaigns] = useState<AdCampaignItem[]>([]);
+  const [slots, setSlots] = useState<AdSlotItem[]>(
+    () => getStudioCache<{ slots: AdSlotItem[]; campaigns: AdCampaignItem[] }>("ads:studio")?.data.slots ?? [],
+  );
+  const [campaigns, setCampaigns] = useState<AdCampaignItem[]>(
+    () => getStudioCache<{ slots: AdSlotItem[]; campaigns: AdCampaignItem[] }>("ads:studio")?.data.campaigns ?? [],
+  );
+  const [loading, setLoading] = useState<boolean>(() => !getStudioCache("ads:studio"));
   const [busy, setBusy] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [errMsg, setErrMsg] = useState<string | null>(null);
@@ -29,15 +38,40 @@ export function AdsMonetizationView({ categories }: { categories: CategoryItem[]
   const [startAt, setStartAt] = useState("");
   const [endAt, setEndAt] = useState("");
 
-  const loadData = useCallback(async () => {
-    const res = await fetch("/api/ads");
-    const data = (await res.json()) as { ok?: boolean; slots?: AdSlotItem[]; campaigns?: AdCampaignItem[] };
-    if (data.ok) {
-      if (Array.isArray(data.slots)) {
-        setSlots(data.slots);
-        if (!slotId && data.slots[0]) setSlotId(data.slots[0].id);
-      }
-      if (Array.isArray(data.campaigns)) setCampaigns(data.campaigns);
+  const loadData = useCallback(async (force = false) => {
+    type AdsPayload = { slots: AdSlotItem[]; campaigns: AdCampaignItem[] };
+    const cached = !force ? getStudioCache<AdsPayload>("ads:studio") : null;
+    if (cached) {
+      setSlots(cached.data.slots);
+      setCampaigns(cached.data.campaigns);
+      setLoading(false);
+      if (!slotId && cached.data.slots[0]) setSlotId(cached.data.slots[0].id);
+      if (cached.fresh) return;
+    } else {
+      setLoading(true);
+    }
+    try {
+      const payload = await fetchStudioCached<AdsPayload>(
+        "ads:studio",
+        async () => {
+          const res = await fetch("/api/ads");
+          const data = (await res.json()) as {
+            ok?: boolean;
+            slots?: AdSlotItem[];
+            campaigns?: AdCampaignItem[];
+          };
+          return {
+            slots: data.ok && Array.isArray(data.slots) ? data.slots : [],
+            campaigns: data.ok && Array.isArray(data.campaigns) ? data.campaigns : [],
+          };
+        },
+        { force },
+      );
+      setSlots(payload.slots);
+      setCampaigns(payload.campaigns);
+      if (!slotId && payload.slots[0]) setSlotId(payload.slots[0].id);
+    } finally {
+      setLoading(false);
     }
   }, [slotId]);
 
@@ -54,7 +88,8 @@ export function AdsMonetizationView({ categories }: { categories: CategoryItem[]
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "update_slot", id: slot.id, ...patch }),
     });
-    await loadData();
+    invalidateStudioCache("ads:studio");
+    await loadData(true);
   };
 
   const createCampaign = async () => {
@@ -93,7 +128,8 @@ export function AdsMonetizationView({ categories }: { categories: CategoryItem[]
       setProgrammaticUnitId("");
       setTargetCategories([]);
       setSheetOpen(false);
-      await loadData();
+      invalidateStudioCache("ads:studio");
+    await loadData(true);
       notify({ tone: "success", message: "Kampanye iklan diaktifkan" });
     } finally {
       setBusy(false);
@@ -102,6 +138,10 @@ export function AdsMonetizationView({ categories }: { categories: CategoryItem[]
 
   return (
     <div className="rdx-os-pane rdx-scroll">
+      {loading && slots.length === 0 && campaigns.length === 0 ? (
+        <StudioListSkeleton rows={5} />
+      ) : (
+        <>
       {/* 1. Compact Zero-CLS Placement Slots */}
       <section>
         <div className="rdx-section-head">
@@ -193,7 +233,8 @@ export function AdsMonetizationView({ categories }: { categories: CategoryItem[]
                     aria-label={`Hapus ${c.name}`}
                     onClick={async () => {
                       await fetch(`/api/ads?id=${encodeURIComponent(c.id)}`, { method: "DELETE" });
-                      await loadData();
+                      invalidateStudioCache("ads:studio");
+    await loadData(true);
                     }}
                   >
                     <IconTrash size={14} />
@@ -204,6 +245,8 @@ export function AdsMonetizationView({ categories }: { categories: CategoryItem[]
           )}
         </div>
       </section>
+        </>
+      )}
 
       {/* SLIDE-OVER SHEET: CREATE CAMPAIGN */}
       <StudioSheet
@@ -229,13 +272,13 @@ export function AdsMonetizationView({ categories }: { categories: CategoryItem[]
         {errMsg && <div className="rdx-banner" data-tone="danger">{errMsg}</div>}
         <label className="rdx-field">
           <span className="rdx-label">Slot Penempatan</span>
-          <select className="rdx-select" value={slotId} onChange={(e) => setSlotId(e.target.value)}>
-            {slots.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </select>
+          <TactileSelect
+            value={slotId}
+            onChange={(val) => setSlotId(val)}
+            ariaLabel="Slot Penempatan"
+            searchPlaceholder="Cari slot iklan..."
+            options={slots.map((s) => ({ value: s.id, label: s.name }))}
+          />
         </label>
         <div className="rdx-os-grid-2">
           <label className="rdx-field">
@@ -249,11 +292,17 @@ export function AdsMonetizationView({ categories }: { categories: CategoryItem[]
         </div>
         <label className="rdx-field">
           <span className="rdx-label">Format Iklan</span>
-          <select className="rdx-select" value={kind} onChange={(e) => setKind(e.target.value as AdCampaignItem["kind"])}>
-            <option value="DIRECT_BANNER">Banner Gambar</option>
-            <option value="NATIVE_SPONSOR">Kartu Sponsor Native</option>
-            <option value="PROGRAMMATIC_ID">Unit Google AdSense / GAM</option>
-          </select>
+          <TactileSelect
+            value={kind}
+            onChange={(val) => setKind(val as AdCampaignItem["kind"])}
+            ariaLabel="Format Iklan"
+            searchPlaceholder="Cari format iklan..."
+            options={[
+              { value: "DIRECT_BANNER", label: "Banner Gambar" },
+              { value: "NATIVE_SPONSOR", label: "Kartu Sponsor Native" },
+              { value: "PROGRAMMATIC_ID", label: "Unit Google AdSense / GAM" },
+            ]}
+          />
         </label>
         {kind === "PROGRAMMATIC_ID" ? (
           <input
@@ -287,11 +336,19 @@ export function AdsMonetizationView({ categories }: { categories: CategoryItem[]
         <div className="rdx-os-grid-2">
           <label className="rdx-field">
             <span className="rdx-label">Mulai</span>
-            <input type="date" className="rdx-input" value={startAt} onChange={(e) => setStartAt(e.target.value)} />
+            <TactileDatePicker
+              value={startAt}
+              onChange={(val) => setStartAt(val)}
+              ariaLabel="Tanggal mulai kampanye"
+            />
           </label>
           <label className="rdx-field">
             <span className="rdx-label">Berakhir</span>
-            <input type="date" className="rdx-input" value={endAt} onChange={(e) => setEndAt(e.target.value)} />
+            <TactileDatePicker
+              value={endAt}
+              onChange={(val) => setEndAt(val)}
+              ariaLabel="Tanggal berakhir kampanye"
+            />
           </label>
         </div>
         <div>

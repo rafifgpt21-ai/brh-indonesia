@@ -24,7 +24,14 @@ export function NewsImage({
   if (isInline) {
     return (
       // eslint-disable-next-line @next/next/no-img-element
-      <img src={safeSrc} alt={alt} className={className} />
+      <img
+        src={safeSrc}
+        alt={alt}
+        className={className}
+        loading={priority ? "eager" : "lazy"}
+        decoding="async"
+        fetchPriority={priority ? "high" : undefined}
+      />
     );
   }
 

@@ -70,7 +70,6 @@ export function AudienceHubView({
       {(effectiveView === "inbox" || effectiveView === "comments" || effectiveView === "polls") &&
         perms.canModerateCommunity && (
           <CommunityInboxView
-            key={effectiveView}
             lockedTab={effectiveView}
             onOpenAgenda={onOpenAgenda}
             onPreviewArticleBySlug={onPreviewArticleBySlug}

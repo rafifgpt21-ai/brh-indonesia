@@ -1,0 +1,60 @@
+import type { Metadata } from "next";
+import { ArticleFeedGrid, PaginationNav } from "@/components/ArticleListCard";
+import { SearchFilterForm } from "@/components/PortalFilterForm";
+import { getPaginatedArticlesServer } from "@/lib/public-data";
+import { getCategoriesServer } from "@/lib/site-config";
+
+export const revalidate = 60;
+
+export const metadata: Metadata = {
+  title: "Cari Berita",
+  description: "Pencarian cepat seluruh arsip berita BRH Indonesia.",
+};
+
+export default async function SearchPage(props: PageProps<"/cari">) {
+  const sp = await props.searchParams;
+  const q = typeof sp.q === "string" ? sp.q.trim() : "";
+  const categorySlug = typeof sp.rubrik === "string" ? sp.rubrik : "";
+  const page = Number(sp.page ?? "1") || 1;
+
+  const [categories, pageData] = await Promise.all([
+    getCategoriesServer(true),
+    getPaginatedArticlesServer({
+      q: q || undefined,
+      categorySlug: categorySlug || undefined,
+      page,
+      pageSize: 12,
+    }),
+  ]);
+
+  const buildHref = (p: number) => {
+    const params = new URLSearchParams();
+    if (q) params.set("q", q);
+    if (categorySlug) params.set("rubrik", categorySlug);
+    params.set("page", String(p));
+    return `/cari?${params.toString()}`;
+  };
+
+  return (
+    <div className="page-wrap portal-page-wrap">
+      <div className="portal-page-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
+        <h1 className="headline-lead" style={{ margin: 0, fontSize: "clamp(24px, 3vw, 34px)" }}>
+          Pencarian Berita
+        </h1>
+        <span className="meta-line tabular">
+          <strong>{pageData.total}</strong> hasil{q ? ` untuk "${q}"` : ""}
+        </span>
+      </div>
+
+      <SearchFilterForm
+        key={`${q}|${categorySlug}`}
+        categories={categories}
+        initialQuery={q}
+        initialCategorySlug={categorySlug}
+      />
+
+      <ArticleFeedGrid articles={pageData.articles} layoutMode="LIST" />
+      <PaginationNav page={pageData.page} totalPages={pageData.totalPages} buildHref={buildHref} />
+    </div>
+  );
+}

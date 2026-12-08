@@ -4,8 +4,11 @@ import { useCallback, useEffect, useState } from "react";
 import type { CommentItem, PollItem, PublicSubmissionItem } from "@/lib/news-types";
 import { formatShortDateWib } from "@/lib/format";
 import { IconCalendar, IconCheck, IconCopy, IconPlus, IconTrash } from "@/components/Icons";
+import { TactileSelect } from "@/components/TactileSelect";
 import { usePublishProgress } from "./PublishProgressProvider";
 import { SegmentedControl, StudioSheet } from "./StudioPrimitives";
+import { StudioListSkeleton } from "./StudioSkeletons";
+import { fetchStudioCached, getStudioCache, invalidateStudioCache } from "./studioDataCache";
 
 const SUB_LABELS: Record<PublicSubmissionItem["type"], string> = {
   RIGHT_OF_REPLY: "Hak Jawab",
@@ -28,32 +31,80 @@ export function CommunityInboxView({
   const [subTab, setSubTab] = useState<"inbox" | "comments" | "polls">(lockedTab ?? "inbox");
   const activeTab = lockedTab ?? subTab;
   const [forwardingId, setForwardingId] = useState<string | null>(null);
-  const [submissions, setSubmissions] = useState<PublicSubmissionItem[]>([]);
-  const [comments, setComments] = useState<CommentItem[]>([]);
-  const [polls, setPolls] = useState<PollItem[]>([]);
+  const [submissions, setSubmissions] = useState<PublicSubmissionItem[]>(
+    () => getStudioCache<PublicSubmissionItem[]>("community:inbox")?.data ?? [],
+  );
+  const [comments, setComments] = useState<CommentItem[]>(
+    () => getStudioCache<CommentItem[]>("community:comments")?.data ?? [],
+  );
+  const [polls, setPolls] = useState<PollItem[]>(
+    () => getStudioCache<PollItem[]>("community:polls")?.data ?? [],
+  );
+  const [loadingTab, setLoadingTab] = useState<{ inbox: boolean; comments: boolean; polls: boolean }>(() => ({
+    inbox: !getStudioCache("community:inbox"),
+    comments: !getStudioCache("community:comments"),
+    polls: !getStudioCache("community:polls"),
+  }));
   const [pollSheetOpen, setPollSheetOpen] = useState(false);
   const [pollQ, setPollQ] = useState("");
   const [pollOpts, setPollOpts] = useState("Setuju\nTidak Setuju\nNetral");
   const [pollErr, setPollErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const loadAll = useCallback(async () => {
-    const [sRes, cRes, pRes] = await Promise.all([
-      fetch("/api/submissions").then((r) => r.json()).catch(() => ({})),
-      fetch("/api/comments?scope=studio").then((r) => r.json()).catch(() => ({})),
-      fetch("/api/polls").then((r) => r.json()).catch(() => ({})),
-    ]);
-    if (Array.isArray(sRes.submissions)) setSubmissions(sRes.submissions as PublicSubmissionItem[]);
-    if (Array.isArray(cRes.comments)) setComments(cRes.comments as CommentItem[]);
-    if (Array.isArray(pRes.polls)) setPolls(pRes.polls as PollItem[]);
+  const loadTab = useCallback(async (tab: "inbox" | "comments" | "polls", force = false) => {
+    const cacheKey = `community:${tab}`;
+    const cached = !force ? getStudioCache<unknown>(cacheKey) : null;
+    if (!cached) {
+      setLoadingTab((prev) => ({ ...prev, [tab]: true }));
+    }
+    try {
+      if (tab === "inbox") {
+        const list = await fetchStudioCached<PublicSubmissionItem[]>(
+          cacheKey,
+          async () => {
+            const r = await fetch("/api/submissions").then((res) => res.json()).catch(() => ({}));
+            return Array.isArray(r.submissions) ? (r.submissions as PublicSubmissionItem[]) : [];
+          },
+          { force },
+        );
+        setSubmissions(list);
+      } else if (tab === "comments") {
+        const list = await fetchStudioCached<CommentItem[]>(
+          cacheKey,
+          async () => {
+            const r = await fetch("/api/comments?scope=studio").then((res) => res.json()).catch(() => ({}));
+            return Array.isArray(r.comments) ? (r.comments as CommentItem[]) : [];
+          },
+          { force },
+        );
+        setComments(list);
+      } else {
+        const list = await fetchStudioCached<PollItem[]>(
+          cacheKey,
+          async () => {
+            const r = await fetch("/api/polls").then((res) => res.json()).catch(() => ({}));
+            return Array.isArray(r.polls) ? (r.polls as PollItem[]) : [];
+          },
+          { force },
+        );
+        setPolls(list);
+      }
+    } finally {
+      setLoadingTab((prev) => ({ ...prev, [tab]: false }));
+    }
   }, []);
+
+  const loadAll = useCallback(async () => {
+    invalidateStudioCache(`community:${activeTab}`);
+    await loadTab(activeTab, true);
+  }, [activeTab, loadTab]);
 
   useEffect(() => {
     const id = window.setTimeout(() => {
-      void loadAll();
+      void loadTab(activeTab);
     }, 0);
     return () => window.clearTimeout(id);
-  }, [loadAll]);
+  }, [activeTab, loadTab]);
 
   const updateSubStatus = async (id: string, status: PublicSubmissionItem["status"]) => {
     await fetch("/api/submissions", {
@@ -162,6 +213,9 @@ export function CommunityInboxView({
       <div className="rdx-os-pane rdx-scroll">
         {/* ADUAN & HAK JAWAB */}
         {activeTab === "inbox" && (
+          loadingTab.inbox && submissions.length === 0 ? (
+            <StudioListSkeleton rows={4} />
+          ) : (
           <div className="rdx-col-surface">
             {submissions.length === 0 ? (
               <div className="rdx-col-empty">Belum ada pengajuan hak jawab atau laporan warga.</div>
@@ -182,17 +236,23 @@ export function CommunityInboxView({
                       </span>
                       <strong style={{ fontSize: 14 }}>{s.subject}</strong>
                     </div>
-                    <select
-                      className="rdx-select"
-                      style={{ height: 32, fontSize: 12, width: "auto" }}
+                    <TactileSelect
+                      size="sm"
+                      align="end"
+                      style={{ width: "auto", minWidth: 118 }}
+                      ariaLabel="Status kiriman"
+                      searchPlaceholder="Cari status..."
                       value={s.status}
-                      onChange={(e) => void updateSubStatus(s.id, e.target.value as PublicSubmissionItem["status"])}
-                    >
-                      <option value="NEW">Baru</option>
-                      <option value="IN_REVIEW">Ditinjau</option>
-                      <option value="RESOLVED">Selesai</option>
-                      <option value="ARCHIVED">Arsip</option>
-                    </select>
+                      onChange={(val) =>
+                        void updateSubStatus(s.id, val as PublicSubmissionItem["status"])
+                      }
+                      options={[
+                        { value: "NEW", label: "Baru" },
+                        { value: "IN_REVIEW", label: "Ditinjau" },
+                        { value: "RESOLVED", label: "Selesai" },
+                        { value: "ARCHIVED", label: "Arsip" },
+                      ]}
+                    />
                   </div>
 
                   <div className="rdx-story-row-meta">
@@ -240,10 +300,14 @@ export function CommunityInboxView({
               ))
             )}
           </div>
+          )
         )}
 
         {/* MODERASI KOMENTAR */}
         {activeTab === "comments" && (
+          loadingTab.comments && comments.length === 0 ? (
+            <StudioListSkeleton rows={4} />
+          ) : (
           <div className="rdx-col-surface">
             {comments.length === 0 ? (
               <div className="rdx-col-empty">Belum ada komentar pembaca.</div>
@@ -299,6 +363,7 @@ export function CommunityInboxView({
               ))
             )}
           </div>
+          )
         )}
 
         {/* JAJAK PENDAPAT — FULL-WIDTH VISUAL POLL CARDS + SLIDE-OVER CREATOR */}
@@ -319,7 +384,9 @@ export function CommunityInboxView({
               </button>
             </div>
 
-            {polls.length === 0 ? (
+            {loadingTab.polls && polls.length === 0 ? (
+              <StudioListSkeleton rows={3} />
+            ) : polls.length === 0 ? (
               <div className="rdx-col-surface">
                 <div className="rdx-col-empty">
                   <span>Belum ada jajak pendapat. Buat polling untuk disisipkan di artikel.</span>

@@ -5,6 +5,8 @@ import type { HeadlineExperimentItem } from "@/lib/news-types";
 import { formatCount } from "@/lib/format";
 import { IconDownload } from "@/components/Icons";
 import { SegmentedControl } from "./StudioPrimitives";
+import { StudioAnalyticsSkeleton } from "./StudioSkeletons";
+import { fetchStudioCached, getStudioCache, invalidateStudioCache } from "./studioDataCache";
 
 interface AnalyticsResponse {
   ok: boolean;
@@ -45,22 +47,40 @@ export function AnalyticsView({
   onPreviewArticle?: (articleId: string) => void;
 } = {}) {
   const [days, setDays] = useState(30);
-  const [data, setData] = useState<AnalyticsResponse | null>(null);
+  const [data, setData] = useState<AnalyticsResponse | null>(
+    () => getStudioCache<AnalyticsResponse>("analytics:30")?.data ?? null,
+  );
   const [loadError, setLoadError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
 
-  const load = async (d: number) => {
+  const load = async (d: number, force = false) => {
     setLoadError(null);
+    const cacheKey = `analytics:${d}`;
+    const cached = !force ? getStudioCache<AnalyticsResponse>(cacheKey) : null;
+    if (cached) {
+      setData(cached.data);
+      if (cached.fresh) return;
+    } else {
+      setData(null);
+    }
     try {
-      const res = await fetch(`/api/analytics?days=${d}`);
-      const json = (await res.json()) as AnalyticsResponse & { error?: string };
-      if (!res.ok || !json.ok) {
-        setLoadError(json.error ?? "Gagal memuat statistik pembaca.");
-        return;
-      }
+      const json = await fetchStudioCached<AnalyticsResponse>(
+        cacheKey,
+        async () => {
+          const res = await fetch(`/api/analytics?days=${d}`);
+          const parsed = (await res.json()) as AnalyticsResponse & { error?: string };
+          if (!res.ok || !parsed.ok) {
+            throw new Error(parsed.error ?? "Gagal memuat statistik pembaca.");
+          }
+          return parsed;
+        },
+        { force },
+      );
       setData(json);
-    } catch {
-      setLoadError("Koneksi bermasalah saat memuat statistik.");
+    } catch (err) {
+      setLoadError(
+        err instanceof Error ? err.message : "Koneksi bermasalah saat memuat statistik.",
+      );
     }
   };
 
@@ -79,7 +99,8 @@ export function AnalyticsView({
     });
     if (res.ok) {
       setMsg(`Judul Varian ${winner} telah dikunci sebagai judul resmi berita!`);
-      void load(days);
+      invalidateStudioCache("analytics:", true);
+      void load(days, true);
     }
   };
 
@@ -97,11 +118,7 @@ export function AnalyticsView({
   }
 
   if (!data?.summary) {
-    return (
-      <div className="rdx-os-pane">
-        <div style={{ color: "var(--st-text-muted)" }}>Memuat statistik...</div>
-      </div>
-    );
+    return <StudioAnalyticsSkeleton />;
   }
 
   const { summary } = data;

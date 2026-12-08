@@ -416,6 +416,8 @@ export interface Article {
   summary: string;
   content: string;
   blocks: ArticleBlock[];
+  /** False when loaded via lightweight list select (omits content/blocksJson until opened in preview/composer) */
+  bodyLoaded?: boolean;
   category: string;
   categoryId?: string | null;
   categorySlug?: string;

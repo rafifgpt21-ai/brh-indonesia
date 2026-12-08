@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
-import Link from "next/link";
+import { SmartLink as Link } from "@/components/SmartLink";
 import {
   ROLE_LABELS,
   type EditorAccount,
@@ -11,6 +11,7 @@ import {
 import { getPermissions, hasExpertClearance } from "@/lib/permissions";
 import { compressImage } from "@/lib/image-compression";
 import { getInitials, slugify } from "@/lib/format";
+import { TactileSelect } from "@/components/TactileSelect";
 import {
   IconAlertCircle,
   IconArrowUpRight,
@@ -349,16 +350,18 @@ export function ExpertsManagerView({
             )}
           </div>
 
-          <select
-            className="rdx-select rdx-filter-select rdx-filter-select-sm"
-            aria-label="Filter status pakar"
+          <TactileSelect
+            className="rdx-filter-select rdx-filter-select-sm"
+            ariaLabel="Filter status pakar"
+            searchPlaceholder="Cari status..."
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as "ALL" | "ACTIVE" | "INACTIVE")}
-          >
-            <option value="ALL">Semua ({experts.length})</option>
-            <option value="ACTIVE">Aktif</option>
-            <option value="INACTIVE">Nonaktif</option>
-          </select>
+            onChange={(val) => setStatusFilter(val as "ALL" | "ACTIVE" | "INACTIVE")}
+            options={[
+              { value: "ALL", label: `Semua (${experts.length})` },
+              { value: "ACTIVE", label: "Aktif" },
+              { value: "INACTIVE", label: "Nonaktif" },
+            ]}
+          />
         </div>
 
         {perms.canManageExperts && (

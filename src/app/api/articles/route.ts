@@ -24,6 +24,7 @@ import {
 import { getPrisma, hasDatabaseConfig } from "@/lib/prisma";
 import {
   ARTICLE_PUBLIC_INCLUDE,
+  STUDIO_ARTICLE_LIST_SELECT,
   getPaginatedArticlesServer,
   syncArticleSearchIndex,
 } from "@/lib/public-data";
@@ -192,9 +193,10 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
     }
 
-    const where: Record<string, unknown> = {
-      deletedAt: trash ? { not: null } : null,
-    };
+    const includeAll = sp.get("includeAll") === "1";
+    const where: Record<string, unknown> = includeAll
+      ? {}
+      : { deletedAt: trash ? { not: null } : null };
     if (
       status &&
       ["DRAFT", "IN_REVIEW", "SCHEDULED", "PUBLISHED", "ARCHIVED", "RETRACTED"].includes(status)
@@ -207,11 +209,9 @@ export async function GET(request: NextRequest) {
 
     const rows = await prisma.article.findMany({
       where,
-      include: {
-        ...ARTICLE_PUBLIC_INCLUDE,
-        lockedBy: { select: { name: true } },
-      },
+      select: STUDIO_ARTICLE_LIST_SELECT,
       orderBy: { updatedAt: "desc" },
+      take: 250,
     });
 
     let articles = rows.map(serializeArticle);

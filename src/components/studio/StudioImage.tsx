@@ -41,6 +41,8 @@ export function StudioImage({
       src={cleanSrc}
       alt={alt}
       className={className}
+      loading="lazy"
+      decoding="async"
       onError={() => setFailedSrc(cleanSrc)}
     />
   );

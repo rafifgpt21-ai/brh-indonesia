@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { SmartLink as Link } from "./SmartLink";
 import type { Article } from "@/lib/news-types";
 import { formatShortDateWib, formatTimeWib, getInitials } from "@/lib/format";
 import { NewsImage } from "./NewsImage";

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
+import { SmartLink as Link } from "@/components/SmartLink";
 import {
   STATUS_LABELS,
   type Article,
@@ -33,6 +33,7 @@ import {
   IconUsers,
 } from "@/components/Icons";
 import { StudioImage } from "./StudioImage";
+import { StudioArticleBodySkeleton } from "./StudioSkeletons";
 import { getDesktopNavItems, type StudioRoute } from "./studioNavigation";
 
 export function storyStatusTone(
@@ -381,6 +382,7 @@ export function StoryPreviewDrawer({
   currentUser,
   authorName,
   busy = false,
+  bodyLoading = false,
   suppressEscape = false,
   onClose,
   onEdit,
@@ -390,6 +392,7 @@ export function StoryPreviewDrawer({
   currentUser: EditorAccount;
   authorName: string;
   busy?: boolean;
+  bodyLoading?: boolean;
   suppressEscape?: boolean;
   onClose: () => void;
   onEdit: (articleId: string) => void;
@@ -584,11 +587,15 @@ export function StoryPreviewDrawer({
             </figure>
           )}
 
-          <ArticleContent
-            content={article.content}
-            blocks={article.blocks}
-            articleTitle={article.title}
-          />
+          {bodyLoading || article.bodyLoaded === false ? (
+            <StudioArticleBodySkeleton />
+          ) : (
+            <ArticleContent
+              content={article.content}
+              blocks={article.blocks}
+              articleTitle={article.title}
+            />
+          )}
         </div>
 
         <div className="rdx-preview-foot">
@@ -668,6 +675,7 @@ export function StudioSheet({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKey);

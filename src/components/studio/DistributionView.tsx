@@ -5,8 +5,11 @@ import type { Article, NewsletterCampaignItem } from "@/lib/news-types";
 import { formatShortDateWib } from "@/lib/format";
 import { QuoteCardModal } from "@/components/ReaderWidgets";
 import { IconArrowUpRight, IconBell, IconCheck, IconMail, IconPlus, IconSend, IconShare } from "@/components/Icons";
+import { TactileSelect } from "@/components/TactileSelect";
 import { usePublishProgress } from "./PublishProgressProvider";
 import { SegmentedControl, StudioSheet } from "./StudioPrimitives";
+import { StudioListSkeleton } from "./StudioSkeletons";
+import { fetchStudioCached, getStudioCache, invalidateStudioCache } from "./studioDataCache";
 
 interface PushBroadcastRow {
   id: string;
@@ -32,16 +35,24 @@ export function DistributionView({
   );
   const activeTab = onlyFeeds ? "feeds" : subTab;
 
-  const [subCount, setSubCount] = useState(0);
-  const [campaigns, setCampaigns] = useState<NewsletterCampaignItem[]>([]);
+  type NewsletterPayload = { subscriberCount: number; campaigns: NewsletterCampaignItem[] };
+  type PushPayload = { subscriberCount: number; sentToday: number; broadcasts: PushBroadcastRow[] };
+
+  const cachedNl = getStudioCache<NewsletterPayload>("dist:newsletter");
+  const cachedPush = getStudioCache<PushPayload>("dist:push");
+
+  const [subCount, setSubCount] = useState(cachedNl?.data.subscriberCount ?? 0);
+  const [campaigns, setCampaigns] = useState<NewsletterCampaignItem[]>(cachedNl?.data.campaigns ?? []);
+  const [nlLoading, setNlLoading] = useState(!cachedNl && activeTab === "newsletter");
   const [nlSheetOpen, setNlSheetOpen] = useState(false);
   const [subject, setSubject] = useState("Ringkasan Pagi BRH Indonesia");
   const [intro, setIntro] = useState("Pilihan berita terpenting hari ini dari meja redaksi.");
   const [pickedIds, setPickedIds] = useState<string[]>([]);
 
-  const [pushCount, setPushCount] = useState(0);
-  const [sentToday, setSentToday] = useState(0);
-  const [broadcasts, setBroadcasts] = useState<PushBroadcastRow[]>([]);
+  const [pushCount, setPushCount] = useState(cachedPush?.data.subscriberCount ?? 0);
+  const [sentToday, setSentToday] = useState(cachedPush?.data.sentToday ?? 0);
+  const [broadcasts, setBroadcasts] = useState<PushBroadcastRow[]>(cachedPush?.data.broadcasts ?? []);
+  const [pushLoading, setPushLoading] = useState(!cachedPush && activeTab === "push");
   const [pushSheetOpen, setPushSheetOpen] = useState(false);
   const [pushTitle, setPushTitle] = useState("");
   const [pushBody, setPushBody] = useState("");
@@ -53,16 +64,71 @@ export function DistributionView({
 
   const published = articles.filter((a) => a.status === "PUBLISHED" && !a.deletedAt).slice(0, 25);
 
-  const loadData = async () => {
-    const [nRes, pRes] = await Promise.all([
-      fetch("/api/newsletter").then((r) => r.json()).catch(() => ({})),
-      fetch("/api/push").then((r) => r.json()).catch(() => ({})),
-    ]);
-    if (typeof nRes.subscriberCount === "number") setSubCount(nRes.subscriberCount);
-    if (Array.isArray(nRes.campaigns)) setCampaigns(nRes.campaigns as NewsletterCampaignItem[]);
-    if (typeof pRes.subscriberCount === "number") setPushCount(pRes.subscriberCount);
-    if (typeof pRes.sentToday === "number") setSentToday(pRes.sentToday);
-    if (Array.isArray(pRes.broadcasts)) setBroadcasts(pRes.broadcasts as PushBroadcastRow[]);
+  const loadData = async (force = false) => {
+    // Only fetch what the active sub-tab actually needs (0 API calls for static feeds / social!)
+    if (activeTab === "feeds" || activeTab === "social") return;
+
+    if (activeTab === "newsletter") {
+      const cached = !force ? getStudioCache<NewsletterPayload>("dist:newsletter") : null;
+      if (cached) {
+        setSubCount(cached.data.subscriberCount);
+        setCampaigns(cached.data.campaigns);
+        setNlLoading(false);
+        if (cached.fresh) return;
+      } else {
+        setNlLoading(true);
+      }
+      try {
+        const res = await fetchStudioCached<NewsletterPayload>(
+          "dist:newsletter",
+          async () => {
+            const nRes = await fetch("/api/newsletter").then((r) => r.json()).catch(() => ({}));
+            return {
+              subscriberCount: typeof nRes.subscriberCount === "number" ? nRes.subscriberCount : 0,
+              campaigns: Array.isArray(nRes.campaigns) ? (nRes.campaigns as NewsletterCampaignItem[]) : [],
+            };
+          },
+          { force },
+        );
+        setSubCount(res.subscriberCount);
+        setCampaigns(res.campaigns);
+      } finally {
+        setNlLoading(false);
+      }
+      return;
+    }
+
+    if (activeTab === "push") {
+      const cached = !force ? getStudioCache<PushPayload>("dist:push") : null;
+      if (cached) {
+        setPushCount(cached.data.subscriberCount);
+        setSentToday(cached.data.sentToday);
+        setBroadcasts(cached.data.broadcasts);
+        setPushLoading(false);
+        if (cached.fresh) return;
+      } else {
+        setPushLoading(true);
+      }
+      try {
+        const res = await fetchStudioCached<PushPayload>(
+          "dist:push",
+          async () => {
+            const pRes = await fetch("/api/push").then((r) => r.json()).catch(() => ({}));
+            return {
+              subscriberCount: typeof pRes.subscriberCount === "number" ? pRes.subscriberCount : 0,
+              sentToday: typeof pRes.sentToday === "number" ? pRes.sentToday : 0,
+              broadcasts: Array.isArray(pRes.broadcasts) ? (pRes.broadcasts as PushBroadcastRow[]) : [],
+            };
+          },
+          { force },
+        );
+        setPushCount(res.subscriberCount);
+        setSentToday(res.sentToday);
+        setBroadcasts(res.broadcasts);
+      } finally {
+        setPushLoading(false);
+      }
+    }
   };
 
   useEffect(() => {
@@ -70,7 +136,8 @@ export function DistributionView({
       void loadData();
     }, 0);
     return () => window.clearTimeout(id);
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab]);
 
   const sendCampaign = async (action: "save_campaign" | "send_campaign") => {
     setBusy(true);
@@ -93,7 +160,8 @@ export function DistributionView({
         return;
       }
       setNlSheetOpen(false);
-      await loadData();
+      invalidateStudioCache("dist:", true);
+      await loadData(true);
       notify({
         tone: "success",
         message: action === "send_campaign" ? `Buletin dikirim ke ${subCount} pelanggan` : "Draf buletin disimpan",
@@ -126,7 +194,8 @@ export function DistributionView({
       setPushTitle("");
       setPushBody("");
       setPushSheetOpen(false);
-      await loadData();
+      invalidateStudioCache("dist:", true);
+      await loadData(true);
       notify({ tone: "success", message: "Notifikasi kilas dikirim" });
     } finally {
       setBusy(false);
@@ -184,6 +253,9 @@ export function DistributionView({
       <div className="rdx-os-pane rdx-scroll">
         {/* BULETIN — FULL-WIDTH CAMPAIGN HISTORY + SLIDE-OVER BUILDER */}
         {activeTab === "newsletter" && (
+          nlLoading && campaigns.length === 0 ? (
+            <StudioListSkeleton rows={3} />
+          ) : (
           <div className="rdx-col-surface">
             {campaigns.length === 0 ? (
               <div className="rdx-col-empty">
@@ -215,10 +287,14 @@ export function DistributionView({
               ))
             )}
           </div>
+          )
         )}
 
         {/* NOTIFIKASI KILAS — FULL-WIDTH HISTORY + SLIDE-OVER COMPOSER */}
         {activeTab === "push" && (
+          pushLoading && broadcasts.length === 0 ? (
+            <StudioListSkeleton rows={3} />
+          ) : (
           <div className="rdx-col-surface">
             {broadcasts.length === 0 ? (
               <div className="rdx-col-empty">
@@ -248,6 +324,7 @@ export function DistributionView({
               ))
             )}
           </div>
+          )
         )}
 
         {/* POSTER SOSMED — FULL-WIDTH CLEAN ROWS */}
@@ -446,25 +523,27 @@ export function DistributionView({
 
         <label className="rdx-field">
           <span className="rdx-label">Isi Otomatis dari Berita</span>
-          <select
-            className="rdx-select"
+          <TactileSelect
             defaultValue=""
-            onChange={(e) => {
-              const art = published.find((a) => a.id === e.target.value);
+            ariaLabel="Isi Otomatis dari Berita"
+            searchPlaceholder="Cari berita terbit..."
+            onChange={(val) => {
+              const art = published.find((a) => a.id === val);
               if (art) {
                 setPushTitle(`KILAS: ${art.category}`);
                 setPushBody(art.title);
                 setPushUrl(`/berita/${art.slug}`);
               }
             }}
-          >
-            <option value="">— Pilih berita terbit —</option>
-            {published.slice(0, 15).map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.title.slice(0, 70)}
-              </option>
-            ))}
-          </select>
+            options={[
+              { value: "", label: "— Pilih berita terbit —" },
+              ...published.slice(0, 15).map((a) => ({
+                value: a.id,
+                label: a.title,
+                description: a.category,
+              })),
+            ]}
+          />
         </label>
         <label className="rdx-field">
           <span className="rdx-label">Judul Notifikasi *</span>

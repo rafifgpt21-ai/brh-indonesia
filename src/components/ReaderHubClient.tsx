@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
+import { SmartLink as Link } from "./SmartLink";
 import type { Article, CategoryItem, ReaderAccountItem } from "@/lib/news-types";
 import { formatShortDateWib } from "@/lib/format";
 import { IconBookmark, IconCheck, IconTrash, IconUser } from "./Icons";

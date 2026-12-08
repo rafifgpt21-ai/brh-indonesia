@@ -4965,3 +4965,144 @@ body:has(.rdx-root)::-webkit-scrollbar-thumb:active,
     grid-template-columns: 1fr;
   }
 }
+
+/* ==========================================================================
+   TACTILE SELECT & DATE PICKER — Ruang Redaksi Studio Token Overrides
+   ========================================================================== */
+.rdx-root {
+  --tc-h: 32px;
+  --tc-px: 10px;
+  --tc-font-size: 13px;
+  --tc-r-trigger: var(--st-r-md);
+  --tc-r-panel: var(--st-r-lg);
+  --tc-r-inner: 8px;
+  --tc-r-cell: 8px;
+  --tc-trigger-bg: var(--st-raised);
+  --tc-trigger-shadow: var(--st-shadow-raised);
+  --tc-trigger-shadow-hover: var(--st-shadow-raised-hover);
+  --tc-trigger-open-bg: var(--st-selection-soft);
+  --tc-trigger-open-shadow: var(--st-shadow-selected);
+  --tc-panel-bg: rgb(244 246 249 / 95%);
+  --tc-panel-border: rgb(15 23 42 / 12%);
+  --tc-panel-blur: var(--st-glass-blur);
+  --tc-panel-shadow: var(--st-glass-edge), var(--st-shadow-overlay);
+  --tc-well-bg: var(--st-well);
+  --tc-well-focus-bg: var(--st-well-focus);
+  --tc-well-shadow: var(--st-shadow-well);
+  --tc-seam: var(--st-seam);
+  --tc-seam-strong: var(--st-seam-strong);
+  --tc-text: var(--st-text);
+  --tc-text-muted: var(--st-text-muted);
+  --tc-text-disabled: var(--st-text-disabled);
+  --tc-hover-bg: var(--st-ghost-hover-bg);
+  --tc-selected-bg: var(--st-selection-soft);
+  --tc-selected-bg-hover: var(--st-selection-soft-hover);
+  --tc-selection: var(--st-selection);
+  --tc-accent: var(--st-accent);
+  --tc-accent-hover: var(--st-accent-hover);
+  --tc-accent-ink: var(--st-accent-ink);
+  --tc-accent-shadow: var(--st-shadow-primary);
+  --tc-ease: var(--st-ease);
+}
+
+.rdx-root .tc-select-wrap.rdx-filter-select {
+  width: 158px;
+  flex-shrink: 0;
+}
+
+.rdx-root .tc-select-wrap.rdx-filter-select-sm {
+  width: 132px;
+}
+
+@media (max-width: 1023px) {
+  .rdx-root .tc-select-wrap.rdx-filter-select,
+  .rdx-root .tc-select-wrap.rdx-filter-select-sm {
+    flex: 1 1 140px;
+    width: auto;
+    min-width: 0;
+  }
+}
+
+@media (max-width: 767px) {
+  .rdx-root {
+    --tc-h: 40px;
+    --tc-font-size: 15px;
+  }
+
+  .rdx-root .tc-select-wrap.rdx-filter-select,
+  .rdx-root .tc-select-wrap.rdx-filter-select-sm {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+}
+
+@media (pointer: coarse) {
+  .rdx-root {
+    --tc-h: 42px;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .rdx-root .tc-popover {
+    background: var(--st-panel);
+  }
+}
+
+/* ==========================================================================
+   Ruang Redaksi Internal Matte Loading Skeletons
+   ========================================================================== */
+.rdx-skel {
+  position: relative;
+  overflow: hidden;
+  background: var(--st-well);
+  border-radius: var(--st-r-sm);
+}
+
+.rdx-skel::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgb(255 255 255 / 55%) 50%,
+    transparent 100%
+  );
+  animation: rdxSkelSweep 1.35s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@keyframes rdxSkelSweep {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.rdx-skel-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 12px;
+}
+
+.rdx-skel-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+}
+
+.rdx-skel-card {
+  background: var(--st-paper);
+  border: 1px solid var(--st-seam-strong);
+  border-radius: var(--st-r-lg);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rdx-skel::after {
+    animation: none;
+    display: none;
+  }
+}

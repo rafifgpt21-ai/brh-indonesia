@@ -12,8 +12,11 @@ import type {
 } from "@/lib/news-types";
 import { formatFileSize } from "@/lib/image-compression";
 import { IconDownload, IconPlus, IconRefresh, IconTrash } from "@/components/Icons";
+import { TactileSelect } from "@/components/TactileSelect";
 import { usePublishProgress } from "./PublishProgressProvider";
 import { SegmentedControl, StudioSheet, TactileSwitch } from "./StudioPrimitives";
+import { StudioFormSkeleton } from "./StudioSkeletons";
+import { fetchStudioCached, getStudioCache, invalidateStudioCache } from "./studioDataCache";
 
 interface SystemHealth {
   databaseConnected: boolean;
@@ -49,22 +52,61 @@ export function SiteSettingsView({
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ type: "ok" | "error"; text: string } | null>(null);
 
-  const loadAll = useCallback(async () => {
-    const [sRes, rRes] = await Promise.all([
-      fetch("/api/settings?scope=studio").then((r) => r.json()).catch(() => ({})),
-      fetch("/api/redirects").then((r) => r.json()).catch(() => ({})),
-    ]);
+  type SettingsPayload = { ok?: boolean; settings?: SiteSettingsBundle; health?: SystemHealth };
+
+  const applySettings = useCallback((sRes: SettingsPayload) => {
     if (sRes.ok && sRes.settings) {
-      const s = sRes.settings as SiteSettingsBundle;
+      const s = sRes.settings;
       setBrand(s.brand);
       setCompany(s.company);
       setSeo(s.seo);
       setFeatures(s.features);
       setIntegrations(s.integrations ?? {});
-      if (sRes.health) setHealth(sRes.health as SystemHealth);
+      if (sRes.health) setHealth(sRes.health);
     }
-    if (Array.isArray(rRes.redirects)) setRedirects(rRes.redirects as UrlRedirectItem[]);
   }, []);
+
+  const loadAll = useCallback(async (force = false) => {
+    const cachedSettings = !force ? getStudioCache<SettingsPayload>("settings:studio") : null;
+    if (cachedSettings) applySettings(cachedSettings.data);
+
+    const tasks: Array<Promise<unknown>> = [];
+    if (!cachedSettings?.fresh || force) {
+      tasks.push(
+        fetchStudioCached<SettingsPayload>(
+          "settings:studio",
+          async () => {
+            const res = await fetch("/api/settings?scope=studio");
+            return (await res.json()) as SettingsPayload;
+          },
+          { force },
+        )
+          .then(applySettings)
+          .catch(() => {}),
+      );
+    }
+
+    if (activeTab === "seo") {
+      const cachedRedir = !force ? getStudioCache<UrlRedirectItem[]>("settings:redirects") : null;
+      if (cachedRedir) setRedirects(cachedRedir.data);
+      if (!cachedRedir?.fresh || force) {
+        tasks.push(
+          fetchStudioCached<UrlRedirectItem[]>(
+            "settings:redirects",
+            async () => {
+              const r = await fetch("/api/redirects").then((res) => res.json()).catch(() => ({}));
+              return Array.isArray(r.redirects) ? (r.redirects as UrlRedirectItem[]) : [];
+            },
+            { force },
+          )
+            .then(setRedirects)
+            .catch(() => {}),
+        );
+      }
+    }
+
+    await Promise.all(tasks);
+  }, [activeTab, applySettings]);
 
   useEffect(() => {
     const id = window.setTimeout(() => {
@@ -87,7 +129,8 @@ export function SiteSettingsView({
         setMsg({ type: "error", text: data.error ?? "Gagal menyimpan pengaturan." });
         return;
       }
-      await loadAll();
+      invalidateStudioCache("settings:", true);
+      await loadAll(true);
       notify({ tone: "success", message: "Pengaturan disimpan & langsung aktif" });
     } finally {
       setBusy(false);
@@ -112,7 +155,8 @@ export function SiteSettingsView({
       setToPath("");
       setRedirectNote("");
       setRedirectSheetOpen(false);
-      await loadAll();
+      invalidateStudioCache("settings:", true);
+      await loadAll(true);
       notify({ tone: "success", message: "Pengalihan tautan 301 disimpan" });
     } finally {
       setBusy(false);
@@ -134,7 +178,7 @@ export function SiteSettingsView({
   };
 
   if (!brand || !company || !seo || !features) {
-    return <div className="rdx-os-pane">Memuat pengaturan situs...</div>;
+    return <StudioFormSkeleton cards={2} />;
   }
 
   return (
@@ -183,11 +227,22 @@ export function SiteSettingsView({
                 </label>
                 <label className="rdx-field">
                   <span className="rdx-label">Zona Waktu Redaksi</span>
-                  <select className="rdx-select" value={brand.timezone} onChange={(e) => setBrand({ ...brand, timezone: e.target.value as BrandSettings["timezone"] })}>
-                    <option value="WIB">WIB (GMT+7)</option>
-                    <option value="WITA">WITA (GMT+8)</option>
-                    <option value="WIT">WIT (GMT+9)</option>
-                  </select>
+                  <TactileSelect
+                    value={brand.timezone}
+                    ariaLabel="Zona Waktu Redaksi"
+                    searchPlaceholder="Cari zona waktu..."
+                    onChange={(val) =>
+                      setBrand({
+                        ...brand,
+                        timezone: val as BrandSettings["timezone"],
+                      })
+                    }
+                    options={[
+                      { value: "WIB", label: "WIB (GMT+7)" },
+                      { value: "WITA", label: "WITA (GMT+8)" },
+                      { value: "WIT", label: "WIT (GMT+9)" },
+                    ]}
+                  />
                 </label>
               </div>
               <div className="rdx-os-grid-2">
@@ -356,7 +411,8 @@ export function SiteSettingsView({
                         aria-label="Hapus pengalihan"
                         onClick={async () => {
                           await fetch(`/api/redirects?id=${encodeURIComponent(r.id)}`, { method: "DELETE" });
-                          await loadAll();
+                          invalidateStudioCache("settings:", true);
+      await loadAll(true);
                         }}
                       >
                         <IconTrash size={13} />
@@ -425,11 +481,25 @@ export function SiteSettingsView({
               <div className="rdx-os-grid-2">
                 <label className="rdx-field">
                   <span className="rdx-label">Penyedia Asisten AI Redaksi</span>
-                  <select className="rdx-select" value={integrations.aiProvider ?? "builtin"} onChange={(e) => setIntegrations({ ...integrations, aiProvider: e.target.value as IntegrationSettings["aiProvider"] })}>
-                    <option value="builtin">Bawaan Lokal (Gratis Tanpa Kunci API)</option>
-                    <option value="gemini">Google Gemini API</option>
-                    <option value="openai">OpenAI API</option>
-                  </select>
+                  <TactileSelect
+                    value={integrations.aiProvider ?? "builtin"}
+                    ariaLabel="Penyedia Asisten AI Redaksi"
+                    searchPlaceholder="Cari penyedia AI..."
+                    onChange={(val) =>
+                      setIntegrations({
+                        ...integrations,
+                        aiProvider: val as IntegrationSettings["aiProvider"],
+                      })
+                    }
+                    options={[
+                      {
+                        value: "builtin",
+                        label: "Bawaan Lokal (Gratis Tanpa Kunci API)",
+                      },
+                      { value: "gemini", label: "Google Gemini API" },
+                      { value: "openai", label: "OpenAI API" },
+                    ]}
+                  />
                 </label>
                 <label className="rdx-field">
                   <span className="rdx-label">API Key AI (Opsional)</span>

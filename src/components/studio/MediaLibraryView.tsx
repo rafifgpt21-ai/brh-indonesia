@@ -4,7 +4,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { compressImage, formatFileSize } from "@/lib/image-compression";
 import type { MediaAssetItem } from "@/lib/news-types";
 import { IconClose, IconSearch, IconTrash, IconUpload } from "@/components/Icons";
+import { TactileDatePicker } from "@/components/TactileDatePicker";
+import { TactileSelect } from "@/components/TactileSelect";
 import { StudioSheet } from "./StudioPrimitives";
+import { StudioMediaGridSkeleton } from "./StudioSkeletons";
+import { fetchStudioCached, getStudioCache, invalidateStudioCache } from "./studioDataCache";
 
 interface MediaLibraryViewProps {
   pickerMode?: boolean;
@@ -19,7 +23,10 @@ export function MediaLibraryView({
   onClosePicker,
   onPreviewArticle,
 }: MediaLibraryViewProps) {
-  const [assets, setAssets] = useState<MediaAssetItem[]>([]);
+  const [assets, setAssets] = useState<MediaAssetItem[]>(
+    () => getStudioCache<MediaAssetItem[]>("media::")?.data ?? [],
+  );
+  const [loading, setLoading] = useState<boolean>(() => !getStudioCache("media::"));
   const [selected, setSelected] = useState<MediaAssetItem | null>(null);
   const [search, setSearch] = useState("");
   const [kindFilter, setKindFilter] = useState("");
@@ -38,14 +45,33 @@ export function MediaLibraryView({
   const [focalX, setFocalX] = useState(50);
   const [focalY, setFocalY] = useState(50);
 
-  const loadAssets = useCallback(async () => {
-    const params = new URLSearchParams();
-    if (search.trim()) params.set("q", search.trim());
-    if (kindFilter) params.set("kind", kindFilter);
-    const res = await fetch(`/api/media/assets?${params.toString()}`);
-    const data = (await res.json()) as { ok?: boolean; assets?: MediaAssetItem[] };
-    if (data.ok && Array.isArray(data.assets)) {
-      setAssets(data.assets);
+  const loadAssets = useCallback(async (force = false) => {
+    const qTrim = search.trim();
+    const cacheKey = `media:${kindFilter}:${qTrim}`;
+    const cached = !force ? getStudioCache<MediaAssetItem[]>(cacheKey) : null;
+    if (cached) {
+      setAssets(cached.data);
+      setLoading(false);
+      if (cached.fresh) return;
+    } else {
+      setLoading(true);
+    }
+    try {
+      const list = await fetchStudioCached<MediaAssetItem[]>(
+        cacheKey,
+        async () => {
+          const params = new URLSearchParams();
+          if (qTrim) params.set("q", qTrim);
+          if (kindFilter) params.set("kind", kindFilter);
+          const res = await fetch(`/api/media/assets?${params.toString()}`);
+          const data = (await res.json()) as { ok?: boolean; assets?: MediaAssetItem[] };
+          return data.ok && Array.isArray(data.assets) ? data.assets : [];
+        },
+        { force },
+      );
+      setAssets(list);
+    } finally {
+      setLoading(false);
     }
   }, [search, kindFilter]);
 
@@ -99,7 +125,8 @@ export function MediaLibraryView({
           okCount += 1;
         }
       }
-      await loadAssets();
+      invalidateStudioCache("media:", true);
+      await loadAssets(true);
       if (firstErr) {
         setMsg({
           type: "error",
@@ -165,6 +192,7 @@ export function MediaLibraryView({
       setMsg({ type: "error", text: data.error ?? "Gagal menghapus media." });
       return;
     }
+    invalidateStudioCache("media:", true);
     setAssets((prev) => prev.filter((a) => a.id !== asset.id));
     if (selected?.id === asset.id) setSelected(null);
     setMsg({ type: "ok", text: "Berkas media dihapus." });
@@ -184,13 +212,20 @@ export function MediaLibraryView({
               placeholder="Cari nama foto, kredit, keterangan..."
             />
           </div>
-          <select className="rdx-select" value={kindFilter} onChange={(e) => setKindFilter(e.target.value)}>
-            <option value="">Semua Tipe</option>
-            <option value="cover">Foto Sampul</option>
-            <option value="image">Foto Isi</option>
-            <option value="pdf">Dokumen PDF</option>
-            <option value="audio">Audio</option>
-          </select>
+          <TactileSelect
+            className="rdx-filter-select"
+            ariaLabel="Filter tipe media"
+            searchPlaceholder="Cari tipe media..."
+            value={kindFilter}
+            onChange={(val) => setKindFilter(val)}
+            options={[
+              { value: "", label: "Semua Tipe" },
+              { value: "cover", label: "Foto Sampul" },
+              { value: "image", label: "Foto Isi" },
+              { value: "pdf", label: "Dokumen PDF" },
+              { value: "audio", label: "Audio" },
+            ]}
+          />
         </div>
 
         <div style={{ display: "flex", gap: 8 }}>
@@ -221,6 +256,9 @@ export function MediaLibraryView({
         </div>
       )}
 
+      {loading && assets.length === 0 ? (
+        <StudioMediaGridSkeleton count={8} />
+      ) : (
       <div className="rdx-media-grid">
         {assets.map((asset) => {
           const isImg = asset.mimeType.startsWith("image/");
@@ -259,6 +297,7 @@ export function MediaLibraryView({
           );
         })}
       </div>
+      )}
 
       <StudioSheet
         open={selected !== null}
@@ -360,16 +399,28 @@ export function MediaLibraryView({
             <div className="rdx-os-grid-2">
               <label className="rdx-field">
                 <span className="rdx-label">Sumber Lisensi</span>
-                <select className="rdx-select" value={licenseType} onChange={(e) => setLicenseType(e.target.value as MediaAssetItem["licenseType"])}>
-                  <option value="ORIGINAL">Milik Redaksi BRH</option>
-                  <option value="AGENCY">Agensi Berita</option>
-                  <option value="CONTRIBUTOR">Kontributor</option>
-                  <option value="PUBLIC_DOMAIN">Domain Publik / CC</option>
-                </select>
+                <TactileSelect
+                  value={licenseType}
+                  ariaLabel="Sumber Lisensi"
+                  searchPlaceholder="Cari sumber lisensi..."
+                  onChange={(val) =>
+                    setLicenseType(val as MediaAssetItem["licenseType"])
+                  }
+                  options={[
+                    { value: "ORIGINAL", label: "Milik Redaksi BRH" },
+                    { value: "AGENCY", label: "Agensi Berita" },
+                    { value: "CONTRIBUTOR", label: "Kontributor" },
+                    { value: "PUBLIC_DOMAIN", label: "Domain Publik / CC" },
+                  ]}
+                />
               </label>
               <label className="rdx-field">
                 <span className="rdx-label">Masa Berlaku Lisensi</span>
-                <input type="date" className="rdx-input" value={licenseExpiresAt} onChange={(e) => setLicenseExpiresAt(e.target.value)} />
+                <TactileDatePicker
+                  value={licenseExpiresAt}
+                  onChange={(val) => setLicenseExpiresAt(val)}
+                  ariaLabel="Masa Berlaku Lisensi"
+                />
               </label>
             </div>
           </div>

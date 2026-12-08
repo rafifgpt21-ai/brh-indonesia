@@ -1,13 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
+import { SmartLink as Link } from "@/components/SmartLink";
 import type { Article, CategoryItem, EditorAccount, LiveBlogEntryItem } from "@/lib/news-types";
 import { getPermissions } from "@/lib/permissions";
 import { formatTimeWib } from "@/lib/format";
 import { IconArrowUpRight, IconCheck, IconPlus, IconRadio, IconSend, IconTrash } from "@/components/Icons";
+import { TactileSelect } from "@/components/TactileSelect";
 import { usePublishProgress } from "./PublishProgressProvider";
 import { StudioSheet, TactileSwitch } from "./StudioPrimitives";
+import { StudioListSkeleton } from "./StudioSkeletons";
+import { fetchStudioCached, getStudioCache, invalidateStudioCache } from "./studioDataCache";
 
 interface LiveBlogStudioViewProps {
   currentUser: EditorAccount;
@@ -26,7 +29,13 @@ export function LiveBlogStudioView({
   const perms = getPermissions(currentUser);
   const liveArticles = articles.filter((a) => a.isLiveBlog && !a.deletedAt);
   const [selectedId, setSelectedId] = useState<string>(liveArticles[0]?.id ?? "");
-  const [entries, setEntries] = useState<LiveBlogEntryItem[]>([]);
+  const initialLiveId = liveArticles[0]?.id ?? "";
+  const [entries, setEntries] = useState<LiveBlogEntryItem[]>(
+    () => (initialLiveId ? getStudioCache<LiveBlogEntryItem[]>(`live:${initialLiveId}`)?.data ?? [] : []),
+  );
+  const [loadingEntries, setLoadingEntries] = useState<boolean>(
+    () => Boolean(initialLiveId && !getStudioCache(`live:${initialLiveId}`)),
+  );
   const [entryTitle, setEntryTitle] = useState("");
   const [entryContent, setEntryContent] = useState("");
   const [entryPinned, setEntryPinned] = useState(false);
@@ -39,11 +48,31 @@ export function LiveBlogStudioView({
 
   const selectedArticle = liveArticles.find((a) => a.id === selectedId) ?? liveArticles[0] ?? null;
 
-  const loadEntries = useCallback(async (id: string) => {
+  const loadEntries = useCallback(async (id: string, force = false) => {
     if (!id) return;
-    const res = await fetch(`/api/articles/${encodeURIComponent(id)}/live`);
-    const data = (await res.json()) as { ok?: boolean; entries?: LiveBlogEntryItem[] };
-    if (data.ok && Array.isArray(data.entries)) setEntries(data.entries);
+    const cacheKey = `live:${id}`;
+    const cached = !force ? getStudioCache<LiveBlogEntryItem[]>(cacheKey, 15_000) : null;
+    if (cached) {
+      setEntries(cached.data);
+      setLoadingEntries(false);
+      if (cached.fresh) return;
+    } else {
+      setLoadingEntries(true);
+    }
+    try {
+      const list = await fetchStudioCached<LiveBlogEntryItem[]>(
+        cacheKey,
+        async () => {
+          const res = await fetch(`/api/articles/${encodeURIComponent(id)}/live`);
+          const data = (await res.json()) as { ok?: boolean; entries?: LiveBlogEntryItem[] };
+          return data.ok && Array.isArray(data.entries) ? data.entries : [];
+        },
+        { freshTtlMs: 15_000, force },
+      );
+      setEntries(list);
+    } finally {
+      setLoadingEntries(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -119,7 +148,8 @@ export function LiveBlogStudioView({
       setEntryTitle("");
       setEntryContent("");
       setEntryPinned(false);
-      await loadEntries(selectedArticle.id);
+      invalidateStudioCache(`live:${selectedArticle.id}`);
+    await loadEntries(selectedArticle.id, true);
       notify({
         tone: "success",
         message: perms.canPublish ? "Pembaruan tayang langsung" : "Pembaruan dikirim ke meja editor",
@@ -136,7 +166,8 @@ export function LiveBlogStudioView({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ entryId, ...patch }),
     });
-    await loadEntries(selectedArticle.id);
+    invalidateStudioCache(`live:${selectedArticle.id}`);
+    await loadEntries(selectedArticle.id, true);
   };
 
   const toggleLiveStatus = async () => {
@@ -161,20 +192,21 @@ export function LiveBlogStudioView({
     <div className="rdx-os-pane rdx-scroll">
       <div className="rdx-col-head">
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", flex: "1 1 260px" }}>
-          <select
-            className="rdx-select"
+          <TactileSelect
             style={{ maxWidth: 420 }}
             value={selectedArticle?.id ?? ""}
-            onChange={(e) => setSelectedId(e.target.value)}
-            aria-label="Pilih ruang liputan langsung"
-          >
-            {liveArticles.length === 0 && <option value="">Belum ada ruang liputan langsung</option>}
-            {liveArticles.map((a) => (
-              <option key={a.id} value={a.id}>
-                [{a.liveBlogStatus === "LIVE" ? "LIVE" : "SELESAI"}] {a.title.slice(0, 65)}
-              </option>
-            ))}
-          </select>
+            onChange={(val) => setSelectedId(val)}
+            ariaLabel="Pilih ruang liputan langsung"
+            searchPlaceholder="Cari ruang liputan..."
+            options={
+              liveArticles.length === 0
+                ? [{ value: "", label: "Belum ada ruang liputan langsung" }]
+                : liveArticles.map((a) => ({
+                    value: a.id,
+                    label: `[${a.liveBlogStatus === "LIVE" ? "LIVE" : "SELESAI"}] ${a.title}`,
+                  }))
+            }
+          />
           {selectedArticle && (
             <>
               <Link href={`/live/${selectedArticle.slug}`} target="_blank" className="rdx-btn rdx-btn-ghost rdx-btn-sm">
@@ -253,6 +285,9 @@ export function LiveBlogStudioView({
           </form>
 
           {/* Chronological Live Feed */}
+          {loadingEntries && entries.length === 0 ? (
+            <StudioListSkeleton rows={3} />
+          ) : (
           <div className="rdx-col-surface">
             {entries.length === 0 ? (
               <div className="rdx-col-empty">Belum ada pembaruan di linimasa ini.</div>
@@ -291,7 +326,8 @@ export function LiveBlogStudioView({
                         aria-label="Hapus pembaruan"
                         onClick={async () => {
                           await fetch(`/api/articles/${encodeURIComponent(selectedArticle.id)}/live?entryId=${encodeURIComponent(e.id)}`, { method: "DELETE" });
-                          await loadEntries(selectedArticle.id);
+                          invalidateStudioCache(`live:${selectedArticle.id}`);
+    await loadEntries(selectedArticle.id, true);
                         }}
                       >
                         <IconTrash size={12} />
@@ -306,6 +342,7 @@ export function LiveBlogStudioView({
               ))
             )}
           </div>
+          )}
         </div>
       )}
 
@@ -352,13 +389,13 @@ export function LiveBlogStudioView({
         </label>
         <label className="rdx-field">
           <span className="rdx-label">Rubrik</span>
-          <select className="rdx-select" value={newCat} onChange={(e) => setNewCat(e.target.value)}>
-            {categories.map((c) => (
-              <option key={c.id} value={c.name}>
-                {c.name}
-              </option>
-            ))}
-          </select>
+          <TactileSelect
+            value={newCat}
+            onChange={(val) => setNewCat(val)}
+            ariaLabel="Rubrik"
+            searchPlaceholder="Cari rubrik..."
+            options={categories.map((c) => ({ value: c.name, label: c.name }))}
+          />
         </label>
       </StudioSheet>
     </div>

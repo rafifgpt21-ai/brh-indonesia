@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import Link from "next/link";
+import { SmartLink as Link } from "./SmartLink";
 import {
   FORMAT_LABELS,
   type AdCampaignItem,
@@ -12,7 +12,7 @@ import {
 } from "@/lib/news-types";
 import { canEditArticle } from "@/lib/permissions";
 import { formatShortDateWib, formatTimeWib, getInitials, slugify } from "@/lib/format";
-import { BrandWordmark } from "./BrandWordmark";
+import { READER_THEME_EVENT } from "./PortalChrome";
 import { NewsImage } from "./NewsImage";
 import { ArticleContent, extractHeadingsFromBlocks } from "./ArticleContent";
 import {
@@ -24,7 +24,6 @@ import {
   NewsletterInlineBox,
 } from "./ReaderWidgets";
 import {
-  IconArrowLeft,
   IconBookmark,
   IconCheck,
   IconLink,
@@ -60,6 +59,43 @@ const COAUTHOR_LABELS: Record<string, string> = {
   FACT_CHECKER: "Pemeriksa Fakta",
 };
 
+const EDITOR_ME_CACHE_TTL_MS = 60_000;
+let cachedEditorMe: {
+  at: number;
+  authenticated: boolean;
+  account: EditorAccount | null;
+} | null = null;
+let inflightEditorMe: Promise<{
+  authenticated: boolean;
+  account: EditorAccount | null;
+}> | null = null;
+
+async function fetchEditorMeCached(): Promise<{
+  authenticated: boolean;
+  account: EditorAccount | null;
+}> {
+  if (cachedEditorMe && Date.now() - cachedEditorMe.at < EDITOR_ME_CACHE_TTL_MS) {
+    return { authenticated: cachedEditorMe.authenticated, account: cachedEditorMe.account };
+  }
+  if (!inflightEditorMe) {
+    inflightEditorMe = fetch("/api/auth/me")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { authenticated?: boolean; account?: EditorAccount | null } | null) => {
+        const result = {
+          authenticated: Boolean(d?.authenticated),
+          account: d?.account ?? null,
+        };
+        cachedEditorMe = { at: Date.now(), ...result };
+        return result;
+      })
+      .catch(() => ({ authenticated: false, account: null }))
+      .finally(() => {
+        inflightEditorMe = null;
+      });
+  }
+  return inflightEditorMe;
+}
+
 export function ArticleDetailView({
   article,
   relatedArticles,
@@ -76,35 +112,23 @@ export function ArticleDetailView({
   const [copied, setCopied] = useState(false);
   const [bookmarked, setBookmarked] = useState(false);
   const [liveItems, setLiveItems] = useState<LiveBlogEntryItem[]>(liveEntries);
-  const [editorAuthenticated, setEditorAuthenticated] = useState(isAuthenticated);
   const [canEdit, setCanEdit] = useState(editable);
 
   // Lazily check editor edit permissions ONLY if editor hint cookie is present (zero overhead for normal readers)
   useEffect(() => {
     if (isAuthenticated && editable) return;
+    if (!article) return;
     let active = true;
     const hasEditorHint =
       typeof document !== "undefined" &&
       document.cookie.split(";").some((c) => c.trim().startsWith("brhid_editor=1"));
     if (!hasEditorHint) return;
-    if (!article) {
-      void Promise.resolve().then(() => {
-        if (active) setEditorAuthenticated(true);
-      });
-      return () => {
-        active = false;
-      };
-    }
-    void fetch("/api/auth/me")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: { authenticated?: boolean; account?: EditorAccount | null } | null) => {
-        if (!active || !d) return;
-        setEditorAuthenticated(Boolean(d.authenticated));
-        if (d.authenticated && d.account) {
-          setCanEdit(canEditArticle(d.account, article));
-        }
-      })
-      .catch(() => {});
+    void fetchEditorMeCached().then((d) => {
+      if (!active) return;
+      if (d.authenticated && d.account) {
+        setCanEdit(canEditArticle(d.account, article));
+      }
+    });
     return () => {
       active = false;
     };
@@ -133,16 +157,23 @@ export function ArticleDetailView({
         }
       } catch {}
     });
+
+    const onThemeSync = (event: Event) => {
+      const next = (event as CustomEvent<"light" | "dark" | "sepia">).detail;
+      if (next === "light" || next === "dark" || next === "sepia") {
+        setTheme(next);
+      }
+    };
+    window.addEventListener(READER_THEME_EVENT, onThemeSync);
+
     return () => {
       active = false;
+      window.removeEventListener(READER_THEME_EVENT, onThemeSync);
     };
   }, [article?.id]);
 
-  // Track view once for published articles
-  useEffect(() => {
-    if (!article || article.status !== "PUBLISHED") return;
-    void fetch(`/api/articles/${encodeURIComponent(article.id)}?trackView=1`).catch(() => {});
-  }, [article]);
+  // View tracking is consolidated into <ArticleAnalyticsBeacon /> (POST /api/analytics)
+  // to eliminate duplicate heavy GET /api/articles/[id]?trackView=1 requests on every read.
 
   // Auto-refresh live blog every 20 seconds when LIVE
   useEffect(() => {
@@ -185,6 +216,7 @@ export function ArticleDetailView({
     try {
       window.localStorage.setItem("brhid_reader_theme", next);
     } catch {}
+    window.dispatchEvent(new CustomEvent(READER_THEME_EVENT, { detail: next }));
   };
 
   const changeScale = (s: "sm" | "md" | "lg") => {
@@ -249,33 +281,16 @@ export function ArticleDetailView({
 
   if (!article) {
     return (
-      <div className="portal-shell">
-        <header className="portal-header">
-          <div className="page-wrap portal-header-inner">
-            <div className="header-actions" style={{ gap: 10 }}>
-              <Link href="/" className="btn-ghost btn-compact" aria-label="Kembali ke beranda">
-                <IconArrowLeft size={15} />
-                <span className="desktop-only">Beranda</span>
-              </Link>
-              <span className="portal-header-sep" aria-hidden="true" />
-              <BrandWordmark href="/" />
-            </div>
-            <Link href={editorAuthenticated ? "/redaksi" : "/redaksi/masuk"} className="btn-raised btn-compact">
-              {editorAuthenticated ? "Ruang Redaksi" : "Redaksi"}
-            </Link>
-          </div>
-        </header>
-        <main className="page-wrap" style={{ paddingBlock: 72, textAlign: "center" }}>
-          <h1 className="headline-card" style={{ marginBottom: 10 }}>
-            Artikel tidak ditemukan
-          </h1>
-          <p className="card-summary" style={{ marginBottom: 20 }}>
-            Naskah ini mungkin sudah dihapus atau belum diterbitkan.
-          </p>
-          <Link href="/" className="btn-raised">
-            Kembali ke beranda
-          </Link>
-        </main>
+      <div className="page-wrap" style={{ paddingBlock: 72, textAlign: "center" }}>
+        <h1 className="headline-card" style={{ marginBottom: 10 }}>
+          Artikel tidak ditemukan
+        </h1>
+        <p className="card-summary" style={{ marginBottom: 20 }}>
+          Naskah ini mungkin sudah dihapus atau belum diterbitkan.
+        </p>
+        <Link href="/" className="btn-raised">
+          Kembali ke beranda
+        </Link>
       </div>
     );
   }
@@ -298,53 +313,14 @@ export function ArticleDetailView({
   const hasNativeAudioFile = Boolean(article.audioUrl);
 
   return (
-    <div className="portal-shell">
+    <>
       {article.status === "PUBLISHED" && <ArticleAnalyticsBeacon articleId={article.id} />}
-
-      <header className="portal-header">
-        <div className="page-wrap portal-header-inner">
-          <div className="header-actions" style={{ gap: 10 }}>
-            <Link href="/" className="btn-ghost btn-compact" aria-label="Kembali ke beranda">
-              <IconArrowLeft size={15} />
-              <span className="desktop-only">Beranda</span>
-            </Link>
-            <span className="portal-header-sep" aria-hidden="true" />
-            <BrandWordmark href="/" />
-          </div>
-
-          <div className="header-actions">
-            <button
-              type="button"
-              className="btn-ghost btn-icon desktop-only"
-              onClick={() => window.print()}
-              title="Cetak artikel"
-              aria-label="Cetak artikel"
-            >
-              <IconPrinter size={15} />
-            </button>
-
-            {canEdit && (
-              <Link href={`/redaksi?edit=${article.id}`} className="btn-raised btn-compact">
-                <IconPen size={14} />
-                <span>Sunting</span>
-              </Link>
-            )}
-
-            <Link
-              href={editorAuthenticated ? "/redaksi" : "/redaksi/masuk"}
-              className={`btn-raised btn-compact${canEdit ? " desktop-only" : ""}`}
-            >
-              {editorAuthenticated ? "Ruang Redaksi" : "Redaksi"}
-            </Link>
-          </div>
-        </div>
-      </header>
 
       <div className="reading-progress-hairline" aria-hidden="true">
         <div className="reading-progress-fill" style={{ width: `${progress}%` }} />
       </div>
 
-      <main className="page-wrap article-canvas">
+      <div className="page-wrap article-canvas">
         <div className="article-layout" data-has-rail={hasRail ? "true" : undefined}>
           <article className="article-measure">
             {article.status !== "PUBLISHED" && article.status !== "RETRACTED" && (
@@ -364,49 +340,58 @@ export function ArticleDetailView({
               </div>
             )}
 
-            <div className="meta-line" style={{ flexWrap: "wrap" }}>
-              {article.isLiveBlog && (
-                <>
-                  <span className="live-badge">
-                    <IconRadio size={12} />
-                    <span>{article.liveBlogStatus === "LIVE" ? "Liputan Langsung" : "Arsip Liputan"}</span>
-                  </span>
-                  <span className="meta-dot" aria-hidden="true">·</span>
-                </>
-              )}
-              {expert ? (
-                <>
-                  <Link href="/kolom" className="desk-tag">
-                    Kolom Pakar
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+              <div className="meta-line" style={{ flexWrap: "wrap" }}>
+                {article.isLiveBlog && (
+                  <>
+                    <span className="live-badge">
+                      <IconRadio size={12} />
+                      <span>{article.liveBlogStatus === "LIVE" ? "Liputan Langsung" : "Arsip Liputan"}</span>
+                    </span>
+                    <span className="meta-dot" aria-hidden="true">·</span>
+                  </>
+                )}
+                {expert ? (
+                  <>
+                    <Link href="/kolom" className="desk-tag">
+                      Kolom Pakar
+                    </Link>
+                    {article.category.trim().toLowerCase() !== "opini" && (
+                      <>
+                        <span className="meta-dot" aria-hidden="true">·</span>
+                        <Link href={`/rubrik/${categorySlug}`}>{article.category}</Link>
+                      </>
+                    )}
+                  </>
+                ) : (
+                  <Link href={`/rubrik/${categorySlug}`} className="desk-tag">
+                    {article.category}
                   </Link>
-                  {article.category.trim().toLowerCase() !== "opini" && (
-                    <>
-                      <span className="meta-dot" aria-hidden="true">·</span>
-                      <Link href={`/rubrik/${categorySlug}`}>{article.category}</Link>
-                    </>
-                  )}
-                </>
-              ) : (
-                <Link href={`/rubrik/${categorySlug}`} className="desk-tag">
-                  {article.category}
+                )}
+                {showFormatTag && (
+                  <>
+                    <span className="meta-dot" aria-hidden="true">·</span>
+                    <span style={{ fontWeight: 600 }}>{formatLabel}</span>
+                  </>
+                )}
+                {article.location && (
+                  <>
+                    <span className="meta-dot" aria-hidden="true">·</span>
+                    <span>{article.location}</span>
+                  </>
+                )}
+                <span className="meta-dot" aria-hidden="true">·</span>
+                <time dateTime={article.publishedAt ?? article.updatedAt} className="tabular">
+                  {formatShortDateWib(article.publishedAt ?? article.updatedAt)}
+                </time>
+              </div>
+
+              {canEdit && (
+                <Link href={`/redaksi?edit=${article.id}`} prefetchStrategy="none" className="btn-raised btn-compact">
+                  <IconPen size={14} />
+                  <span>Sunting</span>
                 </Link>
               )}
-              {showFormatTag && (
-                <>
-                  <span className="meta-dot" aria-hidden="true">·</span>
-                  <span style={{ fontWeight: 600 }}>{formatLabel}</span>
-                </>
-              )}
-              {article.location && (
-                <>
-                  <span className="meta-dot" aria-hidden="true">·</span>
-                  <span>{article.location}</span>
-                </>
-              )}
-              <span className="meta-dot" aria-hidden="true">·</span>
-              <time dateTime={article.publishedAt ?? article.updatedAt} className="tabular">
-                {formatShortDateWib(article.publishedAt ?? article.updatedAt)}
-              </time>
             </div>
 
             {article.isSponsored && (
@@ -844,7 +829,7 @@ export function ArticleDetailView({
             </aside>
           )}
         </div>
-      </main>
+      </div>
 
       {relatedArticles.length > 0 && (
         <section className="related-band" aria-label="Baca juga">
@@ -881,20 +866,6 @@ export function ArticleDetailView({
           </div>
         </section>
       )}
-
-      <footer className="portal-footer">
-        <div className="page-wrap portal-footer-inner">
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <BrandWordmark href="/" compact />
-            <span>{settings?.brand.footerNote ?? "BRH Indonesia · Jurnalisme Independen"}</span>
-          </div>
-          <div style={{ display: "flex", gap: 14 }}>
-            <Link href="/hak-jawab" className="footer-link">Hak Jawab</Link>
-            <Link href="/redaksi-kami" className="footer-link">Redaksi</Link>
-            <Link href="/" className="footer-link">Beranda</Link>
-          </div>
-        </div>
-      </footer>
 
       {/* Floating Frosted Glass Reader Dock (Text & photos visibly blur beneath it) */}
       <aside className="reader-floating-dock" aria-label="Kontrol membaca cepat">
@@ -964,7 +935,17 @@ export function ArticleDetailView({
         >
           <IconShare size={15} />
         </button>
+
+        <button
+          type="button"
+          className="btn-ghost btn-icon btn-compact desktop-only"
+          onClick={() => window.print()}
+          title="Cetak artikel"
+          aria-label="Cetak artikel"
+        >
+          <IconPrinter size={15} />
+        </button>
       </aside>
-    </div>
+    </>
   );
 }

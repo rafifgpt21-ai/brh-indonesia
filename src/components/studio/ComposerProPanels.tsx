@@ -8,6 +8,7 @@ import type {
 } from "@/lib/news-types";
 import { formatShortDateWib } from "@/lib/format";
 import { IconHistory, IconMic, IconSparkles, IconWifiOff } from "@/components/Icons";
+import { TactileSelect } from "@/components/TactileSelect";
 
 /* 1. Revision History & 1-Click Restore Panel */
 export function ArticleRevisionsPanel({
@@ -137,11 +138,17 @@ export function ArticleCorrectionsPanel({
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
       <form onSubmit={add} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-        <select className="rdx-select" value={type} onChange={(e) => setType(e.target.value as typeof type)}>
-          <option value="UPDATE">Catatan Pembaruan Berita</option>
-          <option value="CORRECTION">Ralat / Koreksi Fakta (Dewan Pers)</option>
-          <option value="RIGHT_OF_REPLY">Hak Jawab Pihak Terkait</option>
-        </select>
+        <TactileSelect
+          value={type}
+          onChange={(val) => setType(val as typeof type)}
+          ariaLabel="Jenis catatan transparansi"
+          searchPlaceholder="Cari jenis catatan..."
+          options={[
+            { value: "UPDATE", label: "Catatan Pembaruan Berita" },
+            { value: "CORRECTION", label: "Ralat / Koreksi Fakta (Dewan Pers)" },
+            { value: "RIGHT_OF_REPLY", label: "Hak Jawab Pihak Terkait" },
+          ]}
+        />
         <textarea
           rows={2}
           className="rdx-textarea"

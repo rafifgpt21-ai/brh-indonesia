@@ -38,7 +38,10 @@ export async function GET(request: NextRequest) {
       orderBy: { createdAt: "desc" },
       take: 150,
     });
-    return NextResponse.json({ ok: true, comments: rows.map(serializeComment) });
+    return NextResponse.json(
+      { ok: true, comments: rows.map(serializeComment) },
+      { headers: { "Cache-Control": "private, no-store" } },
+    );
   }
 
   if (!articleId) return NextResponse.json({ ok: true, comments: [] });
@@ -47,7 +50,14 @@ export async function GET(request: NextRequest) {
     orderBy: { createdAt: "desc" },
     take: 100,
   });
-  return NextResponse.json({ ok: true, comments: rows.map(serializeComment) });
+  return NextResponse.json(
+    { ok: true, comments: rows.map(serializeComment) },
+    {
+      headers: {
+        "Cache-Control": "public, s-maxage=30, stale-while-revalidate=60",
+      },
+    },
+  );
 }
 
 export async function POST(request: Request) {

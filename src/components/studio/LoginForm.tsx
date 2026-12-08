@@ -1,9 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { BrandWordmark } from "@/components/BrandWordmark";
+import { useInstantNavigation } from "@/components/InstantNavigationProvider";
+import { SmartLink as Link } from "@/components/SmartLink";
 import {
   IconAlertCircle,
   IconArrowLeft,
@@ -19,6 +20,7 @@ interface LoginFormProps {
 
 export function LoginForm({ nextPath }: LoginFormProps) {
   const router = useRouter();
+  const { startNavigation } = useInstantNavigation();
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [totpCode, setTotpCode] = useState("");
@@ -63,6 +65,7 @@ export function LoginForm({ nextPath }: LoginFormProps) {
         return;
       }
 
+      startNavigation(safeNext);
       router.replace(safeNext);
       router.refresh();
     } catch {

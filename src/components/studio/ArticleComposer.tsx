@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import Link from "next/link";
+import { SmartLink as Link } from "@/components/SmartLink";
 import {
   ARTICLE_TEMPLATES,
   createBlockId,
@@ -40,6 +40,8 @@ import {
 } from "@/lib/permissions";
 import { MEDIA_PRESETS } from "@/lib/seed-data";
 import { ArticleContent } from "@/components/ArticleContent";
+import { TactileDatePicker } from "@/components/TactileDatePicker";
+import { TactileSelect } from "@/components/TactileSelect";
 import {
   IconAlertCircle,
   IconArchive,
@@ -81,6 +83,7 @@ import {
 import { MediaPickerModal } from "./MediaLibraryView";
 import { usePublishProgress } from "./PublishProgressProvider";
 import { StudioImage } from "./StudioImage";
+import { StudioArticleBodySkeleton } from "./StudioSkeletons";
 
 interface ArticleComposerProps {
   article: Article | null;
@@ -93,6 +96,7 @@ interface ArticleComposerProps {
   onBack: () => void;
   onSaved: (saved: Article) => void;
   onDeleted: (articleId: string) => void;
+  onHydrated?: (full: Article) => void;
 }
 
 interface AutosaveSnapshot {
@@ -272,6 +276,7 @@ export function ArticleComposer({
   onBack,
   onSaved,
   onDeleted,
+  onHydrated,
 }: ArticleComposerProps) {
   const { isPublishing, startPublish } = usePublishProgress();
 
@@ -369,6 +374,9 @@ export function ArticleComposer({
       }).catch(() => {});
     };
   }, [article?.id, editable]);
+  const [bodyLoading, setBodyLoading] = useState<boolean>(
+    Boolean(article?.id && article.bodyLoaded === false),
+  );
   const [blocks, setBlocks] = useState<ArticleBlock[]>(() => {
     if (article && article.blocks.length > 0) {
       return JSON.parse(JSON.stringify(article.blocks)) as ArticleBlock[];
@@ -439,19 +447,34 @@ export function ArticleComposer({
     let alive = true;
     fetch(`/api/articles/${articleId}`)
       .then((r) => r.json())
-      .then((data: { ok?: boolean; notes?: EditorialNote[] }) => {
-        if (alive && data.ok && Array.isArray(data.notes)) {
+      .then((data: { ok?: boolean; article?: Article; notes?: EditorialNote[] }) => {
+        if (!alive || !data.ok) return;
+        if (Array.isArray(data.notes)) {
           setNotes(data.notes);
         }
+        if (data.article && article?.bodyLoaded === false) {
+          const loadedBlocks =
+            data.article.blocks.length > 0
+              ? (JSON.parse(JSON.stringify(data.article.blocks)) as ArticleBlock[])
+              : [createEmptyBlock("text")];
+          setBlocks(loadedBlocks);
+          setBodyLoading(false);
+          onHydrated?.({ ...data.article, bodyLoaded: true });
+        } else {
+          setBodyLoading(false);
+        }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (alive) setBodyLoading(false);
+      });
     return () => {
       alive = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [articleId]);
 
   useEffect(() => {
-    if (!editable) return;
+    if (!editable || bodyLoading) return;
     const timer = window.setTimeout(() => {
       try {
         const raw = window.localStorage.getItem(autosaveKey);
@@ -460,7 +483,7 @@ export function ArticleComposer({
         const differs = article
           ? parsed.title !== article.title ||
             parsed.summary !== article.summary ||
-            JSON.stringify(parsed.blocks) !== JSON.stringify(article.blocks)
+            JSON.stringify(parsed.blocks) !== JSON.stringify(blocks)
           : Boolean(parsed.title.trim() || parsed.summary.trim() || !isBlocksPristine(parsed.blocks));
         if (differs) {
           setRecoveryData(parsed);
@@ -471,7 +494,7 @@ export function ArticleComposer({
     }, 0);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autosaveKey]);
+  }, [autosaveKey, bodyLoading]);
 
   useEffect(() => {
     if (!dirty || !editable) return;
@@ -988,7 +1011,7 @@ export function ArticleComposer({
 
   const handleSave = useCallback(
     async (targetStatus: ArticleStatus, backgroundPublish = false) => {
-      if (!editable) return;
+      if (!editable || bodyLoading) return;
       if (compressingIds.size > 0) {
         setErrorMsg("Tunggu sebentar hingga kompresi foto selesai.");
         return;
@@ -1061,6 +1084,7 @@ export function ArticleComposer({
     },
     [
       editable,
+      bodyLoading,
       compressingIds.size,
       title,
       summary,
@@ -1178,7 +1202,7 @@ export function ArticleComposer({
   const currentAuthorName =
     authors.find((a) => a.id === authorId)?.name ?? article?.author?.name ?? currentUser.name;
 
-  const busy = savingInline || isPublishing;
+  const busy = savingInline || isPublishing || bodyLoading;
 
   const saveStatusText = !editable
     ? "Baca saja"
@@ -1216,22 +1240,21 @@ export function ArticleComposer({
           <label htmlFor={`${idPrefix}-cat`} className="rdx-label">
             Rubrik
           </label>
-          <select
+          <TactileSelect
             id={`${idPrefix}-cat`}
-            className="rdx-select"
             value={category}
             disabled={!editable}
-            onChange={(e) => {
-              setCategory(e.target.value as NewsCategory);
+            ariaLabel="Rubrik"
+            searchPlaceholder="Cari rubrik..."
+            onChange={(val) => {
+              setCategory(val as NewsCategory);
               markDirty();
             }}
-          >
-            {allowedCategories.map((cat) => (
-              <option key={cat} value={cat}>
-                {cat}
-              </option>
-            ))}
-          </select>
+            options={allowedCategories.map((cat) => ({
+              value: cat,
+              label: cat,
+            }))}
+          />
         </div>
 
         <div className="rdx-grid-2">
@@ -1239,22 +1262,23 @@ export function ArticleComposer({
             <label htmlFor={`${idPrefix}-fmt`} className="rdx-label">
               Format
             </label>
-            <select
+            <TactileSelect
               id={`${idPrefix}-fmt`}
-              className="rdx-select"
               value={format}
               disabled={!editable}
-              onChange={(e) => {
-                setFormat(e.target.value as ArticleFormat);
+              ariaLabel="Format"
+              searchPlaceholder="Cari format..."
+              onChange={(val) => {
+                setFormat(val as ArticleFormat);
                 markDirty();
               }}
-            >
-              {(Object.keys(FORMAT_LABELS) as ArticleFormat[]).map((fmt) => (
-                <option key={fmt} value={fmt}>
-                  {FORMAT_LABELS[fmt]}
-                </option>
-              ))}
-            </select>
+              options={(Object.keys(FORMAT_LABELS) as ArticleFormat[]).map(
+                (fmt) => ({
+                  value: fmt,
+                  label: FORMAT_LABELS[fmt],
+                }),
+              )}
+            />
           </div>
 
           <div className="rdx-field">
@@ -1294,14 +1318,13 @@ export function ArticleComposer({
               </button>
             )}
           </div>
-          <input
+          <TactileDatePicker
             id={`${idPrefix}-date`}
-            type="date"
-            className="rdx-input tabular"
             value={publishedDate}
             disabled={!editable}
-            onChange={(e) => {
-              setPublishedDate(e.target.value);
+            ariaLabel="Tanggal Terbit"
+            onChange={(val) => {
+              setPublishedDate(val);
               markDirty();
             }}
           />
@@ -1312,15 +1335,15 @@ export function ArticleComposer({
             Jadwalkan Tayang Otomatis (Opsional)
           </label>
           <div style={{ display: "flex", gap: 6 }}>
-            <input
+            <TactileDatePicker
               id={`${idPrefix}-sched`}
-              type="datetime-local"
-              className="rdx-input tabular"
+              mode="datetime"
               style={{ flex: 1 }}
               value={scheduledAt}
               disabled={!editable || !perms.canPublish}
-              onChange={(e) => {
-                setScheduledAt(e.target.value);
+              ariaLabel="Jadwalkan Tayang Otomatis"
+              onChange={(val) => {
+                setScheduledAt(val);
                 markDirty();
               }}
             />
@@ -1342,13 +1365,13 @@ export function ArticleComposer({
             <label htmlFor={`${idPrefix}-expert`} className="rdx-label">
               Atas Nama Pakar (Kolom Pakar)
             </label>
-            <select
+            <TactileSelect
               id={`${idPrefix}-expert`}
-              className="rdx-select"
               value={expertId}
               disabled={!editable || clearedExperts.length === 0}
-              onChange={(e) => {
-                const nextId = e.target.value;
+              ariaLabel="Atas Nama Pakar"
+              searchPlaceholder="Cari nama pakar..."
+              onChange={(nextId) => {
                 setExpertId(nextId);
                 if (nextId) {
                   if (format === "STANDARD") setFormat("OPINION");
@@ -1358,15 +1381,15 @@ export function ArticleComposer({
                 }
                 markDirty();
               }}
-            >
-              <option value="">Tidak (Berita Redaksi Biasa)</option>
-              {selectableExpertsForComposer.map((exp) => (
-                <option key={exp.id} value={exp.id}>
-                  {exp.name}
-                  {exp.title ? ` — ${exp.title}` : ""}
-                </option>
-              ))}
-            </select>
+              options={[
+                { value: "", label: "Tidak (Berita Redaksi Biasa)" },
+                ...selectableExpertsForComposer.map((exp) => ({
+                  value: exp.id,
+                  label: exp.name,
+                  description: exp.title || undefined,
+                })),
+              ]}
+            />
             {selectedExpert && (
               <span className="rdx-hint">
                 Tayang di Kolom Pakar dengan foto bulat &amp; nama {selectedExpert.name}.
@@ -1379,22 +1402,21 @@ export function ArticleComposer({
           <label htmlFor={`${idPrefix}-author`} className="rdx-label">
             {selectedExpert ? "Editor / Penyiap Naskah" : "Penulis / Byline"}
           </label>
-          <select
+          <TactileSelect
             id={`${idPrefix}-author`}
-            className="rdx-select"
             value={authorId}
             disabled={!editable || !perms.canAssignAuthor}
-            onChange={(e) => {
-              setAuthorId(e.target.value);
+            ariaLabel={selectedExpert ? "Editor / Penyiap Naskah" : "Penulis / Byline"}
+            searchPlaceholder="Cari penulis..."
+            onChange={(val) => {
+              setAuthorId(val);
               markDirty();
             }}
-          >
-            {authors.map((acc) => (
-              <option key={acc.id} value={acc.id}>
-                {acc.name} ({ROLE_LABELS[acc.role]})
-              </option>
-            ))}
-          </select>
+            options={authors.map((acc) => ({
+              value: acc.id,
+              label: `${acc.name} (${ROLE_LABELS[acc.role]})`,
+            }))}
+          />
         </div>
 
         <div className="rdx-field">
@@ -1582,17 +1604,18 @@ export function ArticleComposer({
           <label htmlFor={`${idPrefix}-preset`} className="rdx-label">
             Foto Arsip Redaksi
           </label>
-          <select
+          <TactileSelect
             id={`${idPrefix}-preset`}
-            className="rdx-select"
             disabled={!editable}
+            ariaLabel="Foto Arsip Redaksi"
+            searchPlaceholder="Cari foto arsip..."
             value={
               !previews.cover && MEDIA_PRESETS.some((p) => p.src === coverImage)
                 ? coverImage
                 : "__custom__"
             }
-            onChange={(e) => {
-              const chosen = MEDIA_PRESETS.find((p) => p.src === e.target.value);
+            onChange={(val) => {
+              const chosen = MEDIA_PRESETS.find((p) => p.src === val);
               if (!chosen) return;
               cleanupStagedKey("cover");
               setCoverImage(chosen.src);
@@ -1600,18 +1623,21 @@ export function ArticleComposer({
               if (!coverCredit.trim()) setCoverCredit(chosen.credit);
               markDirty();
             }}
-          >
-            <option value="__custom__">
-              {previews.cover || (coverImage && !MEDIA_PRESETS.some((p) => p.src === coverImage))
-                ? "Foto unggahan sendiri"
-                : "Pilih foto bawaan..."}
-            </option>
-            {MEDIA_PRESETS.map((p) => (
-              <option key={p.id} value={p.src}>
-                {p.label}
-              </option>
-            ))}
-          </select>
+            options={[
+              {
+                value: "__custom__",
+                label:
+                  previews.cover ||
+                  (coverImage && !MEDIA_PRESETS.some((p) => p.src === coverImage))
+                    ? "Foto unggahan sendiri"
+                    : "Pilih foto bawaan...",
+              },
+              ...MEDIA_PRESETS.map((p) => ({
+                value: p.src,
+                label: p.label,
+              })),
+            ]}
+          />
         </div>
 
         <div className="rdx-field">
@@ -2119,6 +2145,12 @@ export function ArticleComposer({
       </div>
 
       <div className="rdx-blocks-flow">
+        {bodyLoading ? (
+          <div style={{ padding: "8px 0" }}>
+            <StudioArticleBodySkeleton />
+          </div>
+        ) : (
+          <>
         {editable && !singleTextOnly && <InlineBlockInserter atIndex={0} onInsert={insertBlock} />}
 
         {blocks.map((blk, i) => {
@@ -2159,6 +2191,8 @@ export function ArticleComposer({
             </div>
           );
         })}
+          </>
+        )}
       </div>
 
       {(showQuickTemplates || (editable && !isMobile)) && (

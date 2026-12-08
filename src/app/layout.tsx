@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Inter, Newsreader, Plus_Jakarta_Sans } from "next/font/google";
-import { NavigationProgress } from "@/components/NavigationProgress";
+import { InstantNavigationProvider } from "@/components/InstantNavigationProvider";
 import { getSiteSettingsServer } from "@/lib/site-config";
 import "./globals.css";
 
@@ -106,8 +106,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
         />
       </head>
       <body>
-        <NavigationProgress />
-        {children}
+        <InstantNavigationProvider>{children}</InstantNavigationProvider>
       </body>
     </html>
   );

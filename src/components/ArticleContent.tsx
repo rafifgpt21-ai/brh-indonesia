@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useState } from "react";
-import Link from "next/link";
+import { SmartLink as Link } from "./SmartLink";
 import {
   detectSocialPlatform,
   getVideoEmbedUrl,

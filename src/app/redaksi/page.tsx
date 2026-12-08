@@ -3,7 +3,11 @@ import { redirect } from "next/navigation";
 import { getCurrentSession } from "@/lib/auth";
 import { getPermissions } from "@/lib/permissions";
 import { getPrisma, hasDatabaseConfig } from "@/lib/prisma";
-import { EXPERT_PUBLIC_SELECT, promoteDueScheduledArticles } from "@/lib/public-data";
+import {
+  ARTICLE_PUBLIC_INCLUDE,
+  STUDIO_ARTICLE_LIST_SELECT,
+  promoteDueScheduledArticles,
+} from "@/lib/public-data";
 import {
   serializeAccount,
   serializeArticle,
@@ -20,17 +24,6 @@ export const metadata: Metadata = {
 };
 
 export const dynamic = "force-dynamic";
-
-const AUTHOR_SELECT = {
-  id: true,
-  name: true,
-  username: true,
-  desk: true,
-  jobTitle: true,
-  avatarUrl: true,
-  bio: true,
-  ukwLevel: true,
-} as const;
 
 export default async function RedaksiPage(props: PageProps<"/redaksi">) {
   const sp = await props.searchParams;
@@ -49,31 +42,30 @@ export default async function RedaksiPage(props: PageProps<"/redaksi">) {
     redirect("/redaksi/masuk");
   }
 
-  // Promote any due scheduled articles before rendering the studio
-  await promoteDueScheduledArticles(true).catch(() => {});
+  // Promote any due scheduled articles using built-in 60s throttle (avoid DB churn per visit)
+  await promoteDueScheduledArticles(false).catch(() => {});
 
   const prisma = getPrisma();
   const now = new Date();
   const perms = getPermissions(session.account);
+  const resolved = resolveStudioRoute(sp, session.account);
+  const directBodyArticleId = resolved.route.edit ?? resolved.route.story ?? null;
 
-  const [articleRows, userRows, categoryRows, expertRows] = await Promise.all([
+  const [articleRows, directArticleRow, userRows, categoryRows, expertRows] = await Promise.all([
     prisma.article.findMany({
-      include: {
-        author: { select: AUTHOR_SELECT },
-        expert: { select: EXPERT_PUBLIC_SELECT },
-        reviewedBy: { select: AUTHOR_SELECT },
-        categoryRef: { select: { slug: true, name: true } },
-        lockedBy: { select: { name: true } },
-        corrections: {
-          orderBy: { createdAt: "desc" },
-          include: {
-            createdBy: { select: { name: true } },
-            linkedArticle: { select: { slug: true, title: true } },
-          },
-        },
-      },
+      select: STUDIO_ARTICLE_LIST_SELECT,
       orderBy: { updatedAt: "desc" },
+      take: 250,
     }),
+    directBodyArticleId
+      ? prisma.article.findUnique({
+          where: { id: directBodyArticleId },
+          include: {
+            ...ARTICLE_PUBLIC_INCLUDE,
+            lockedBy: { select: { name: true } },
+          },
+        })
+      : Promise.resolve(null),
     prisma.editorAccount.findMany({
       orderBy: { createdAt: "asc" },
       include: {
@@ -110,7 +102,13 @@ export default async function RedaksiPage(props: PageProps<"/redaksi">) {
     }),
   ]);
 
-  const articles = articleRows.map(serializeArticle);
+  const directSerialized = directArticleRow ? serializeArticle(directArticleRow) : null;
+  const articles = articleRows.map((row) =>
+    directSerialized && row.id === directSerialized.id ? directSerialized : serializeArticle(row),
+  );
+  if (directSerialized && !articles.some((a) => a.id === directSerialized.id)) {
+    articles.unshift(directSerialized);
+  }
   const categories = categoryRows.map(serializeCategory);
   const experts = expertRows.map((row) => {
     const serialized = serializeExpertColumnist(row);
@@ -144,8 +142,6 @@ export default async function RedaksiPage(props: PageProps<"/redaksi">) {
       phone: u.phone!.trim(),
       jobTitle: u.jobTitle,
     }));
-
-  const resolved = resolveStudioRoute(sp, session.account);
 
   return (
     <NewsroomStudio

@@ -5,6 +5,7 @@ import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import TextAlign from "@tiptap/extension-text-align";
 import Placeholder from "@tiptap/extension-placeholder";
+import { StudioArticleBodySkeleton } from "./StudioSkeletons";
 import {
   IconAlignCenter,
   IconAlignJustify,
@@ -93,9 +94,9 @@ export function RichTextBlockEditor({
 
   if (!editor) {
     return (
-      <div className={framed ? "rdx-tiptap rdx-tiptap-framed" : "rdx-tiptap"}>
-        <div style={{ padding: "16px 24px", fontSize: 13, color: "var(--st-text-muted)" }}>
-          Menyiapkan editor...
+      <div className={framed ? "rdx-tiptap rdx-tiptap-framed" : "rdx-tiptap"} aria-busy="true" aria-label="Menyiapkan editor">
+        <div style={{ padding: "14px 24px" }}>
+          <StudioArticleBodySkeleton />
         </div>
       </div>
     );

@@ -1,21 +1,17 @@
 "use client";
 
 import { useMemo } from "react";
-import Link from "next/link";
+import { SmartLink as Link } from "./SmartLink";
 import type {
   AdCampaignItem,
   Article,
   BriefingPoint,
-  CategoryItem,
   HomepageLayoutData,
-  NavigationItemData,
   SiteSettingsBundle,
   SpecialSeriesItem,
-  TagItem,
 } from "@/lib/news-types";
 import { formatEditionDateWib, formatLongDateTimeWib, formatTimeWib, getInitials } from "@/lib/format";
 import { NewsImage } from "./NewsImage";
-import { PortalChrome } from "./PortalChrome";
 import { AdSlotBanner, NewsletterInlineBox } from "./ReaderWidgets";
 import { IconRadio } from "./Icons";
 
@@ -24,13 +20,9 @@ interface PortalViewProps {
   expertColumns?: Article[];
   briefing: BriefingPoint[];
   settings: SiteSettingsBundle;
-  categories: CategoryItem[];
-  navItems: NavigationItemData[];
   layout: HomepageLayoutData;
-  trendingTags: TagItem[];
   specialSeries: SpecialSeriesItem[];
   ads: Record<string, AdCampaignItem | null>;
-  isAuthenticated?: boolean;
 }
 
 export function PortalView({
@@ -38,13 +30,9 @@ export function PortalView({
   expertColumns = [],
   briefing,
   settings,
-  categories,
-  navItems,
   layout,
-  trendingTags,
   specialSeries,
   ads,
-  isAuthenticated = false,
 }: PortalViewProps) {
   const publishedArticles = useMemo(() => {
     return articles
@@ -191,31 +179,56 @@ export function PortalView({
     });
   }, [layout.sections, publishedArticles, articleById, expertColumns]);
 
-  const hasDedicatedExpertZone = useMemo(
-    () => layout.sections.some((s) => s.enabled && s.type === "EXPERT_COLUMN"),
+  const hasExpertSectionInLayout = useMemo(
+    () => layout.sections.some((s) => s.type === "EXPERT_COLUMN"),
     [layout.sections],
   );
-  const railExpertColumns = useMemo(
-    () => (hasDedicatedExpertZone ? [] : expertColumns.slice(0, 5)),
-    [hasDedicatedExpertZone, expertColumns],
+  const dedicatedExpertZone = useMemo(
+    () =>
+      renderedZones.find(
+        (z) => z.sec.type === "EXPERT_COLUMN" && z.items && z.items.length > 0,
+      ) ?? null,
+    [renderedZones],
   );
-  const railExpertIds = useMemo(
-    () => new Set(railExpertColumns.map((a) => a.id)),
-    [railExpertColumns],
+  const firstIndexZoneId = useMemo(
+    () =>
+      renderedZones.find(
+        (z) => z.sec.type === "INDEX_FEED" && z.items && z.items.length > 0,
+      )?.sec.id ?? null,
+    [renderedZones],
+  );
+
+  // Kolom Pakar always renders vertically on the right side:
+  // docked to the right rail of Indeks Berita when present, otherwise inside broadsheet-rail.
+  const activeVerticalExpert = useMemo(() => {
+    if (dedicatedExpertZone && dedicatedExpertZone.items) {
+      return {
+        title: dedicatedExpertZone.sec.title || "Kolom Pakar",
+        items: dedicatedExpertZone.items,
+      };
+    }
+    if (!hasExpertSectionInLayout && expertColumns.length > 0) {
+      return {
+        title: "Kolom Pakar",
+        items: expertColumns.slice(0, 5),
+      };
+    }
+    return null;
+  }, [dedicatedExpertZone, hasExpertSectionInLayout, expertColumns]);
+
+  const dockExpertInIndexRail = Boolean(activeVerticalExpert && firstIndexZoneId);
+  const railExpertColumns = useMemo(
+    () => (!dockExpertInIndexRail && activeVerticalExpert ? activeVerticalExpert.items : []),
+    [dockExpertInIndexRail, activeVerticalExpert],
+  );
+  const railExpertTitle = activeVerticalExpert?.title || "Kolom Pakar";
+  const allShownExpertIds = useMemo(
+    () => new Set((activeVerticalExpert?.items ?? []).map((a) => a.id)),
+    [activeVerticalExpert],
   );
 
   const firstHeroZone = renderedZones.find((z) => z.sec.type === "BROADSHEET_HERO");
   const leadId = firstHeroZone?.lead?.id;
-
-  const dedicatedExpertIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const z of renderedZones) {
-      if (z.sec.type === "EXPERT_COLUMN" && z.items) {
-        for (const it of z.items) ids.add(it.id);
-      }
-    }
-    return ids;
-  }, [renderedZones]);
 
   // Deduplicate Terkini & Terpopuler strictly against Lead + Trio + Kolom Pakar
   const { latestWire, popularArticles } = useMemo(() => {
@@ -224,13 +237,13 @@ export function PortalView({
     for (const f of firstHeroZone?.features ?? []) heroIds.add(f.id);
 
     const wire = publishedArticles
-      .filter((a) => !heroIds.has(a.id) && !railExpertIds.has(a.id) && !dedicatedExpertIds.has(a.id))
+      .filter((a) => !heroIds.has(a.id) && !allShownExpertIds.has(a.id))
       .slice(0, 5);
     const wireIds = new Set(wire.map((a) => a.id));
 
     const popularPool = [...publishedArticles]
       .sort((a, b) => b.views - a.views)
-      .filter((a) => !heroIds.has(a.id) && !wireIds.has(a.id) && !dedicatedExpertIds.has(a.id));
+      .filter((a) => !heroIds.has(a.id) && !wireIds.has(a.id) && !allShownExpertIds.has(a.id));
 
     const fallbackPopular =
       popularPool.length >= 3
@@ -241,21 +254,33 @@ export function PortalView({
             .slice(0, 5);
 
     return { latestWire: wire, popularArticles: fallbackPopular };
-  }, [publishedArticles, firstHeroZone, leadId, railExpertIds, dedicatedExpertIds]);
+  }, [publishedArticles, firstHeroZone, leadId, allShownExpertIds]);
 
   const showBreakingRibbon = Boolean(breakingState && breakingState.id !== leadId);
+  const announcement = layout.announcementConfig;
+  const showAnnouncement = Boolean(
+    announcement?.enabled &&
+      announcement.text.trim() &&
+      (!announcement.expiresAt || new Date(announcement.expiresAt) > new Date()),
+  );
 
   return (
-    <PortalChrome
-      settings={settings}
-      categories={categories}
-      navItems={navItems}
-      trendingTags={trendingTags}
-      announcement={layout.announcementConfig}
-      isAuthenticated={isAuthenticated}
-    >
-      <div className="portal-stack">
-        {showBreakingRibbon && breakingState && (
+    <div className="portal-stack">
+      {showAnnouncement && announcement && (
+        <div className="announcement-bar" data-tone={announcement.tone}>
+          <div className="page-wrap announcement-bar-inner">
+            {announcement.href ? (
+              <Link href={announcement.href} style={{ textDecoration: "underline", textUnderlineOffset: 3 }}>
+                {announcement.text}
+              </Link>
+            ) : (
+              <span>{announcement.text}</span>
+            )}
+          </div>
+        </div>
+      )}
+
+      {showBreakingRibbon && breakingState && (
           <div className="breaking-band">
             <div className="page-wrap breaking-ribbon">
               <Link href={breakingState.href} className="breaking-link">
@@ -298,7 +323,7 @@ export function PortalView({
             <p style={{ margin: "0 0 14px", color: "var(--text-secondary)" }}>
               Belum ada berita yang diterbitkan. Masuk ke Ruang Redaksi untuk menulis berita pertama.
             </p>
-            <Link href="/redaksi" className="btn-raised">
+            <Link href="/redaksi" prefetchStrategy="none" className="btn-raised">
               Buka Ruang Redaksi
             </Link>
           </div>
@@ -424,18 +449,19 @@ export function PortalView({
                       )}
 
                       {railExpertColumns.length > 0 && (
-                        <div className="rail-section kolom-rail-section" aria-label="Kolom Pakar">
+                        <div className="rail-section kolom-rail-section" aria-label={railExpertTitle}>
                           <div className="kolom-rail-head">
                             <h2 className="kolom-rail-title">
-                              <span>Kolom</span>
+                              <span>{railExpertTitle}</span>
                               <span className="kolom-rail-accent" aria-hidden="true" />
                             </h2>
                             <Link
                               href="/kolom"
-                              className="kolom-rail-more"
+                              className="kolom-rail-more-link"
                               aria-label="Lihat semua Kolom Pakar"
                             >
-                              ›
+                              <span>Semua</span>
+                              <span aria-hidden="true">›</span>
                             </Link>
                           </div>
                           <ol className="kolom-rail-list">
@@ -461,7 +487,7 @@ export function PortalView({
                                     <div className="kolom-expert-name">
                                       {item.expert?.name ?? item.author?.name ?? "Pakar"}
                                     </div>
-                                    <p className="kolom-article-title headline-wire">{item.title}</p>
+                                    <p className="kolom-rail-headline">{item.title}</p>
                                     <time
                                       dateTime={item.publishedAt ?? item.updatedAt}
                                       className="kolom-article-date tabular"
@@ -535,133 +561,9 @@ export function PortalView({
               );
             }
 
-            if (sec.type === "EXPERT_COLUMN" && zone.items && zone.items.length > 0) {
-              const useSplitLayout = zone.items.length >= 3;
-              const leadColumn = zone.items[0];
-              const secondaryColumns = useSplitLayout ? zone.items.slice(1) : zone.items;
-
-              return (
-                <section key={sec.id} className="zone-kolom-band" aria-label={sec.title || "Kolom Pakar"}>
-                  <div className="page-wrap">
-                    <div className="zone-section-head kolom-band-head">
-                      <h2 className="kolom-band-title">
-                        <span>{sec.title || "Kolom Pakar"}</span>
-                        <span className="kolom-rail-accent" aria-hidden="true" />
-                      </h2>
-                      <Link
-                        href="/kolom"
-                        className="kolom-band-more"
-                      >
-                        Semua Kolom →
-                      </Link>
-                    </div>
-
-                    {useSplitLayout ? (
-                      <div className="kolom-band-split">
-                        <article className="kolom-lead-col">
-                          <Link href={`/berita/${leadColumn.slug}`} className="editorial-link story-link kolom-lead-link">
-                            <div className="kolom-lead-author">
-                              <span className="kolom-avatar kolom-avatar-lead" aria-hidden="true">
-                                {leadColumn.expert?.avatarUrl ? (
-                                  // eslint-disable-next-line @next/next/no-img-element
-                                  <img
-                                    src={leadColumn.expert.avatarUrl}
-                                    alt={leadColumn.expert.name}
-                                    loading="lazy"
-                                  />
-                                ) : (
-                                  <span>{getInitials(leadColumn.expert?.name ?? "PK")}</span>
-                                )}
-                              </span>
-                              <div className="kolom-lead-author-meta">
-                                <div className="kolom-lead-expert-name">
-                                  {leadColumn.expert?.name ?? leadColumn.author?.name ?? "Pakar"}
-                                </div>
-                                {(leadColumn.expert?.title || leadColumn.expert?.organization) && (
-                                  <div className="kolom-expert-cred">
-                                    {[leadColumn.expert.title, leadColumn.expert.organization]
-                                      .filter(Boolean)
-                                      .join(" · ")}
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-
-                            <h3 className="kolom-lead-title">{leadColumn.title}</h3>
-                            <p className="card-summary card-summary-clamp kolom-lead-summary">
-                              {leadColumn.summary}
-                            </p>
-                            <time
-                              dateTime={leadColumn.publishedAt ?? leadColumn.updatedAt}
-                              className="kolom-article-date tabular"
-                            >
-                              {formatLongDateTimeWib(leadColumn.publishedAt ?? leadColumn.updatedAt)}
-                            </time>
-                          </Link>
-                        </article>
-
-                        <div className="kolom-sub-grid">
-                          {secondaryColumns.map((item) => (
-                            <article key={item.id} className="kolom-sub-item">
-                              <Link href={`/berita/${item.slug}`} className="editorial-link story-link kolom-sub-link">
-                                <span className="kolom-avatar kolom-avatar-band" aria-hidden="true">
-                                  {item.expert?.avatarUrl ? (
-                                    // eslint-disable-next-line @next/next/no-img-element
-                                    <img src={item.expert.avatarUrl} alt={item.expert.name} loading="lazy" />
-                                  ) : (
-                                    <span>{getInitials(item.expert?.name ?? "PK")}</span>
-                                  )}
-                                </span>
-                                <div className="kolom-rail-copy">
-                                  <div className="kolom-expert-name">
-                                    {item.expert?.name ?? item.author?.name ?? "Pakar"}
-                                  </div>
-                                  <h3 className="kolom-sub-title">{item.title}</h3>
-                                  <time
-                                    dateTime={item.publishedAt ?? item.updatedAt}
-                                    className="kolom-article-date tabular"
-                                  >
-                                    {formatLongDateTimeWib(item.publishedAt ?? item.updatedAt)}
-                                  </time>
-                                </div>
-                              </Link>
-                            </article>
-                          ))}
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="kolom-band-grid">
-                        {secondaryColumns.map((item) => (
-                          <article key={item.id} className="kolom-band-item">
-                            <Link href={`/berita/${item.slug}`} className="editorial-link story-link kolom-rail-link">
-                              <span className="kolom-avatar kolom-avatar-band" aria-hidden="true">
-                                {item.expert?.avatarUrl ? (
-                                  // eslint-disable-next-line @next/next/no-img-element
-                                  <img src={item.expert.avatarUrl} alt={item.expert.name} loading="lazy" />
-                                ) : (
-                                  <span>{getInitials(item.expert?.name ?? "PK")}</span>
-                                )}
-                              </span>
-                              <div className="kolom-rail-copy">
-                                <div className="kolom-expert-name">
-                                  {item.expert?.name ?? item.author?.name ?? "Pakar"}
-                                </div>
-                                <h3 className="kolom-sub-title">{item.title}</h3>
-                                <time
-                                  dateTime={item.publishedAt ?? item.updatedAt}
-                                  className="kolom-article-date tabular"
-                                >
-                                  {formatLongDateTimeWib(item.publishedAt ?? item.updatedAt)}
-                                </time>
-                              </div>
-                            </Link>
-                          </article>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </section>
-              );
+            if (sec.type === "EXPERT_COLUMN") {
+              // Rendered exclusively as a vertical right-side rail (docked beside Indeks Berita or in broadsheet-rail)
+              return null;
             }
 
             if (sec.type === "SPOTLIGHT_DEEP_OPINION" && (zone.deepDive || zone.opinion)) {
@@ -733,58 +635,134 @@ export function PortalView({
             }
 
             if ((sec.type === "INDEX_FEED" || sec.type === "CATEGORY_CLUSTER") && zone.items && zone.items.length > 0) {
+              const showRightKolomRail =
+                sec.type === "INDEX_FEED" &&
+                sec.id === firstIndexZoneId &&
+                dockExpertInIndexRail &&
+                activeVerticalExpert;
+
+              const indexContent = (
+                <>
+                  <div className="zone-section-head">
+                    <h2 className="section-heading">{sec.title}</h2>
+                    <Link
+                      href={sec.categorySlug ? `/rubrik/${sec.categorySlug}` : "/indeks"}
+                      style={{ fontSize: 13, fontWeight: 600, color: "var(--accent-text)" }}
+                    >
+                      Lihat semua →
+                    </Link>
+                  </div>
+                  <div className="index-grid-2">
+                    {zone.items.map((article) => (
+                      <article key={article.id}>
+                        <Link href={`/berita/${article.slug}`} className="editorial-link story-link index-row">
+                          <div className="index-copy">
+                            <div className="meta-line">
+                              <span className="desk-tag">
+                                {article.expert ? `Kolom · ${article.expert.name}` : article.category}
+                              </span>
+                              <span className="meta-dot">·</span>
+                              <span className="tabular">{formatTimeWib(article.publishedAt)} WIB</span>
+                            </div>
+                            <h3 className="headline-row">{article.title}</h3>
+                            <p className="card-summary card-summary-clamp">{article.summary}</p>
+                          </div>
+                          {article.expert && !article.coverImage ? (
+                            <div className="index-thumb index-thumb-expert">
+                              <span className="kolom-avatar kolom-avatar-index" aria-hidden="true">
+                                {article.expert.avatarUrl ? (
+                                  // eslint-disable-next-line @next/next/no-img-element
+                                  <img src={article.expert.avatarUrl} alt={article.expert.name} loading="lazy" />
+                                ) : (
+                                  <span>{getInitials(article.expert.name)}</span>
+                                )}
+                              </span>
+                            </div>
+                          ) : (
+                            <div className="index-thumb">
+                              <NewsImage
+                                src={article.coverImage}
+                                alt={article.coverCaption || article.title}
+                                sizes="156px"
+                              />
+                            </div>
+                          )}
+                        </Link>
+                      </article>
+                    ))}
+                  </div>
+                </>
+              );
+
+              if (showRightKolomRail) {
+                return (
+                  <section key={sec.id} className="zone-index zone-index-with-rail" aria-label={sec.title}>
+                    <div className="index-rail-shell">
+                      <div className="index-main-col">{indexContent}</div>
+                      <aside
+                        className="index-kolom-rail"
+                        aria-label={activeVerticalExpert.title}
+                      >
+                        <div className="index-kolom-sticky">
+                          <div className="kolom-rail-head">
+                            <h2 className="kolom-rail-title">
+                              <span>{activeVerticalExpert.title}</span>
+                              <span className="kolom-rail-accent" aria-hidden="true" />
+                            </h2>
+                            <Link
+                              href="/kolom"
+                              className="kolom-rail-more-link"
+                              aria-label="Lihat semua Kolom Pakar"
+                            >
+                              <span>Semua</span>
+                              <span aria-hidden="true">›</span>
+                            </Link>
+                          </div>
+                          <ol className="kolom-rail-list">
+                            {activeVerticalExpert.items.map((item) => (
+                              <li key={item.id} className="kolom-rail-item">
+                                <Link
+                                  href={`/berita/${item.slug}`}
+                                  className="editorial-link kolom-rail-link"
+                                >
+                                  <span className="kolom-avatar kolom-avatar-rail" aria-hidden="true">
+                                    {item.expert?.avatarUrl ? (
+                                      // eslint-disable-next-line @next/next/no-img-element
+                                      <img
+                                        src={item.expert.avatarUrl}
+                                        alt={item.expert.name}
+                                        loading="lazy"
+                                      />
+                                    ) : (
+                                      <span>{getInitials(item.expert?.name ?? "PK")}</span>
+                                    )}
+                                  </span>
+                                  <div className="kolom-rail-copy">
+                                    <div className="kolom-expert-name">
+                                      {item.expert?.name ?? item.author?.name ?? "Pakar"}
+                                    </div>
+                                    <p className="kolom-rail-headline">{item.title}</p>
+                                    <time
+                                      dateTime={item.publishedAt ?? item.updatedAt}
+                                      className="kolom-article-date tabular"
+                                    >
+                                      {formatLongDateTimeWib(item.publishedAt ?? item.updatedAt)}
+                                    </time>
+                                  </div>
+                                </Link>
+                              </li>
+                            ))}
+                          </ol>
+                        </div>
+                      </aside>
+                    </div>
+                  </section>
+                );
+              }
+
               return (
                 <section key={sec.id} className="zone-index" aria-label={sec.title}>
-                  <div className="page-wrap">
-                    <div className="zone-section-head">
-                      <h2 className="section-heading">{sec.title}</h2>
-                      <Link
-                        href={sec.categorySlug ? `/rubrik/${sec.categorySlug}` : "/indeks"}
-                        style={{ fontSize: 13, fontWeight: 600, color: "var(--accent-text)" }}
-                      >
-                        Lihat semua →
-                      </Link>
-                    </div>
-                    <div className="index-grid-2">
-                      {zone.items.map((article) => (
-                        <article key={article.id}>
-                          <Link href={`/berita/${article.slug}`} className="editorial-link story-link index-row">
-                            <div className="index-copy">
-                              <div className="meta-line">
-                                <span className="desk-tag">
-                                  {article.expert ? `Kolom · ${article.expert.name}` : article.category}
-                                </span>
-                                <span className="meta-dot">·</span>
-                                <span className="tabular">{formatTimeWib(article.publishedAt)} WIB</span>
-                              </div>
-                              <h3 className="headline-row">{article.title}</h3>
-                              <p className="card-summary card-summary-clamp">{article.summary}</p>
-                            </div>
-                            {article.expert && !article.coverImage ? (
-                              <div className="index-thumb index-thumb-expert">
-                                <span className="kolom-avatar kolom-avatar-index" aria-hidden="true">
-                                  {article.expert.avatarUrl ? (
-                                    // eslint-disable-next-line @next/next/no-img-element
-                                    <img src={article.expert.avatarUrl} alt={article.expert.name} loading="lazy" />
-                                  ) : (
-                                    <span>{getInitials(article.expert.name)}</span>
-                                  )}
-                                </span>
-                              </div>
-                            ) : (
-                              <div className="index-thumb">
-                                <NewsImage
-                                  src={article.coverImage}
-                                  alt={article.coverCaption || article.title}
-                                  sizes="156px"
-                                />
-                              </div>
-                            )}
-                          </Link>
-                        </article>
-                      ))}
-                    </div>
-                  </div>
+                  <div className="page-wrap">{indexContent}</div>
                 </section>
               );
             }
@@ -832,6 +810,5 @@ export function PortalView({
           })
         )}
       </div>
-    </PortalChrome>
   );
 }

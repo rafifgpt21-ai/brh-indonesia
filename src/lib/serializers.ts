@@ -349,6 +349,7 @@ export function serializeArticle(raw: RawArticle): Article {
       raw.blocksJson !== undefined || raw.content !== undefined
         ? parseBlocksJson(raw.blocksJson ?? "[]", raw.content ?? "")
         : [],
+    bodyLoaded: raw.blocksJson !== undefined || raw.content !== undefined,
     category: categoryName,
     categoryId: raw.categoryId ?? null,
     categorySlug,

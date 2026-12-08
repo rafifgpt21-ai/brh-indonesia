@@ -243,9 +243,9 @@ const loadSiteSettingsCached = unstable_cache(
   { revalidate: 300, tags: [CACHE_TAGS.SETTINGS] },
 );
 
-export async function getSiteSettingsServer(): Promise<SiteSettingsBundle> {
+export const getSiteSettingsServer = cache(async (): Promise<SiteSettingsBundle> => {
   return loadSiteSettingsCached();
-}
+});
 
 export async function getIntegrationSettingsServer(masked = false): Promise<IntegrationSettings> {
   if (!hasDatabaseConfig()) return { ...DEFAULT_INTEGRATIONS };
@@ -330,10 +330,10 @@ const loadCategoriesCached = unstable_cache(
   { revalidate: 300, tags: [CACHE_TAGS.CATEGORIES] },
 );
 
-export async function getCategoriesServer(activeOnly = true): Promise<CategoryItem[]> {
+export const getCategoriesServer = cache(async (activeOnly = true): Promise<CategoryItem[]> => {
   const all = await loadCategoriesCached();
   return activeOnly ? all.filter((c) => c.active) : all;
-}
+});
 
 const loadNavigationCached = unstable_cache(
   async (): Promise<NavigationItemData[]> => {
@@ -353,9 +353,9 @@ const loadNavigationCached = unstable_cache(
   { revalidate: 300, tags: [CACHE_TAGS.NAVIGATION] },
 );
 
-export async function getNavigationServer(): Promise<NavigationItemData[]> {
+export const getNavigationServer = cache(async (): Promise<NavigationItemData[]> => {
   return loadNavigationCached();
-}
+});
 
 const loadHomepageLayoutCached = unstable_cache(
   async (): Promise<HomepageLayoutData> => {
@@ -387,9 +387,9 @@ const loadHomepageLayoutCached = unstable_cache(
   { revalidate: 300, tags: [CACHE_TAGS.HOMEPAGE] },
 );
 
-export async function getPublishedHomepageLayoutServer(): Promise<HomepageLayoutData> {
+export const getPublishedHomepageLayoutServer = cache(async (): Promise<HomepageLayoutData> => {
   return loadHomepageLayoutCached();
-}
+});
 
 const loadTrendingTagsCached = unstable_cache(
   async (): Promise<TagItem[]> => {
@@ -411,9 +411,9 @@ const loadTrendingTagsCached = unstable_cache(
   { revalidate: 300, tags: [CACHE_TAGS.TAGS] },
 );
 
-export async function getTrendingTagsServer(): Promise<TagItem[]> {
+export const getTrendingTagsServer = cache(async (): Promise<TagItem[]> => {
   return loadTrendingTagsCached();
-}
+});
 
 const loadActiveSeriesCached = unstable_cache(
   async (): Promise<SpecialSeriesItem[]> => {
@@ -435,9 +435,9 @@ const loadActiveSeriesCached = unstable_cache(
   { revalidate: 300, tags: [CACHE_TAGS.SERIES] },
 );
 
-export async function getHomeSpecialSeriesServer(): Promise<SpecialSeriesItem[]> {
+export const getHomeSpecialSeriesServer = cache(async (): Promise<SpecialSeriesItem[]> => {
   return loadActiveSeriesCached();
-}
+});
 
 const loadActiveAdsCached = unstable_cache(
   async (): Promise<AdSlotItem[]> => {
@@ -469,21 +469,23 @@ const loadActiveAdsCached = unstable_cache(
   { revalidate: 60, tags: [CACHE_TAGS.ADS] },
 );
 
-export async function getActiveAdSlotsServer(categoryName?: string): Promise<Record<string, AdCampaignItem | null>> {
-  const settings = await getSiteSettingsServer();
-  if (!settings.features.adsEnabled) return {};
-  const slots = await loadActiveAdsCached();
-  const out: Record<string, AdCampaignItem | null> = {};
-  for (const slot of slots) {
-    const match = (slot.campaigns ?? []).find((c) => {
-      if (c.targetCategories.length === 0) return true;
-      if (!categoryName) return true;
-      return c.targetCategories.includes(categoryName);
-    });
-    out[slot.code] = match ?? null;
-  }
-  return out;
-}
+export const getActiveAdSlotsServer = cache(
+  async (categoryName?: string): Promise<Record<string, AdCampaignItem | null>> => {
+    const settings = await getSiteSettingsServer();
+    if (!settings.features.adsEnabled) return {};
+    const slots = await loadActiveAdsCached();
+    const out: Record<string, AdCampaignItem | null> = {};
+    for (const slot of slots) {
+      const match = (slot.campaigns ?? []).find((c) => {
+        if (c.targetCategories.length === 0) return true;
+        if (!categoryName) return true;
+        return c.targetCategories.includes(categoryName);
+      });
+      out[slot.code] = match ?? null;
+    }
+    return out;
+  },
+);
 
 const loadStaticPageBySlugCached = unstable_cache(
   async (slug: string): Promise<StaticPageItem | null> => {
@@ -498,7 +500,7 @@ const loadStaticPageBySlugCached = unstable_cache(
     }
   },
   ["static-page-by-slug"],
-  { revalidate: 120, tags: [CACHE_TAGS.PAGES] },
+  { revalidate: 300, tags: [CACHE_TAGS.PAGES] },
 );
 
 export const getStaticPageBySlugServer = cache(async (slug: string): Promise<StaticPageItem | null> => {

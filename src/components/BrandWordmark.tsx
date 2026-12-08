@@ -1,16 +1,18 @@
 import Image from "next/image";
-import Link from "next/link";
+import { SmartLink } from "./SmartLink";
 
 interface BrandWordmarkProps {
   href?: string;
   suffix?: string;
   compact?: boolean;
+  onClick?: () => void;
 }
 
 export function BrandWordmark({
   href = "/",
   suffix = "Indonesia",
   compact = false,
+  onClick,
 }: BrandWordmarkProps) {
   const markHeight = compact ? 24 : 30;
   const markWidth = Math.round(markHeight * (988 / 332));
@@ -29,11 +31,25 @@ export function BrandWordmark({
     </span>
   );
 
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className="brand-link"
+        style={{ background: "none", border: 0, padding: 0, cursor: "pointer" }}
+        aria-label={`BRH ${suffix} — Beranda`}
+      >
+        {content}
+      </button>
+    );
+  }
+
   if (!href) return content;
 
   return (
-    <Link href={href} className="brand-link" aria-label={`BRH ${suffix} — Beranda`}>
+    <SmartLink href={href} className="brand-link" aria-label={`BRH ${suffix} — Beranda`}>
       {content}
-    </Link>
+    </SmartLink>
   );
 }

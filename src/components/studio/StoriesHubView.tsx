@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import type {
   Article,
   ArticleStatus,
@@ -20,9 +21,21 @@ import {
   IconTrash,
   IconUser,
 } from "@/components/Icons";
-import { LiveBlogStudioView } from "./LiveBlogStudioView";
 import { SegmentedControl, StoryRow, type SegmentedOption } from "./StudioPrimitives";
+import { StudioListSkeleton } from "./StudioSkeletons";
 import type { StoriesStatusFilter } from "./studioNavigation";
+import { TactileSelect } from "@/components/TactileSelect";
+
+const LiveBlogStudioView = dynamic(
+  () => import("./LiveBlogStudioView").then((m) => m.LiveBlogStudioView),
+  {
+    loading: () => (
+      <div className="rdx-os-pane rdx-scroll">
+        <StudioListSkeleton rows={4} />
+      </div>
+    ),
+  },
+);
 
 interface StoriesHubViewProps {
   currentUser: EditorAccount;
@@ -283,20 +296,20 @@ export function StoriesHubView({
               )}
             </div>
 
-            <select
-              className="rdx-select rdx-filter-select"
-              aria-label="Filter pakar"
+            <TactileSelect
+              className="rdx-filter-select"
+              ariaLabel="Filter pakar"
+              searchPlaceholder="Cari nama pakar..."
               value={expertFilter}
-              onChange={(e) => setExpertFilter(e.target.value)}
-            >
-              <option value="ALL">Semua Pakar ({experts.length})</option>
-              {experts.map((exp) => (
-                <option key={exp.id} value={exp.id}>
-                  {exp.name}
-                  {!exp.active ? " (Nonaktif)" : ""}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => setExpertFilter(val)}
+              options={[
+                { value: "ALL", label: `Semua Pakar (${experts.length})` },
+                ...experts.map((exp) => ({
+                  value: exp.id,
+                  label: `${exp.name}${!exp.active ? " (Nonaktif)" : ""}`,
+                })),
+              ]}
+            />
           </div>
 
           {clearedExperts.length === 0 && (
@@ -439,19 +452,20 @@ export function StoriesHubView({
               )}
             </div>
 
-            <select
-              className="rdx-select rdx-filter-select"
-              aria-label="Filter rubrik"
+            <TactileSelect
+              className="rdx-filter-select"
+              ariaLabel="Filter rubrik"
+              searchPlaceholder="Cari rubrik..."
               value={deskFilter}
-              onChange={(e) => setDeskFilter(e.target.value as "ALL" | NewsCategory)}
-            >
-              <option value="ALL">Semua Rubrik</option>
-              {activeCategoryNames.map((cat) => (
-                <option key={cat} value={cat}>
-                  {cat}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => setDeskFilter(val as "ALL" | NewsCategory)}
+              options={[
+                { value: "ALL", label: "Semua Rubrik" },
+                ...activeCategoryNames.map((cat) => ({
+                  value: cat,
+                  label: cat,
+                })),
+              ]}
+            />
           </div>
 
           {/* Unified Single-Mount Story Surface */}
