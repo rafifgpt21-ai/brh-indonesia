@@ -1,10 +1,13 @@
 import "server-only";
 
+import { cache } from "react";
+import { unstable_cache } from "next/cache";
 import { createClient } from "@libsql/client";
+import { CACHE_TAGS } from "./cache-tags";
 import { getPrisma, hasDatabaseConfig } from "./prisma";
+import { getCategoriesServer } from "./site-config";
 import {
   serializeArticle,
-  serializeCategory,
   serializeLiveEntry,
   serializeSpecialSeries,
   serializeTag,
@@ -31,6 +34,52 @@ export const AUTHOR_SELECT = {
   ukwLevel: true,
 } as const;
 
+const CARD_AUTHOR_SELECT = {
+  id: true,
+  name: true,
+  username: true,
+  desk: true,
+  jobTitle: true,
+  avatarUrl: true,
+  bio: true,
+  ukwLevel: true,
+} as const;
+
+/** Lightweight select for homepage, rubric, index, search, and related cards (omits content/blocksJson/deep relations) */
+export const ARTICLE_CARD_SELECT = {
+  id: true,
+  slug: true,
+  title: true,
+  summary: true,
+  category: true,
+  categoryId: true,
+  format: true,
+  status: true,
+  isLead: true,
+  isBreaking: true,
+  coverImage: true,
+  coverCaption: true,
+  coverCredit: true,
+  coverFocalX: true,
+  coverFocalY: true,
+  tagsJson: true,
+  location: true,
+  readMinutes: true,
+  views: true,
+  authorId: true,
+  publishedAt: true,
+  isLiveBlog: true,
+  liveBlogStatus: true,
+  isSponsored: true,
+  sponsorName: true,
+  accessLevel: true,
+  allowComments: true,
+  createdAt: true,
+  updatedAt: true,
+  author: { select: CARD_AUTHOR_SELECT },
+  categoryRef: { select: { slug: true, name: true } },
+} as const;
+
 export const ARTICLE_PUBLIC_INCLUDE = {
   author: { select: AUTHOR_SELECT },
   reviewedBy: { select: AUTHOR_SELECT },
@@ -48,12 +97,32 @@ export const ARTICLE_PUBLIC_INCLUDE = {
   },
 } as const;
 
-/** Publish any SCHEDULED articles whose scheduledAt <= now (opportunistic helper alongside cron) */
-export async function promoteDueScheduledArticles(): Promise<void> {
+let lastPromoteCheckAt = 0;
+const PROMOTE_COOLDOWN_MS = 60_000;
+
+/** Publish any SCHEDULED articles whose scheduledAt <= now (throttled to avoid write churn on every read) */
+export async function promoteDueScheduledArticles(force = false): Promise<void> {
   if (!hasDatabaseConfig()) return;
+  const nowMs = Date.now();
+  if (!force && nowMs - lastPromoteCheckAt < PROMOTE_COOLDOWN_MS) return;
+  lastPromoteCheckAt = nowMs;
+
   try {
     const prisma = getPrisma();
-    const now = new Date();
+    const now = new Date(nowMs);
+
+    // Single lightweight check before issuing any write queries
+    const hasPendingWork = await prisma.article.findFirst({
+      where: {
+        OR: [
+          { status: "SCHEDULED", deletedAt: null, scheduledAt: { lte: now } },
+          { status: "PUBLISHED", unpublishAt: { lte: now } },
+        ],
+      },
+      select: { id: true },
+    });
+    if (!hasPendingWork) return;
+
     const due = await prisma.article.findMany({
       where: {
         status: "SCHEDULED",
@@ -89,27 +158,35 @@ export async function promoteDueScheduledArticles(): Promise<void> {
   }
 }
 
-export async function getPublishedArticlesServer(limit = 40): Promise<Article[]> {
-  if (!hasDatabaseConfig()) return [];
-  try {
-    await promoteDueScheduledArticles();
-    const prisma = getPrisma();
-    const rows = await prisma.article.findMany({
-      where: { status: "PUBLISHED", deletedAt: null },
-      include: ARTICLE_PUBLIC_INCLUDE,
-      orderBy: [{ publishedAt: "desc" }, { updatedAt: "desc" }],
-      take: limit,
-    });
-    return rows.map(serializeArticle);
-  } catch (err) {
-    console.error("Failed to fetch published articles:", err);
-    return [];
-  }
-}
+const loadPublishedArticlesCached = unstable_cache(
+  async (limit: number): Promise<Article[]> => {
+    if (!hasDatabaseConfig()) return [];
+    try {
+      await promoteDueScheduledArticles(false);
+      const prisma = getPrisma();
+      const rows = await prisma.article.findMany({
+        where: { status: "PUBLISHED", deletedAt: null },
+        select: ARTICLE_CARD_SELECT,
+        orderBy: [{ publishedAt: "desc" }, { updatedAt: "desc" }],
+        take: limit,
+      });
+      return rows.map(serializeArticle);
+    } catch (err) {
+      console.error("Failed to fetch published articles:", err);
+      return [];
+    }
+  },
+  ["published-articles-cards"],
+  { revalidate: 300, tags: [CACHE_TAGS.ARTICLES] },
+);
 
-export async function getPaginatedArticlesServer(params: {
-  page?: number;
-  pageSize?: number;
+export const getPublishedArticlesServer = cache(async (limit = 40): Promise<Article[]> => {
+  return loadPublishedArticlesCached(limit);
+});
+
+async function queryPaginatedArticles(params: {
+  page: number;
+  pageSize: number;
   category?: string;
   categorySlug?: string;
   format?: string;
@@ -119,12 +196,10 @@ export async function getPaginatedArticlesServer(params: {
   dateTo?: string;
   q?: string;
 }): Promise<{ articles: Article[]; total: number; page: number; totalPages: number }> {
-  const page = Math.max(1, params.page ?? 1);
-  const pageSize = Math.min(48, Math.max(1, params.pageSize ?? 12));
+  const { page, pageSize } = params;
   if (!hasDatabaseConfig()) return { articles: [], total: 0, page, totalPages: 1 };
 
   try {
-    await promoteDueScheduledArticles();
     const prisma = getPrisma();
     const where: Record<string, unknown> = {
       status: "PUBLISHED",
@@ -135,19 +210,21 @@ export async function getPaginatedArticlesServer(params: {
       where.category = params.category;
     }
     if (params.categorySlug) {
-      const cat = await prisma.category.findUnique({
-        where: { slug: params.categorySlug },
-        include: { children: { select: { id: true, name: true } } },
-      });
-      if (cat) {
-        const names = [cat.name, ...cat.children.map((c) => c.name)];
-        const ids = [cat.id, ...cat.children.map((c) => c.id)];
+      const allCats = await getCategoriesServer(true);
+      const matched = allCats.find((c) => c.slug === params.categorySlug);
+      if (matched) {
+        const kids = allCats.filter((c) => c.parentId === matched.id);
+        const names = [matched.name, ...kids.map((c) => c.name)];
+        const ids = [matched.id, ...kids.map((c) => c.id)];
         where.OR = [{ categoryId: { in: ids } }, { category: { in: names } }];
       } else {
         return { articles: [], total: 0, page, totalPages: 1 };
       }
     }
-    if (params.format && ["STANDARD", "BRIEF", "DEEP_DIVE", "OPINION", "ANALYSIS", "SPONSORED"].includes(params.format)) {
+    if (
+      params.format &&
+      ["STANDARD", "BRIEF", "DEEP_DIVE", "OPINION", "ANALYSIS", "SPONSORED"].includes(params.format)
+    ) {
       where.format = params.format;
     }
     if (params.authorUsername) {
@@ -175,7 +252,6 @@ export async function getPaginatedArticlesServer(params: {
       const ftsIds = await searchArticleIdsViaFts(query);
       if (ftsIds !== null) {
         if (ftsIds.length === 0) {
-          // Fallback LIKE check in case FTS wasn't updated yet
           where.AND = [
             {
               OR: [
@@ -209,7 +285,7 @@ export async function getPaginatedArticlesServer(params: {
       prisma.article.count({ where }),
       prisma.article.findMany({
         where,
-        include: ARTICLE_PUBLIC_INCLUDE,
+        select: ARTICLE_CARD_SELECT,
         orderBy: [{ publishedAt: "desc" }, { updatedAt: "desc" }],
         skip: (page - 1) * pageSize,
         take: pageSize,
@@ -226,6 +302,67 @@ export async function getPaginatedArticlesServer(params: {
     console.error("Failed paginated articles fetch:", err);
     return { articles: [], total: 0, page, totalPages: 1 };
   }
+}
+
+const loadPaginatedArticlesCached = unstable_cache(
+  async (
+    page: number,
+    pageSize: number,
+    category: string,
+    categorySlug: string,
+    format: string,
+    authorUsername: string,
+    tagSlug: string,
+    dateFrom: string,
+    dateTo: string,
+  ) => {
+    return queryPaginatedArticles({
+      page,
+      pageSize,
+      category: category || undefined,
+      categorySlug: categorySlug || undefined,
+      format: format || undefined,
+      authorUsername: authorUsername || undefined,
+      tagSlug: tagSlug || undefined,
+      dateFrom: dateFrom || undefined,
+      dateTo: dateTo || undefined,
+    });
+  },
+  ["paginated-articles-cards"],
+  { revalidate: 300, tags: [CACHE_TAGS.ARTICLES, CACHE_TAGS.CATEGORIES, CACHE_TAGS.TAGS] },
+);
+
+export async function getPaginatedArticlesServer(params: {
+  page?: number;
+  pageSize?: number;
+  category?: string;
+  categorySlug?: string;
+  format?: string;
+  authorUsername?: string;
+  tagSlug?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  q?: string;
+}): Promise<{ articles: Article[]; total: number; page: number; totalPages: number }> {
+  const page = Math.max(1, params.page ?? 1);
+  const pageSize = Math.min(48, Math.max(1, params.pageSize ?? 12));
+  const q = params.q?.trim();
+
+  if (q) {
+    return queryPaginatedArticles({ ...params, page, pageSize, q });
+  }
+
+  return loadPaginatedArticlesCached(
+    page,
+    pageSize,
+    params.category ?? "",
+    params.categorySlug ?? "",
+    params.format ?? "",
+    params.authorUsername ?? "",
+    params.tagSlug ?? "",
+    params.dateFrom ?? "",
+    params.dateTo ?? "",
+  );
 }
 
 async function searchArticleIdsViaFts(rawQuery: string): Promise<string[] | null> {
@@ -288,9 +425,9 @@ export async function syncArticleSearchIndex(articleId: string): Promise<void> {
   }
 }
 
-export async function getArticleBySlugServer(
+async function queryArticleBySlug(
   slug: string,
-  allowUnpublished = false,
+  allowUnpublished: boolean,
 ): Promise<{
   article: Article | null;
   related: Article[];
@@ -301,20 +438,19 @@ export async function getArticleBySlugServer(
     return { article: null, related: [], liveEntries: [], reactions: {} };
   }
   try {
-    await promoteDueScheduledArticles();
     const prisma = getPrisma();
-    const row = await prisma.article.findUnique({
-      where: { slug },
-      include: {
-        ...ARTICLE_PUBLIC_INCLUDE,
-        reactions: true,
-        liveEntries: {
-          where: allowUnpublished ? {} : { status: "PUBLISHED" },
-          orderBy: [{ isPinned: "desc" }, { createdAt: "desc" }],
-          include: { author: { select: AUTHOR_SELECT } },
+    // Fetch base article + cached recent cards in parallel (zero extra DB round-trip for related!)
+    const [row, recentPublished] = await Promise.all([
+      prisma.article.findUnique({
+        where: { slug },
+        include: {
+          author: { select: AUTHOR_SELECT },
+          reviewedBy: { select: AUTHOR_SELECT },
+          categoryRef: { select: { slug: true, name: true } },
         },
-      },
-    });
+      }),
+      getPublishedArticlesServer(20),
+    ]);
 
     if (!row || row.deletedAt) {
       return { article: null, related: [], liveEntries: [], reactions: {} };
@@ -323,21 +459,41 @@ export async function getArticleBySlugServer(
       return { article: null, related: [], liveEntries: [], reactions: {} };
     }
 
-    const article = serializeArticle(row);
+    // Fetch auxiliary article details in parallel (and skip liveEntries entirely for non-live articles!)
+    const [coAuthors, corrections, reactionRows, liveEntryRows] = await Promise.all([
+      prisma.articleCoAuthor.findMany({
+        where: { articleId: row.id },
+        orderBy: { sortOrder: "asc" },
+        include: { account: { select: AUTHOR_SELECT } },
+      }),
+      prisma.articleCorrection.findMany({
+        where: { articleId: row.id },
+        orderBy: { createdAt: "desc" },
+        include: {
+          linkedArticle: { select: { slug: true, title: true } },
+          createdBy: { select: { name: true } },
+        },
+      }),
+      prisma.articleReaction.findMany({
+        where: { articleId: row.id },
+      }),
+      row.isLiveBlog
+        ? prisma.liveBlogEntry.findMany({
+            where: allowUnpublished ? { articleId: row.id } : { articleId: row.id, status: "PUBLISHED" },
+            orderBy: [{ isPinned: "desc" }, { createdAt: "desc" }],
+            include: { author: { select: AUTHOR_SELECT } },
+          })
+        : Promise.resolve([]),
+    ]);
 
-    const relatedRows = await prisma.article.findMany({
-      where: {
-        status: "PUBLISHED",
-        deletedAt: null,
-        id: { not: row.id },
-      },
-      include: ARTICLE_PUBLIC_INCLUDE,
-      orderBy: [{ publishedAt: "desc" }, { updatedAt: "desc" }],
-      take: 12,
+    const article = serializeArticle({
+      ...row,
+      coAuthors,
+      corrections,
     });
 
-    const related = relatedRows
-      .map(serializeArticle)
+    const related = recentPublished
+      .filter((a) => a.id !== row.id)
       .sort((a, b) => {
         const sameA = a.category === article.category ? 1 : 0;
         const sameB = b.category === article.category ? 1 : 0;
@@ -354,14 +510,14 @@ export async function getArticleBySlugServer(
       IMPORTANT: 0,
       INSPIRING: 0,
     };
-    for (const r of row.reactions) {
+    for (const r of reactionRows) {
       reactions[r.reactionType] = r.count;
     }
 
     return {
       article,
       related,
-      liveEntries: row.liveEntries.map(serializeLiveEntry),
+      liveEntries: liveEntryRows.map(serializeLiveEntry),
       reactions,
     };
   } catch (err) {
@@ -370,147 +526,184 @@ export async function getArticleBySlugServer(
   }
 }
 
-export async function getCategoryBySlugServer(slug: string): Promise<{
-  category: CategoryItem | null;
-  children: CategoryItem[];
-  parent: CategoryItem | null;
-}> {
-  if (!hasDatabaseConfig()) return { category: null, children: [], parent: null };
-  try {
-    const prisma = getPrisma();
-    const row = await prisma.category.findUnique({
-      where: { slug },
-      include: {
-        leadEditor: { select: { name: true } },
-        _count: { select: { articles: true } },
-        parent: { include: { leadEditor: { select: { name: true } } } },
-        children: {
-          where: { active: true },
-          orderBy: { sortOrder: "asc" },
-          include: { leadEditor: { select: { name: true } }, _count: { select: { articles: true } } },
-        },
-      },
-    });
-    if (!row || !row.active) return { category: null, children: [], parent: null };
-    return {
-      category: serializeCategory(row),
-      children: row.children.map(serializeCategory),
-      parent: row.parent ? serializeCategory(row.parent) : null,
-    };
-  } catch {
-    return { category: null, children: [], parent: null };
-  }
-}
+const loadPublicArticleBySlugCached = unstable_cache(
+  async (slug: string) => queryArticleBySlug(slug, false),
+  ["public-article-by-slug"],
+  { revalidate: 300, tags: [CACHE_TAGS.ARTICLES] },
+);
 
-export async function getTagBySlugServer(slug: string): Promise<TagItem | null> {
-  if (!hasDatabaseConfig()) return null;
-  try {
-    const prisma = getPrisma();
-    const row = await prisma.tag.findUnique({
-      where: { slug },
-      include: { _count: { select: { articles: true } } },
-    });
-    return row ? serializeTag(row) : null;
-  } catch {
-    return null;
-  }
-}
+export const getArticleBySlugServer = cache(
+  async (
+    slug: string,
+    allowUnpublished = false,
+  ): Promise<{
+    article: Article | null;
+    related: Article[];
+    liveEntries: LiveBlogEntryItem[];
+    reactions: Record<string, number>;
+  }> => {
+    if (allowUnpublished) {
+      return queryArticleBySlug(slug, true);
+    }
+    return loadPublicArticleBySlugCached(slug);
+  },
+);
 
-export async function getSpecialSeriesBySlugServer(slug: string): Promise<SpecialSeriesItem | null> {
-  if (!hasDatabaseConfig()) return null;
-  try {
-    const prisma = getPrisma();
-    const row = await prisma.specialSeries.findUnique({
-      where: { slug },
-      include: {
-        _count: { select: { articles: true } },
-        articles: {
-          orderBy: { sortOrder: "asc" },
-          include: {
-            article: { include: ARTICLE_PUBLIC_INCLUDE },
+export const getCategoryBySlugServer = cache(
+  async (
+    slug: string,
+  ): Promise<{
+    category: CategoryItem | null;
+    children: CategoryItem[];
+    parent: CategoryItem | null;
+  }> => {
+    const allCats = await getCategoriesServer(true);
+    const category = allCats.find((c) => c.slug === slug) ?? null;
+    if (!category) return { category: null, children: [], parent: null };
+    const children = allCats.filter((c) => c.parentId === category.id);
+    const parent = category.parentId ? allCats.find((c) => c.id === category.parentId) ?? null : null;
+    return { category, children, parent };
+  },
+);
+
+const loadTagBySlugCached = unstable_cache(
+  async (slug: string): Promise<TagItem | null> => {
+    if (!hasDatabaseConfig()) return null;
+    try {
+      const prisma = getPrisma();
+      const row = await prisma.tag.findUnique({
+        where: { slug },
+        include: { _count: { select: { articles: true } } },
+      });
+      return row ? serializeTag(row) : null;
+    } catch {
+      return null;
+    }
+  },
+  ["tag-by-slug"],
+  { revalidate: 60, tags: [CACHE_TAGS.TAGS] },
+);
+
+export const getTagBySlugServer = cache(async (slug: string): Promise<TagItem | null> => {
+  return loadTagBySlugCached(slug);
+});
+
+const loadSpecialSeriesBySlugCached = unstable_cache(
+  async (slug: string): Promise<SpecialSeriesItem | null> => {
+    if (!hasDatabaseConfig()) return null;
+    try {
+      const prisma = getPrisma();
+      const row = await prisma.specialSeries.findUnique({
+        where: { slug },
+        include: {
+          _count: { select: { articles: true } },
+          articles: {
+            where: { article: { status: "PUBLISHED", deletedAt: null } },
+            orderBy: { sortOrder: "asc" },
+            include: {
+              article: { select: ARTICLE_CARD_SELECT },
+            },
           },
         },
-      },
-    });
-    if (!row || !row.active) return null;
-    const filtered = {
-      ...row,
-      articles: row.articles.filter((a) => a.article.status === "PUBLISHED" && !a.article.deletedAt),
-    };
-    return serializeSpecialSeries(filtered);
-  } catch {
-    return null;
-  }
-}
+      });
+      if (!row || !row.active) return null;
+      return serializeSpecialSeries(row);
+    } catch {
+      return null;
+    }
+  },
+  ["special-series-by-slug"],
+  { revalidate: 60, tags: [CACHE_TAGS.SERIES, CACHE_TAGS.ARTICLES] },
+);
 
-export async function getAuthorByUsernameServer(username: string): Promise<
-  (AuthorSummary & { role: string; ukwNumber?: string | null; articleCount: number }) | null
-> {
-  if (!hasDatabaseConfig()) return null;
-  try {
-    const prisma = getPrisma();
-    const row = await prisma.editorAccount.findUnique({
-      where: { username },
-      include: {
-        _count: { select: { authoredArticles: { where: { status: "PUBLISHED", deletedAt: null } } } },
-      },
-    });
-    if (!row || !row.active) return null;
-    return {
-      id: row.id,
-      name: row.name,
-      username: row.username,
-      desk: row.desk,
-      jobTitle: row.jobTitle,
-      avatarUrl: row.avatarUrl,
-      bio: row.bio,
-      role: row.role,
-      ukwLevel: row.ukwLevel,
-      ukwNumber: row.ukwNumber,
-      articleCount: row._count.authoredArticles,
-    };
-  } catch {
-    return null;
-  }
-}
+export const getSpecialSeriesBySlugServer = cache(async (slug: string): Promise<SpecialSeriesItem | null> => {
+  return loadSpecialSeriesBySlugCached(slug);
+});
 
-export async function getMastheadTeamServer(): Promise<
-  Array<{
-    id: string;
-    name: string;
-    username: string;
-    role: string;
-    desk: string;
-    jobTitle: string;
-    avatarUrl: string | null;
-    bio: string | null;
-    ukwLevel: string | null;
-    ukwNumber: string | null;
-  }>
-> {
-  if (!hasDatabaseConfig()) return [];
-  try {
-    const prisma = getPrisma();
-    return prisma.editorAccount.findMany({
-      where: { active: true, showInMasthead: true },
-      orderBy: [{ mastheadOrder: "asc" }, { createdAt: "asc" }],
-      select: {
-        id: true,
-        name: true,
-        username: true,
-        role: true,
-        desk: true,
-        jobTitle: true,
-        avatarUrl: true,
-        bio: true,
-        ukwLevel: true,
-        ukwNumber: true,
-      },
-    });
-  } catch {
-    return [];
-  }
-}
+const loadAuthorByUsernameCached = unstable_cache(
+  async (
+    username: string,
+  ): Promise<(AuthorSummary & { role: string; ukwNumber?: string | null; articleCount: number }) | null> => {
+    if (!hasDatabaseConfig()) return null;
+    try {
+      const prisma = getPrisma();
+      const row = await prisma.editorAccount.findUnique({
+        where: { username },
+        include: {
+          _count: { select: { authoredArticles: { where: { status: "PUBLISHED", deletedAt: null } } } },
+        },
+      });
+      if (!row || !row.active) return null;
+      return {
+        id: row.id,
+        name: row.name,
+        username: row.username,
+        desk: row.desk,
+        jobTitle: row.jobTitle,
+        avatarUrl: row.avatarUrl,
+        bio: row.bio,
+        role: row.role,
+        ukwLevel: row.ukwLevel,
+        ukwNumber: row.ukwNumber,
+        articleCount: row._count.authoredArticles,
+      };
+    } catch {
+      return null;
+    }
+  },
+  ["author-by-username"],
+  { revalidate: 60, tags: [CACHE_TAGS.ARTICLES, CACHE_TAGS.SETTINGS] },
+);
+
+export const getAuthorByUsernameServer = cache(async (username: string) => {
+  return loadAuthorByUsernameCached(username);
+});
+
+const loadMastheadTeamCached = unstable_cache(
+  async (): Promise<
+    Array<{
+      id: string;
+      name: string;
+      username: string;
+      role: string;
+      desk: string;
+      jobTitle: string;
+      avatarUrl: string | null;
+      bio: string | null;
+      ukwLevel: string | null;
+      ukwNumber: string | null;
+    }>
+  > => {
+    if (!hasDatabaseConfig()) return [];
+    try {
+      const prisma = getPrisma();
+      return prisma.editorAccount.findMany({
+        where: { active: true, showInMasthead: true },
+        orderBy: [{ mastheadOrder: "asc" }, { createdAt: "asc" }],
+        select: {
+          id: true,
+          name: true,
+          username: true,
+          role: true,
+          desk: true,
+          jobTitle: true,
+          avatarUrl: true,
+          bio: true,
+          ukwLevel: true,
+          ukwNumber: true,
+        },
+      });
+    } catch {
+      return [];
+    }
+  },
+  ["masthead-team"],
+  { revalidate: 120, tags: [CACHE_TAGS.SETTINGS] },
+);
+
+export const getMastheadTeamServer = cache(async () => {
+  return loadMastheadTeamCached();
+});
 
 export function buildBriefingFromArticles(articles: Article[], limit = 4): BriefingPoint[] {
   return articles.slice(0, limit).map((art) => ({

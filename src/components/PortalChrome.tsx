@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import Link from "next/link";
+import Link, { useLinkStatus } from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import type {
   AnnouncementConfig,
@@ -32,6 +32,11 @@ interface PortalChromeProps {
   children: React.ReactNode;
 }
 
+function NavPendingDot() {
+  const { pending } = useLinkStatus();
+  return <span aria-hidden="true" className={`nav-link-pending${pending ? " is-pending" : ""}`} />;
+}
+
 export function PortalChrome({
   settings,
   categories,
@@ -47,9 +52,10 @@ export function PortalChrome({
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [theme, setTheme] = useState<"light" | "dark" | "sepia">("light");
+  const [editorAuthenticated, setEditorAuthenticated] = useState(isAuthenticated);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Register PWA Service Worker + restore reader theme preference
+  // Register PWA Service Worker + restore reader theme preference + detect editor hint cookie
   useEffect(() => {
     let active = true;
     void Promise.resolve().then(() => {
@@ -59,6 +65,9 @@ export function PortalChrome({
         if (savedTheme === "dark" || savedTheme === "sepia" || savedTheme === "light") {
           setTheme(savedTheme);
           document.documentElement.dataset.readerTheme = savedTheme;
+        }
+        if (document.cookie.split(";").some((c) => c.trim().startsWith("brhid_editor=1"))) {
+          setEditorAuthenticated(true);
         }
       } catch {}
     });
@@ -176,7 +185,8 @@ export function PortalChrome({
               className="nav-link"
               data-active={isHomeActive ? "true" : undefined}
             >
-              Terbaru
+              <span>Terbaru</span>
+              <NavPendingDot />
             </Link>
             {headerNav.slice(0, 7).map((item) => (
               <Link
@@ -187,7 +197,8 @@ export function PortalChrome({
                 className="nav-link"
                 data-active={activeCategorySlug && item.targetSlug === activeCategorySlug ? "true" : undefined}
               >
-                {item.label}
+                <span>{item.label}</span>
+                <NavPendingDot />
               </Link>
             ))}
           </nav>
@@ -226,10 +237,10 @@ export function PortalChrome({
             )}
 
             <Link
-              href={isAuthenticated ? "/redaksi" : "/redaksi/masuk"}
+              href={editorAuthenticated ? "/redaksi" : "/redaksi/masuk"}
               className="btn-raised btn-compact"
             >
-              {isAuthenticated ? "Ruang Redaksi" : "Redaksi"}
+              {editorAuthenticated ? "Ruang Redaksi" : "Redaksi"}
             </Link>
           </div>
         </div>
@@ -319,7 +330,7 @@ export function PortalChrome({
               <Link href="/rss.xml" className="footer-link">RSS</Link>
               <Link href="/sitemap.xml" className="footer-link">Sitemap</Link>
               <Link href="/kebijakan-privasi" className="footer-link">Privasi</Link>
-              <Link href={isAuthenticated ? "/redaksi" : "/redaksi/masuk"} className="footer-link">
+              <Link href={editorAuthenticated ? "/redaksi" : "/redaksi/masuk"} className="footer-link">
                 Ruang Redaksi
               </Link>
             </div>

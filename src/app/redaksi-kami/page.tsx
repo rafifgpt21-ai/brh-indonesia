@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { PortalChrome } from "@/components/PortalChrome";
-import { getCurrentSession } from "@/lib/auth";
 import { getInitials } from "@/lib/format";
 import { ROLE_LABELS, type EditorRole } from "@/lib/news-types";
 import { getMastheadTeamServer } from "@/lib/public-data";
@@ -12,7 +11,7 @@ import {
   getTrendingTagsServer,
 } from "@/lib/site-config";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 120;
 
 export const metadata: Metadata = {
   title: "Susunan Redaksi (Box Redaksi)",
@@ -20,8 +19,7 @@ export const metadata: Metadata = {
 };
 
 export default async function MastheadPage() {
-  const [session, settings, categories, navItems, trendingTags, team] = await Promise.all([
-    getCurrentSession(),
+  const [settings, categories, navItems, trendingTags, team] = await Promise.all([
     getSiteSettingsServer(),
     getCategoriesServer(true),
     getNavigationServer(),
@@ -37,7 +35,6 @@ export default async function MastheadPage() {
       categories={categories}
       navItems={navItems}
       trendingTags={trendingTags}
-      isAuthenticated={Boolean(session)}
     >
       <div className="page-wrap portal-page-wrap">
         <div className="portal-page-header">

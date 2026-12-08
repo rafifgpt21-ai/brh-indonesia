@@ -6,9 +6,11 @@ import {
   FORMAT_LABELS,
   type AdCampaignItem,
   type Article,
+  type EditorAccount,
   type LiveBlogEntryItem,
   type SiteSettingsBundle,
 } from "@/lib/news-types";
+import { canEditArticle } from "@/lib/permissions";
 import { formatShortDateWib, formatTimeWib, getInitials, slugify } from "@/lib/format";
 import { BrandWordmark } from "./BrandWordmark";
 import { NewsImage } from "./NewsImage";
@@ -74,6 +76,39 @@ export function ArticleDetailView({
   const [copied, setCopied] = useState(false);
   const [bookmarked, setBookmarked] = useState(false);
   const [liveItems, setLiveItems] = useState<LiveBlogEntryItem[]>(liveEntries);
+  const [editorAuthenticated, setEditorAuthenticated] = useState(isAuthenticated);
+  const [canEdit, setCanEdit] = useState(editable);
+
+  // Lazily check editor edit permissions ONLY if editor hint cookie is present (zero overhead for normal readers)
+  useEffect(() => {
+    if (isAuthenticated && editable) return;
+    let active = true;
+    const hasEditorHint =
+      typeof document !== "undefined" &&
+      document.cookie.split(";").some((c) => c.trim().startsWith("brhid_editor=1"));
+    if (!hasEditorHint) return;
+    if (!article) {
+      void Promise.resolve().then(() => {
+        if (active) setEditorAuthenticated(true);
+      });
+      return () => {
+        active = false;
+      };
+    }
+    void fetch("/api/auth/me")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { authenticated?: boolean; account?: EditorAccount | null } | null) => {
+        if (!active || !d) return;
+        setEditorAuthenticated(Boolean(d.authenticated));
+        if (d.authenticated && d.account) {
+          setCanEdit(canEditArticle(d.account, article));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [article, editable, isAuthenticated]);
 
   useEffect(() => {
     let active = true;
@@ -225,8 +260,8 @@ export function ArticleDetailView({
               <span className="portal-header-sep" aria-hidden="true" />
               <BrandWordmark href="/" />
             </div>
-            <Link href={isAuthenticated ? "/redaksi" : "/redaksi/masuk"} className="btn-raised btn-compact">
-              {isAuthenticated ? "Ruang Redaksi" : "Redaksi"}
+            <Link href={editorAuthenticated ? "/redaksi" : "/redaksi/masuk"} className="btn-raised btn-compact">
+              {editorAuthenticated ? "Ruang Redaksi" : "Redaksi"}
             </Link>
           </div>
         </header>
@@ -286,7 +321,7 @@ export function ArticleDetailView({
               <IconPrinter size={15} />
             </button>
 
-            {editable && (
+            {canEdit && (
               <Link href={`/redaksi?edit=${article.id}`} className="btn-raised btn-compact">
                 <IconPen size={14} />
                 <span>Sunting</span>
@@ -294,10 +329,10 @@ export function ArticleDetailView({
             )}
 
             <Link
-              href={isAuthenticated ? "/redaksi" : "/redaksi/masuk"}
-              className={`btn-raised btn-compact${editable ? " desktop-only" : ""}`}
+              href={editorAuthenticated ? "/redaksi" : "/redaksi/masuk"}
+              className={`btn-raised btn-compact${canEdit ? " desktop-only" : ""}`}
             >
-              {isAuthenticated ? "Ruang Redaksi" : "Redaksi"}
+              {editorAuthenticated ? "Ruang Redaksi" : "Redaksi"}
             </Link>
           </div>
         </div>

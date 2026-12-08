@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Inter, Newsreader, Plus_Jakarta_Sans } from "next/font/google";
+import { NavigationProgress } from "@/components/NavigationProgress";
 import { getSiteSettingsServer } from "@/lib/site-config";
 import "./globals.css";
 
@@ -104,7 +105,10 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
           dangerouslySetInnerHTML={{ __html: JSON.stringify(orgJsonLd) }}
         />
       </head>
-      <body>{children}</body>
+      <body>
+        <NavigationProgress />
+        {children}
+      </body>
     </html>
   );
 }

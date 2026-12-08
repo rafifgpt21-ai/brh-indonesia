@@ -3,7 +3,6 @@ import Link from "next/link";
 import { notFound, permanentRedirect, redirect } from "next/navigation";
 import { ArticleFeedGrid, PaginationNav } from "@/components/ArticleListCard";
 import { PortalChrome } from "@/components/PortalChrome";
-import { getCurrentSession } from "@/lib/auth";
 import { getCategoryBySlugServer, getPaginatedArticlesServer } from "@/lib/public-data";
 import {
   getCategoriesServer,
@@ -13,7 +12,7 @@ import {
   lookupUrlRedirectServer,
 } from "@/lib/site-config";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 60;
 
 export async function generateMetadata(props: PageProps<"/rubrik/[slug]">): Promise<Metadata> {
   const { slug } = await props.params;
@@ -31,8 +30,7 @@ export default async function RubricPage(props: PageProps<"/rubrik/[slug]">) {
   const sp = await props.searchParams;
   const page = Number(sp.page ?? "1") || 1;
 
-  const [session, settings, categories, navItems, trendingTags, catData, pageData] = await Promise.all([
-    getCurrentSession(),
+  const [settings, categories, navItems, trendingTags, catData, pageData] = await Promise.all([
     getSiteSettingsServer(),
     getCategoriesServer(true),
     getNavigationServer(),
@@ -59,7 +57,6 @@ export default async function RubricPage(props: PageProps<"/rubrik/[slug]">) {
       navItems={navItems}
       trendingTags={trendingTags}
       activeCategorySlug={parent ? parent.slug : category.slug}
-      isAuthenticated={Boolean(session)}
     >
       <div className="page-wrap portal-page-wrap">
         <div

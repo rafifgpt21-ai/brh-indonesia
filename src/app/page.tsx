@@ -1,8 +1,5 @@
-import { redirect } from "next/navigation";
 import Link from "next/link";
 import { PortalView } from "@/components/PortalView";
-import { getCurrentSession } from "@/lib/auth";
-import { slugify } from "@/lib/format";
 import {
   buildBriefingFromArticles,
   getPublishedArticlesServer,
@@ -17,23 +14,11 @@ import {
   getTrendingTagsServer,
 } from "@/lib/site-config";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 60;
 
-export default async function HomePage(props: PageProps<"/">) {
-  const sp = await props.searchParams;
-  const q = typeof sp.q === "string" ? sp.q.trim() : "";
-  const kategori = typeof sp.kategori === "string" ? sp.kategori.trim() : "";
-
-  if (q) {
-    redirect(`/cari?q=${encodeURIComponent(q)}`);
-  }
-  if (kategori && kategori !== "Semua") {
-    redirect(`/rubrik/${encodeURIComponent(slugify(kategori))}`);
-  }
-
+export default async function HomePage() {
   const [
     articles,
-    session,
     settings,
     categories,
     navItems,
@@ -43,7 +28,6 @@ export default async function HomePage(props: PageProps<"/">) {
     ads,
   ] = await Promise.all([
     getPublishedArticlesServer(36),
-    getCurrentSession(),
     getSiteSettingsServer(),
     getCategoriesServer(true),
     getNavigationServer(),
@@ -53,7 +37,7 @@ export default async function HomePage(props: PageProps<"/">) {
     getActiveAdSlotsServer(),
   ]);
 
-  if (settings.features.maintenanceMode && !session) {
+  if (settings.features.maintenanceMode) {
     return (
       <main
         style={{
@@ -103,7 +87,6 @@ export default async function HomePage(props: PageProps<"/">) {
       trendingTags={trendingTags}
       specialSeries={specialSeries}
       ads={ads}
-      isAuthenticated={Boolean(session)}
     />
   );
 }

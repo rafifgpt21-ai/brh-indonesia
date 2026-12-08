@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import { PortalChrome } from "@/components/PortalChrome";
 import { PublicSubmissionForm } from "@/components/PublicSubmissionForm";
-import { getCurrentSession } from "@/lib/auth";
 import {
   getCategoriesServer,
   getNavigationServer,
@@ -9,7 +8,7 @@ import {
   getTrendingTagsServer,
 } from "@/lib/site-config";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 120;
 
 export const metadata: Metadata = {
   title: "Kirim Laporan Warga & Kontak Redaksi",
@@ -17,8 +16,7 @@ export const metadata: Metadata = {
 };
 
 export default async function KirimLaporanPage() {
-  const [session, settings, categories, navItems, trendingTags] = await Promise.all([
-    getCurrentSession(),
+  const [settings, categories, navItems, trendingTags] = await Promise.all([
     getSiteSettingsServer(),
     getCategoriesServer(true),
     getNavigationServer(),
@@ -31,7 +29,6 @@ export default async function KirimLaporanPage() {
       categories={categories}
       navItems={navItems}
       trendingTags={trendingTags}
-      isAuthenticated={Boolean(session)}
     >
       <div className="page-wrap portal-page-wrap">
         <div className="portal-page-header">

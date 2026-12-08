@@ -99,8 +99,8 @@ interface RawArticle {
   slug: string;
   title: string;
   summary: string;
-  content: string;
-  blocksJson: string;
+  content?: string;
+  blocksJson?: string;
   category: string;
   categoryId?: string | null;
   categoryRef?: { slug: string; name: string } | null;
@@ -118,7 +118,7 @@ interface RawArticle {
   readMinutes: number;
   views: number;
   authorId: string;
-  reviewedById: string | null;
+  reviewedById?: string | null;
   publishedAt: Date | null;
   scheduledAt?: Date | null;
   unpublishAt?: Date | null;
@@ -254,8 +254,11 @@ export function serializeArticle(raw: RawArticle): Article {
     slug: raw.slug,
     title: raw.title,
     summary: raw.summary,
-    content: raw.content,
-    blocks: parseBlocksJson(raw.blocksJson, raw.content),
+    content: raw.content ?? "",
+    blocks:
+      raw.blocksJson !== undefined || raw.content !== undefined
+        ? parseBlocksJson(raw.blocksJson ?? "[]", raw.content ?? "")
+        : [],
     category: categoryName,
     categoryId: raw.categoryId ?? null,
     categorySlug,
@@ -274,7 +277,7 @@ export function serializeArticle(raw: RawArticle): Article {
     views: raw.views || 0,
     authorId: raw.authorId,
     author: serializeAuthorSummary(raw.author),
-    reviewedById: raw.reviewedById,
+    reviewedById: raw.reviewedById ?? null,
     reviewedBy: serializeAuthorSummary(raw.reviewedBy) ?? null,
     coAuthors,
     corrections,

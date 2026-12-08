@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { ArticleFeedGrid, PaginationNav } from "@/components/ArticleListCard";
 import { PortalChrome } from "@/components/PortalChrome";
-import { getCurrentSession } from "@/lib/auth";
 import { getInitials } from "@/lib/format";
 import { getAuthorByUsernameServer, getPaginatedArticlesServer } from "@/lib/public-data";
 import {
@@ -12,7 +11,7 @@ import {
   getTrendingTagsServer,
 } from "@/lib/site-config";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 60;
 
 export async function generateMetadata(props: PageProps<"/penulis/[username]">): Promise<Metadata> {
   const { username } = await props.params;
@@ -29,8 +28,7 @@ export default async function AuthorProfilePage(props: PageProps<"/penulis/[user
   const sp = await props.searchParams;
   const page = Number(sp.page ?? "1") || 1;
 
-  const [session, settings, categories, navItems, trendingTags, author, pageData] = await Promise.all([
-    getCurrentSession(),
+  const [settings, categories, navItems, trendingTags, author, pageData] = await Promise.all([
     getSiteSettingsServer(),
     getCategoriesServer(true),
     getNavigationServer(),
@@ -47,7 +45,6 @@ export default async function AuthorProfilePage(props: PageProps<"/penulis/[user
       categories={categories}
       navItems={navItems}
       trendingTags={trendingTags}
-      isAuthenticated={Boolean(session)}
     >
       <div className="page-wrap portal-page-wrap">
         <header

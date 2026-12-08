@@ -7,6 +7,7 @@ import { serializeAccount } from "./serializers";
 import type { EditorAccount, SessionInfo } from "./news-types";
 
 export const SESSION_COOKIE_NAME = "brhid_session";
+export const EDITOR_HINT_COOKIE_NAME = "brhid_editor";
 const DEFAULT_SESSION_DAYS = 14;
 const REMEMBER_SESSION_DAYS = 30;
 const RATE_LIMIT_MAX_ATTEMPTS = 8;
@@ -142,6 +143,13 @@ export async function createSessionForAccount(
     path: "/",
     expires: expiresAt,
   });
+  cookieStore.set(EDITOR_HINT_COOKIE_NAME, "1", {
+    httpOnly: false,
+    secure,
+    sameSite: "lax",
+    path: "/",
+    expires: expiresAt,
+  });
 
   return { sessionId: session.id, expiresAt };
 }
@@ -200,6 +208,13 @@ export async function destroyCurrentSession(): Promise<void> {
   const secure = await isSecureRequest();
   cookieStore.set(SESSION_COOKIE_NAME, "", {
     httpOnly: true,
+    secure,
+    sameSite: "lax",
+    path: "/",
+    expires: new Date(0),
+  });
+  cookieStore.set(EDITOR_HINT_COOKIE_NAME, "", {
+    httpOnly: false,
     secure,
     sameSite: "lax",
     path: "/",

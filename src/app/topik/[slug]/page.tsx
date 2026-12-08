@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import { notFound, permanentRedirect, redirect } from "next/navigation";
 import { ArticleFeedGrid, PaginationNav } from "@/components/ArticleListCard";
 import { PortalChrome } from "@/components/PortalChrome";
-import { getCurrentSession } from "@/lib/auth";
 import { getPaginatedArticlesServer, getTagBySlugServer } from "@/lib/public-data";
 import {
   getCategoriesServer,
@@ -12,7 +11,7 @@ import {
   lookupUrlRedirectServer,
 } from "@/lib/site-config";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 60;
 
 export async function generateMetadata(props: PageProps<"/topik/[slug]">): Promise<Metadata> {
   const { slug } = await props.params;
@@ -29,8 +28,7 @@ export default async function TopicDossierPage(props: PageProps<"/topik/[slug]">
   const sp = await props.searchParams;
   const page = Number(sp.page ?? "1") || 1;
 
-  const [session, settings, categories, navItems, trendingTags, tag, pageData] = await Promise.all([
-    getCurrentSession(),
+  const [settings, categories, navItems, trendingTags, tag, pageData] = await Promise.all([
     getSiteSettingsServer(),
     getCategoriesServer(true),
     getNavigationServer(),
@@ -54,7 +52,6 @@ export default async function TopicDossierPage(props: PageProps<"/topik/[slug]">
       categories={categories}
       navItems={navItems}
       trendingTags={trendingTags}
-      isAuthenticated={Boolean(session)}
     >
       <div className="page-wrap portal-page-wrap">
         <div className="portal-page-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", flexWrap: "wrap", gap: 12 }}>

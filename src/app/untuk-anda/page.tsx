@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import { PortalChrome } from "@/components/PortalChrome";
 import { ReaderHubClient } from "@/components/ReaderHubClient";
-import { getCurrentSession } from "@/lib/auth";
 import { getPublishedArticlesServer } from "@/lib/public-data";
 import {
   getCategoriesServer,
@@ -10,7 +9,7 @@ import {
   getTrendingTagsServer,
 } from "@/lib/site-config";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 60;
 
 export const metadata: Metadata = {
   title: "Untuk Anda",
@@ -18,8 +17,7 @@ export const metadata: Metadata = {
 };
 
 export default async function UntukAndaPage() {
-  const [session, settings, categories, navItems, trendingTags, articles] = await Promise.all([
-    getCurrentSession(),
+  const [settings, categories, navItems, trendingTags, articles] = await Promise.all([
     getSiteSettingsServer(),
     getCategoriesServer(true),
     getNavigationServer(),
@@ -33,7 +31,6 @@ export default async function UntukAndaPage() {
       categories={categories}
       navItems={navItems}
       trendingTags={trendingTags}
-      isAuthenticated={Boolean(session)}
     >
       <div className="page-wrap portal-page-wrap">
         <ReaderHubClient mode="foryou" categories={categories} recentArticles={articles} />

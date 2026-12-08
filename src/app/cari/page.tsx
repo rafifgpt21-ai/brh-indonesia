@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import { ArticleFeedGrid, PaginationNav } from "@/components/ArticleListCard";
 import { PortalChrome } from "@/components/PortalChrome";
-import { getCurrentSession } from "@/lib/auth";
 import { getPaginatedArticlesServer } from "@/lib/public-data";
 import {
   getCategoriesServer,
@@ -10,7 +9,7 @@ import {
   getTrendingTagsServer,
 } from "@/lib/site-config";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 60;
 
 export const metadata: Metadata = {
   title: "Cari Berita",
@@ -23,8 +22,7 @@ export default async function SearchPage(props: PageProps<"/cari">) {
   const categorySlug = typeof sp.rubrik === "string" ? sp.rubrik : "";
   const page = Number(sp.page ?? "1") || 1;
 
-  const [session, settings, categories, navItems, trendingTags, pageData] = await Promise.all([
-    getCurrentSession(),
+  const [settings, categories, navItems, trendingTags, pageData] = await Promise.all([
     getSiteSettingsServer(),
     getCategoriesServer(true),
     getNavigationServer(),
@@ -51,7 +49,6 @@ export default async function SearchPage(props: PageProps<"/cari">) {
       categories={categories}
       navItems={navItems}
       trendingTags={trendingTags}
-      isAuthenticated={Boolean(session)}
     >
       <div className="page-wrap portal-page-wrap">
         <div className="portal-page-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>

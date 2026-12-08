@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import { notFound, permanentRedirect, redirect } from "next/navigation";
 import { sanitizeRichHtml } from "@/lib/article-blocks";
 import { PortalChrome } from "@/components/PortalChrome";
-import { getCurrentSession } from "@/lib/auth";
 import { formatShortDateWib } from "@/lib/format";
 import {
   getCategoriesServer,
@@ -13,7 +12,12 @@ import {
   lookupUrlRedirectServer,
 } from "@/lib/site-config";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 120;
+export const dynamicParams = true;
+
+export async function generateStaticParams() {
+  return [];
+}
 
 export async function generateMetadata(props: PageProps<"/[slug]">): Promise<Metadata> {
   const { slug } = await props.params;
@@ -27,8 +31,7 @@ export async function generateMetadata(props: PageProps<"/[slug]">): Promise<Met
 
 export default async function DynamicStaticPage(props: PageProps<"/[slug]">) {
   const { slug } = await props.params;
-  const [session, settings, categories, navItems, trendingTags, page] = await Promise.all([
-    getCurrentSession(),
+  const [settings, categories, navItems, trendingTags, page] = await Promise.all([
     getSiteSettingsServer(),
     getCategoriesServer(true),
     getNavigationServer(),
@@ -51,7 +54,6 @@ export default async function DynamicStaticPage(props: PageProps<"/[slug]">) {
       categories={categories}
       navItems={navItems}
       trendingTags={trendingTags}
-      isAuthenticated={Boolean(session)}
     >
       <main className="page-wrap article-canvas">
         <div className="article-layout">

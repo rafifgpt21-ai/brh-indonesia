@@ -45,7 +45,7 @@ export default async function RedaksiPage(props: PageProps<"/redaksi">) {
   }
 
   // Promote any due scheduled articles before rendering the studio
-  await promoteDueScheduledArticles().catch(() => {});
+  await promoteDueScheduledArticles(true).catch(() => {});
 
   const prisma = getPrisma();
   const now = new Date();

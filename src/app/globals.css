@@ -5152,6 +5152,7 @@ html[data-reader-theme="sepia"]:not(:has(.rdx-root)) {
   .live-strip-band,
   .announcement-bar,
   .reading-progress-hairline,
+  .nav-progress-track,
   .audio-player-bar,
   .reactions-bar,
   .newsletter-inline-card,
@@ -5173,5 +5174,75 @@ html[data-reader-theme="sepia"]:not(:has(.rdx-root)) {
   .article-measure {
     max-width: 100% !important;
     margin: 0 !important;
+  }
+}
+
+/* ==========================================================================
+   Navigation Progress, Pending Link Feedback & Matte Loading Skeletons
+   ========================================================================== */
+.nav-progress-track {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  z-index: 120;
+  pointer-events: none;
+  background: transparent;
+}
+
+.nav-progress-fill {
+  height: 100%;
+  background: var(--accent-primary);
+  transition: width 160ms ease-out;
+}
+
+.nav-link {
+  position: relative;
+}
+
+.nav-link-pending {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 4px;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--accent-primary);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.nav-link-pending.is-pending {
+  animation:
+    navPendingFadeIn 180ms ease 120ms forwards,
+    navPendingPulse 900ms ease-in-out 120ms infinite;
+}
+
+@keyframes navPendingFadeIn {
+  to {
+    opacity: 0.72;
+  }
+}
+
+@keyframes navPendingPulse {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+.portal-skel {
+  background: var(--surface-panel);
+  border: 1px solid var(--seam);
+  animation: portalSkelPulse 1.4s ease-in-out infinite;
+}
+
+@keyframes portalSkelPulse {
+  0%,
+  100% {
+    opacity: 0.92;
+  }
+  50% {
+    opacity: 0.52;
   }
 }

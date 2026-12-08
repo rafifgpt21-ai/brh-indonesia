@@ -1,11 +1,14 @@
 import type { Metadata } from "next";
 import { ArticleDetailView } from "@/components/ArticleDetailView";
-import { getCurrentSession } from "@/lib/auth";
-import { canEditArticle } from "@/lib/permissions";
 import { getArticleBySlugServer } from "@/lib/public-data";
 import { getActiveAdSlotsServer, getSiteSettingsServer } from "@/lib/site-config";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 30;
+export const dynamicParams = true;
+
+export async function generateStaticParams() {
+  return [];
+}
 
 export async function generateMetadata(props: PageProps<"/live/[slug]">): Promise<Metadata> {
   const { slug } = await props.params;
@@ -19,16 +22,11 @@ export async function generateMetadata(props: PageProps<"/live/[slug]">): Promis
 
 export default async function LiveBlogPage(props: PageProps<"/live/[slug]">) {
   const { slug } = await props.params;
-  const [session, settings] = await Promise.all([
-    getCurrentSession(),
+  const [settings, { article, related, liveEntries, reactions }] = await Promise.all([
     getSiteSettingsServer(),
+    getArticleBySlugServer(slug, false),
   ]);
-  const { article, related, liveEntries, reactions } = await getArticleBySlugServer(
-    slug,
-    Boolean(session),
-  );
   const ads = article ? await getActiveAdSlotsServer(article.category) : {};
-  const editable = Boolean(article && session) && canEditArticle(session!.account, article!);
 
   const baseUrl = (settings.seo.siteUrl || "https://brh.id").replace(/\/+$/, "");
   const liveJsonLd = article
@@ -65,8 +63,6 @@ export default async function LiveBlogPage(props: PageProps<"/live/[slug]">) {
         reactions={reactions}
         ads={ads}
         settings={settings}
-        editable={editable}
-        isAuthenticated={Boolean(session)}
       />
     </>
   );

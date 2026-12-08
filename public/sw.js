@@ -1,11 +1,8 @@
 // BRH Indonesia Service Worker — Offline Saved Reading & Breaking Web Push
-const CACHE_NAME = "brhid-reader-v1";
-const STATIC_ASSETS = ["/", "/tersimpan", "/indeks"];
+const CACHE_NAME = "brhid-reader-v2";
 
-self.addEventListener("install", (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(STATIC_ASSETS)).catch(() => {}),
-  );
+self.addEventListener("install", () => {
+  // Do NOT eagerly fetch multiple SSR routes on first visit; cache pages opportunistically on navigation.
   self.skipWaiting();
 });
 
@@ -25,12 +22,12 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith("/redaksi") || url.pathname.startsWith("/api/")) return;
 
-  // Network-first for article/news pages with cache fallback for offline reading
+  // Network-first for full document navigations with cache fallback for offline reading
   if (req.mode === "navigate") {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          if (res.ok && (url.pathname.startsWith("/berita/") || url.pathname === "/")) {
+          if (res.ok && (url.pathname.startsWith("/berita/") || url.pathname === "/" || url.pathname === "/tersimpan")) {
             const clone = res.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(req, clone)).catch(() => {});
           }

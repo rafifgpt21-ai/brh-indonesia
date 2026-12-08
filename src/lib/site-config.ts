@@ -1,5 +1,6 @@
 import "server-only";
 
+import { cache } from "react";
 import { unstable_cache } from "next/cache";
 import { CACHE_TAGS } from "./cache-tags";
 import { decryptSecret, maskSecret } from "./crypto-utils";
@@ -226,7 +227,7 @@ const loadSiteSettingsCached = unstable_cache(
     }
   },
   ["site-settings-public"],
-  { revalidate: 60, tags: [CACHE_TAGS.SETTINGS] },
+  { revalidate: 300, tags: [CACHE_TAGS.SETTINGS] },
 );
 
 export async function getSiteSettingsServer(): Promise<SiteSettingsBundle> {
@@ -313,7 +314,7 @@ const loadCategoriesCached = unstable_cache(
     }
   },
   ["categories-all"],
-  { revalidate: 60, tags: [CACHE_TAGS.CATEGORIES] },
+  { revalidate: 300, tags: [CACHE_TAGS.CATEGORIES] },
 );
 
 export async function getCategoriesServer(activeOnly = true): Promise<CategoryItem[]> {
@@ -336,7 +337,7 @@ const loadNavigationCached = unstable_cache(
     }
   },
   ["navigation-active"],
-  { revalidate: 60, tags: [CACHE_TAGS.NAVIGATION] },
+  { revalidate: 300, tags: [CACHE_TAGS.NAVIGATION] },
 );
 
 export async function getNavigationServer(): Promise<NavigationItemData[]> {
@@ -370,7 +371,7 @@ const loadHomepageLayoutCached = unstable_cache(
     }
   },
   ["homepage-layout-published"],
-  { revalidate: 60, tags: [CACHE_TAGS.HOMEPAGE] },
+  { revalidate: 300, tags: [CACHE_TAGS.HOMEPAGE] },
 );
 
 export async function getPublishedHomepageLayoutServer(): Promise<HomepageLayoutData> {
@@ -394,7 +395,7 @@ const loadTrendingTagsCached = unstable_cache(
     }
   },
   ["tags-trending"],
-  { revalidate: 60, tags: [CACHE_TAGS.TAGS] },
+  { revalidate: 300, tags: [CACHE_TAGS.TAGS] },
 );
 
 export async function getTrendingTagsServer(): Promise<TagItem[]> {
@@ -418,7 +419,7 @@ const loadActiveSeriesCached = unstable_cache(
     }
   },
   ["series-home"],
-  { revalidate: 60, tags: [CACHE_TAGS.SERIES] },
+  { revalidate: 300, tags: [CACHE_TAGS.SERIES] },
 );
 
 export async function getHomeSpecialSeriesServer(): Promise<SpecialSeriesItem[]> {
@@ -471,17 +472,25 @@ export async function getActiveAdSlotsServer(categoryName?: string): Promise<Rec
   return out;
 }
 
-export async function getStaticPageBySlugServer(slug: string): Promise<StaticPageItem | null> {
-  if (!hasDatabaseConfig()) return null;
-  try {
-    const prisma = getPrisma();
-    const row = await prisma.staticPage.findUnique({ where: { slug } });
-    if (!row || !row.published) return null;
-    return serializeStaticPage(row);
-  } catch {
-    return null;
-  }
-}
+const loadStaticPageBySlugCached = unstable_cache(
+  async (slug: string): Promise<StaticPageItem | null> => {
+    if (!hasDatabaseConfig()) return null;
+    try {
+      const prisma = getPrisma();
+      const row = await prisma.staticPage.findUnique({ where: { slug } });
+      if (!row || !row.published) return null;
+      return serializeStaticPage(row);
+    } catch {
+      return null;
+    }
+  },
+  ["static-page-by-slug"],
+  { revalidate: 120, tags: [CACHE_TAGS.PAGES] },
+);
+
+export const getStaticPageBySlugServer = cache(async (slug: string): Promise<StaticPageItem | null> => {
+  return loadStaticPageBySlugCached(slug);
+});
 
 export async function lookupUrlRedirectServer(pathname: string): Promise<{
   toPath: string;

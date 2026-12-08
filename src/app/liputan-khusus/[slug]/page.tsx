@@ -3,7 +3,6 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { NewsImage } from "@/components/NewsImage";
 import { PortalChrome } from "@/components/PortalChrome";
-import { getCurrentSession } from "@/lib/auth";
 import { formatShortDateWib } from "@/lib/format";
 import { getSpecialSeriesBySlugServer } from "@/lib/public-data";
 import {
@@ -13,7 +12,12 @@ import {
   getTrendingTagsServer,
 } from "@/lib/site-config";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 60;
+export const dynamicParams = true;
+
+export async function generateStaticParams() {
+  return [];
+}
 
 export async function generateMetadata(props: PageProps<"/liputan-khusus/[slug]">): Promise<Metadata> {
   const { slug } = await props.params;
@@ -27,8 +31,7 @@ export async function generateMetadata(props: PageProps<"/liputan-khusus/[slug]"
 
 export default async function SpecialSeriesPage(props: PageProps<"/liputan-khusus/[slug]">) {
   const { slug } = await props.params;
-  const [session, settings, categories, navItems, trendingTags, series] = await Promise.all([
-    getCurrentSession(),
+  const [settings, categories, navItems, trendingTags, series] = await Promise.all([
     getSiteSettingsServer(),
     getCategoriesServer(true),
     getNavigationServer(),
@@ -44,7 +47,6 @@ export default async function SpecialSeriesPage(props: PageProps<"/liputan-khusu
       categories={categories}
       navItems={navItems}
       trendingTags={trendingTags}
-      isAuthenticated={Boolean(session)}
     >
       <div className="page-wrap portal-page-wrap">
         <section className="portal-page-header">

@@ -1,8 +1,6 @@
 import type { Metadata } from "next";
 import { permanentRedirect, redirect } from "next/navigation";
 import { ArticleDetailView } from "@/components/ArticleDetailView";
-import { getCurrentSession } from "@/lib/auth";
-import { canEditArticle } from "@/lib/permissions";
 import { getArticleBySlugServer } from "@/lib/public-data";
 import {
   getActiveAdSlotsServer,
@@ -10,7 +8,12 @@ import {
   lookupUrlRedirectServer,
 } from "@/lib/site-config";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 60;
+export const dynamicParams = true;
+
+export async function generateStaticParams() {
+  return [];
+}
 
 export async function generateMetadata(
   props: PageProps<"/berita/[slug]">,
@@ -59,14 +62,10 @@ export async function generateMetadata(
 
 export default async function ArticlePage(props: PageProps<"/berita/[slug]">) {
   const { slug } = await props.params;
-  const [session, settings] = await Promise.all([
-    getCurrentSession(),
+  const [settings, { article, related, liveEntries, reactions }] = await Promise.all([
     getSiteSettingsServer(),
+    getArticleBySlugServer(slug, false),
   ]);
-  const { article, related, liveEntries, reactions } = await getArticleBySlugServer(
-    slug,
-    Boolean(session),
-  );
 
   // Automatic 301/302 redirect lookup if article slug was moved!
   if (!article) {
@@ -78,7 +77,6 @@ export default async function ArticlePage(props: PageProps<"/berita/[slug]">) {
   }
 
   const ads = article ? await getActiveAdSlotsServer(article.category) : {};
-  const editable = Boolean(article && session) && canEditArticle(session!.account, article!);
 
   const baseUrl = (settings.seo.siteUrl || "https://brh.id").replace(/\/+$/, "");
   const imageUrl = article
@@ -134,8 +132,6 @@ export default async function ArticlePage(props: PageProps<"/berita/[slug]">) {
         reactions={reactions}
         ads={ads}
         settings={settings}
-        editable={editable}
-        isAuthenticated={Boolean(session)}
       />
     </>
   );

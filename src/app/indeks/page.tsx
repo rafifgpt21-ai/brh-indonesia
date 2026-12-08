@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ArticleFeedGrid, PaginationNav } from "@/components/ArticleListCard";
 import { PortalChrome } from "@/components/PortalChrome";
-import { getCurrentSession } from "@/lib/auth";
 import { FORMAT_LABELS } from "@/lib/news-types";
 import { getPaginatedArticlesServer } from "@/lib/public-data";
 import {
@@ -12,7 +11,7 @@ import {
   getTrendingTagsServer,
 } from "@/lib/site-config";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 60;
 
 export const metadata: Metadata = {
   title: "Indeks Berita",
@@ -27,8 +26,7 @@ export default async function IndeksPage(props: PageProps<"/indeks">) {
   const dateFrom = typeof sp.dari === "string" ? sp.dari : "";
   const dateTo = typeof sp.sampai === "string" ? sp.sampai : "";
 
-  const [session, settings, categories, navItems, trendingTags, pageData] = await Promise.all([
-    getCurrentSession(),
+  const [settings, categories, navItems, trendingTags, pageData] = await Promise.all([
     getSiteSettingsServer(),
     getCategoriesServer(true),
     getNavigationServer(),
@@ -59,7 +57,6 @@ export default async function IndeksPage(props: PageProps<"/indeks">) {
       categories={categories}
       navItems={navItems}
       trendingTags={trendingTags}
-      isAuthenticated={Boolean(session)}
     >
       <div className="page-wrap portal-page-wrap">
         <div

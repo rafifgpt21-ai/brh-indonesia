@@ -1,9 +1,24 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { slugify } from "@/lib/format";
 
 const SESSION_COOKIE_NAME = "brhid_session";
 
 export function proxy(request: NextRequest) {
-  const { pathname, search } = request.nextUrl;
+  const { pathname, search, searchParams } = request.nextUrl;
+
+  if (pathname === "/") {
+    const q = searchParams.get("q")?.trim();
+    if (q) {
+      return NextResponse.redirect(new URL(`/cari?q=${encodeURIComponent(q)}`, request.url));
+    }
+    const kategori = searchParams.get("kategori")?.trim();
+    if (kategori && kategori !== "Semua") {
+      return NextResponse.redirect(
+        new URL(`/rubrik/${encodeURIComponent(slugify(kategori))}`, request.url),
+      );
+    }
+    return NextResponse.next();
+  }
 
   if (pathname === "/login" || pathname === "/admin/login") {
     return NextResponse.redirect(new URL("/redaksi/masuk", request.url));
@@ -32,5 +47,5 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/redaksi/:path*", "/login", "/admin/:path*"],
+  matcher: ["/", "/redaksi/:path*", "/login", "/admin/:path*"],
 };
