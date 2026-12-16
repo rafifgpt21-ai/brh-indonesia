@@ -433,15 +433,15 @@ export async function renderEditorialOgCardJpeg(
 
           <div
             style={{
-              fontSize: 18,
+              fontSize: 17,
               fontWeight: 600,
               color: accent,
-              letterSpacing: "0.08em",
+              letterSpacing: "0.07em",
               textTransform: "uppercase",
               display: "flex",
             }}
           >
-            {truncateText(input.kicker, 32)}
+            {truncateText(input.kicker, 42)}
           </div>
         </div>
 
