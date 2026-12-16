@@ -42,7 +42,9 @@ export default async function LiveBlogPage(props: PageProps<"/live/[slug]">) {
           headline: e.title || article.title,
           articleBody: e.content,
           datePublished: e.createdAt,
-          author: { "@type": "Person", name: e.author?.name ?? "Tim Liputan BRH" },
+          author: settings.features.showArticleAuthor
+            ? { "@type": "Person", name: e.author?.name ?? "Tim Liputan BRH" }
+            : { "@type": "Organization", name: "Tim Liputan BRH" },
         })),
         publisher: { "@type": "Organization", name: settings.brand.siteName, url: baseUrl },
       }

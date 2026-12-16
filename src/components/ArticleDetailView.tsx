@@ -298,6 +298,7 @@ export function ArticleDetailView({
   const categorySlug = article.categorySlug || slugify(article.category);
   const pinnedLive = liveItems.filter((e) => e.isPinned);
   const features = settings?.features;
+  const showArticleAuthor = features?.showArticleAuthor === true;
   const expert = article.expert ?? null;
 
   const formatLabel = article.format !== "STANDARD" ? FORMAT_LABELS[article.format] : "";
@@ -429,14 +430,14 @@ export function ArticleDetailView({
                         <span>{expert.title}</span>
                       </>
                     )}
-                    {(article.reviewedBy?.name || article.author?.name) && (
+                    {showArticleAuthor && (article.reviewedBy?.name || article.author?.name) && (
                       <>
                         <span className="meta-dot" aria-hidden="true">·</span>
                         <span>Editor: {article.reviewedBy?.name ?? article.author?.name}</span>
                       </>
                     )}
                   </>
-                ) : (
+                ) : showArticleAuthor ? (
                   <>
                     {article.author?.avatarUrl ? (
                       // eslint-disable-next-line @next/next/no-img-element
@@ -478,8 +479,10 @@ export function ArticleDetailView({
                       </>
                     )}
                   </>
+                ) : null}
+                {(expert || showArticleAuthor) && (
+                  <span className="meta-dot" aria-hidden="true">·</span>
                 )}
-                <span className="meta-dot" aria-hidden="true">·</span>
                 <span className="tabular">{article.readMinutes} menit baca</span>
               </div>
 
@@ -597,7 +600,7 @@ export function ArticleDetailView({
                             {formatTimeWib(entry.createdAt)} WIB
                           </strong>
                           <span className="meta-dot">·</span>
-                          <span>{entry.author?.name ?? "Tim Liputan"}</span>
+                          <span>{showArticleAuthor ? (entry.author?.name ?? "Tim Liputan") : "Tim Liputan"}</span>
                           {entry.isPinned && (
                             <>
                               <span className="meta-dot">·</span>
@@ -717,7 +720,7 @@ export function ArticleDetailView({
                 )}
               </div>
             </div>
-          ) : article.author ? (
+          ) : showArticleAuthor && article.author ? (
             <div className="author-bio-card">
               {article.author.avatarUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element

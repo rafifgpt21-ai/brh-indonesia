@@ -601,6 +601,7 @@ export interface SeoSettings {
 }
 
 export interface FeatureFlagsSettings {
+  showArticleAuthor: boolean;
   readerThemeToggle: boolean;
   audioTts: boolean;
   commentsEnabled: boolean;

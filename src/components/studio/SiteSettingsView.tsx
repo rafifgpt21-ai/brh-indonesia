@@ -432,6 +432,7 @@ export function SiteSettingsView({
               <div className="rdx-os-grid-2">
                 {(
                   [
+                    { key: "showArticleAuthor", label: "Tampilkan Penulis Artikel", desc: "Tampilkan nama penulis, editor, dan kotak profil saat berita dibaca." },
                     { key: "readerThemeToggle", label: "Mode Baca Gelap & Sepia", desc: "Izinkan pembaca mengganti tema halaman baca." },
                     { key: "audioTts", label: "Mode Dengar Berita (Audio & TTS)", desc: "Tampilkan pemutar suara di halaman artikel." },
                     { key: "commentsEnabled", label: "Komentar Pembaca", desc: "Aktifkan ruang tanggapan di bawah berita." },

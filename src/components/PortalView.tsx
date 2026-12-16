@@ -34,6 +34,7 @@ export function PortalView({
   specialSeries,
   ads,
 }: PortalViewProps) {
+  const showArticleAuthor = settings.features.showArticleAuthor === true;
   const publishedArticles = useMemo(() => {
     return articles
       .filter((art) => art.status === "PUBLISHED")
@@ -376,11 +377,13 @@ export function PortalView({
                             </div>
                             <h1 className="headline-lead">{leadStory.title}</h1>
                             <p className="lead-deck">{leadStory.summary}</p>
-                            <div className="meta-line lead-byline">
-                              <strong style={{ color: "var(--text-primary)", fontWeight: 600 }}>
-                                {leadStory.expert?.name ?? leadStory.author?.name ?? "Redaksi BRH"}
-                              </strong>
-                            </div>
+                            {(leadStory.expert?.name || showArticleAuthor) && (
+                              <div className="meta-line lead-byline">
+                                <strong style={{ color: "var(--text-primary)", fontWeight: 600 }}>
+                                  {leadStory.expert?.name ?? leadStory.author?.name ?? "Redaksi BRH"}
+                                </strong>
+                              </div>
+                            )}
                           </div>
                         </Link>
                       </article>
@@ -485,7 +488,7 @@ export function PortalView({
                                   </span>
                                   <div className="kolom-rail-copy">
                                     <div className="kolom-expert-name">
-                                      {item.expert?.name ?? item.author?.name ?? "Pakar"}
+                                      {item.expert?.name ?? (showArticleAuthor ? item.author?.name : null) ?? "Pakar"}
                                     </div>
                                     <p className="kolom-rail-headline">{item.title}</p>
                                     <time
@@ -589,11 +592,13 @@ export function PortalView({
                             </div>
                             <h2 className="headline-spotlight">{zone.deepDive.title}</h2>
                             <p className="card-summary">{zone.deepDive.summary}</p>
-                            <div className="meta-line">
-                              <strong style={{ color: "var(--text-primary)", fontWeight: 600 }}>
-                                {zone.deepDive.author?.name ?? "Redaksi BRH"}
-                              </strong>
-                            </div>
+                            {showArticleAuthor && (
+                              <div className="meta-line">
+                                <strong style={{ color: "var(--text-primary)", fontWeight: 600 }}>
+                                  {zone.deepDive.author?.name ?? "Redaksi BRH"}
+                                </strong>
+                              </div>
+                            )}
                           </div>
                         </Link>
                       </article>
@@ -607,25 +612,27 @@ export function PortalView({
                           </span>
                           <h2 className="headline-opinion">{zone.opinion.title}</h2>
                           <p className="card-summary">{zone.opinion.summary}</p>
-                          <div className="opinion-author">
-                            {zone.opinion.expert && (
-                              <span className="kolom-avatar kolom-avatar-xs" aria-hidden="true">
-                                {zone.opinion.expert.avatarUrl ? (
-                                  // eslint-disable-next-line @next/next/no-img-element
-                                  <img src={zone.opinion.expert.avatarUrl} alt={zone.opinion.expert.name} />
-                                ) : (
-                                  <span>{getInitials(zone.opinion.expert.name)}</span>
-                                )}
+                          {(zone.opinion.expert || showArticleAuthor) && (
+                            <div className="opinion-author">
+                              {zone.opinion.expert && (
+                                <span className="kolom-avatar kolom-avatar-xs" aria-hidden="true">
+                                  {zone.opinion.expert.avatarUrl ? (
+                                    // eslint-disable-next-line @next/next/no-img-element
+                                    <img src={zone.opinion.expert.avatarUrl} alt={zone.opinion.expert.name} />
+                                  ) : (
+                                    <span>{getInitials(zone.opinion.expert.name)}</span>
+                                  )}
+                                </span>
+                              )}
+                              <strong style={{ color: "var(--text-primary)", fontWeight: 600 }}>
+                                {zone.opinion.expert?.name ?? zone.opinion.author?.name ?? "Redaksi"}
+                              </strong>
+                              <span className="meta-dot">·</span>
+                              <span>
+                                {zone.opinion.expert?.title || zone.opinion.author?.jobTitle || "Kolumnis"}
                               </span>
-                            )}
-                            <strong style={{ color: "var(--text-primary)", fontWeight: 600 }}>
-                              {zone.opinion.expert?.name ?? zone.opinion.author?.name ?? "Redaksi"}
-                            </strong>
-                            <span className="meta-dot">·</span>
-                            <span>
-                              {zone.opinion.expert?.title || zone.opinion.author?.jobTitle || "Kolumnis"}
-                            </span>
-                          </div>
+                            </div>
+                          )}
                         </Link>
                       </aside>
                     )}
@@ -739,7 +746,7 @@ export function PortalView({
                                   </span>
                                   <div className="kolom-rail-copy">
                                     <div className="kolom-expert-name">
-                                      {item.expert?.name ?? item.author?.name ?? "Pakar"}
+                                      {item.expert?.name ?? (showArticleAuthor ? item.author?.name : null) ?? "Pakar"}
                                     </div>
                                     <p className="kolom-rail-headline">{item.title}</p>
                                     <time

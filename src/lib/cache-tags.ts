@@ -26,7 +26,11 @@ export function invalidateCacheTags(tags: string[], paths: string[] = []): void 
   }
   for (const p of paths) {
     try {
-      revalidatePath(p);
+      if (p.includes("[")) {
+        revalidatePath(p, "page");
+      } else {
+        revalidatePath(p);
+      }
     } catch {
       // Ignore outside request context
     }

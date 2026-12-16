@@ -118,13 +118,19 @@ export default async function ArticlePage(props: PageProps<"/berita/[slug]">) {
               url: `${baseUrl}/kolom/${article.expert.slug}`,
               ...(article.expert.title ? { jobTitle: article.expert.title } : {}),
             }
-          : {
-              "@type": "Person",
-              name: article.author?.name ?? "Redaksi BRH Indonesia",
-              url: article.author?.username
-                ? `${baseUrl}/penulis/${article.author.username}`
-                : `${baseUrl}/redaksi-kami`,
-            },
+          : settings.features.showArticleAuthor
+            ? {
+                "@type": "Person",
+                name: article.author?.name ?? "Redaksi BRH Indonesia",
+                url: article.author?.username
+                  ? `${baseUrl}/penulis/${article.author.username}`
+                  : `${baseUrl}/redaksi-kami`,
+              }
+            : {
+                "@type": "Organization",
+                name: settings.brand.siteName,
+                url: `${baseUrl}/redaksi-kami`,
+              },
         publisher: {
           "@type": "NewsMediaOrganization",
           name: settings.brand.siteName,
