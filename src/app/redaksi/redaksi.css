@@ -4207,6 +4207,8 @@ body:has(.rdx-root)::-webkit-scrollbar-thumb:active,
   .rdx-popover,
   .rdx-inserter-menu,
   .rdx-dock-more-menu,
+  .rdx-related-popover,
+  .rdx-related-list,
   .rdx-modal,
   .rdx-sheet,
   .rdx-manuscript,
@@ -5647,5 +5649,343 @@ body:has(.rdx-root)::-webkit-scrollbar-thumb:active,
   .rdx-skel::after {
     animation: none;
     display: none;
+  }
+}
+
+/* ==========================================================================
+   Related Articles ("Baca Juga") Search & Add Block Editor
+   ========================================================================== */
+.rdx-related-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.rdx-related-controls {
+  display: grid;
+  grid-template-columns: minmax(176px, 224px) minmax(0, 1fr);
+  gap: 10px;
+  align-items: end;
+}
+
+.rdx-related-search-wrap {
+  position: relative;
+  min-width: 0;
+}
+
+.rdx-related-empty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 11px 14px;
+  border: 1px dashed var(--st-seam-well);
+  border-radius: var(--st-r-md);
+  background: var(--st-panel);
+  color: var(--st-text-muted);
+  font-size: 12px;
+  line-height: 18px;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--st-ease),
+    border-color var(--st-ease),
+    color var(--st-ease);
+}
+
+.rdx-related-empty:hover {
+  background: var(--st-shell);
+  border-color: var(--st-text-disabled);
+  color: var(--st-text);
+}
+
+.rdx-related-list {
+  background: var(--st-panel);
+  border-radius: var(--st-r-md);
+  box-shadow: 0 0 0 1px var(--st-seam-strong);
+  overflow: hidden;
+}
+
+.rdx-related-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px 9px 12px;
+  border-bottom: 1px solid var(--st-seam);
+  min-width: 0;
+  transition: background-color var(--st-ease);
+}
+
+.rdx-related-row:last-child {
+  border-bottom: 0;
+}
+
+.rdx-related-row:hover {
+  background: rgb(15 23 42 / 2.5%);
+}
+
+.rdx-related-order {
+  width: 16px;
+  flex-shrink: 0;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--st-text-disabled);
+  text-align: center;
+}
+
+.rdx-related-thumb {
+  width: 48px;
+  height: 32px;
+  flex-shrink: 0;
+  border-radius: var(--st-r-sm);
+  overflow: hidden;
+  background: var(--st-well);
+  box-shadow: 0 0 0 1px var(--st-seam);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.rdx-related-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.rdx-related-thumb-empty {
+  width: 100%;
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--st-text-disabled);
+  background: var(--st-well);
+}
+
+.rdx-related-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rdx-related-title,
+.rdx-related-option-title {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--st-text);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.rdx-related-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--st-text-muted);
+  min-width: 0;
+}
+
+.rdx-related-slug {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  color: var(--st-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.rdx-related-status-warn {
+  color: var(--st-warning);
+  font-weight: 600;
+}
+
+.rdx-related-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+/* Portaled Frosted Matte Search & Add Popover */
+.rdx-related-popover {
+  z-index: 75;
+  background: var(--st-glass-panel);
+  -webkit-backdrop-filter: var(--st-glass-blur);
+  backdrop-filter: var(--st-glass-blur);
+  border-radius: var(--st-r-lg);
+  box-shadow: var(--st-glass-edge), var(--st-shadow-overlay);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.rdx-related-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px 6px 12px;
+  border-bottom: 1px solid var(--st-seam);
+  background: rgb(255 255 255 / 35%);
+}
+
+.rdx-related-pop-label {
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--st-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rdx-related-pop-list {
+  padding: 5px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rdx-related-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--st-text);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  transition: background-color var(--st-ease), box-shadow var(--st-ease);
+}
+
+.rdx-related-option[data-active="true"],
+.rdx-related-option:hover {
+  background: var(--st-ghost-hover-bg);
+}
+
+.rdx-related-option[data-added="true"] {
+  background: rgb(29 78 216 / 5%);
+}
+
+.rdx-related-option[data-added="true"][data-active="true"],
+.rdx-related-option[data-added="true"]:hover {
+  background: rgb(29 78 216 / 9%);
+}
+
+.rdx-related-option-manual:not(:first-child) {
+  margin-top: 4px;
+  padding-top: 9px;
+  border-top: 1px solid var(--st-seam);
+  border-radius: 0 0 8px 8px;
+}
+
+.rdx-related-option-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px;
+  flex-shrink: 0;
+  border-radius: var(--st-r-sm);
+  background: var(--st-raised);
+  box-shadow: var(--st-shadow-raised);
+  color: var(--st-text-secondary);
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition:
+    background-color var(--st-ease),
+    color var(--st-ease),
+    box-shadow var(--st-ease);
+}
+
+.rdx-related-option:hover .rdx-related-option-pill:not([data-added="true"]) {
+  color: var(--st-text);
+  box-shadow: var(--st-shadow-raised-hover);
+}
+
+.rdx-related-option-pill[data-added="true"] {
+  background: var(--st-selection-soft);
+  box-shadow: var(--st-shadow-selected);
+  color: var(--st-selection);
+}
+
+.rdx-related-option:hover .rdx-related-option-pill[data-added="true"] {
+  background: var(--st-selection-soft-hover);
+}
+
+.rdx-related-pop-empty {
+  padding: 18px 12px;
+  text-align: center;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--st-text-muted);
+}
+
+.rdx-related-pop-loading {
+  padding: 4px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rdx-related-skel-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px;
+}
+
+@media (max-width: 639px) {
+  .rdx-related-controls {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 479px) {
+  .rdx-related-row {
+    gap: 8px;
+    padding: 9px 8px 9px 10px;
+  }
+
+  .rdx-related-row .rdx-related-thumb {
+    display: none;
+  }
+
+  .rdx-related-option-pill {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+  }
+
+  .rdx-related-option-pill span {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .rdx-related-popover {
+    background: var(--st-panel);
   }
 }

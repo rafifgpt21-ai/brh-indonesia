@@ -826,6 +826,7 @@ function StudioInner({
           currentUser={currentUser}
           authors={users}
           contacts={contacts}
+          availableArticles={articles}
           experts={experts}
           initialExpertId={composerInitialExpertId}
           availableCategories={activeCategoryNames}

@@ -101,6 +101,7 @@ interface ArticleComposerProps {
   currentUser: EditorAccount;
   authors: EditorAccount[];
   contacts: ContactOption[];
+  availableArticles?: Article[];
   experts?: ExpertColumnistItem[];
   initialExpertId?: string | null;
   availableCategories?: string[];
@@ -755,6 +756,7 @@ export function ArticleComposer({
   currentUser,
   authors,
   contacts,
+  availableArticles = [],
   experts = [],
   initialExpertId = null,
   availableCategories,
@@ -1232,7 +1234,12 @@ export function ArticleComposer({
       setBlocks((prev) => {
         const orig = prev[index];
         if (!orig) return prev;
-        const copy: ArticleBlock = { ...orig, id: createBlockId() };
+        const copy: ArticleBlock = {
+          ...orig,
+          id: createBlockId(),
+          relatedSlugs: orig.relatedSlugs ? [...orig.relatedSlugs] : undefined,
+          relatedItems: orig.relatedItems ? orig.relatedItems.map((r) => ({ ...r })) : undefined,
+        };
         const next = [...prev];
         next.splice(index + 1, 0, copy);
         return next;
@@ -1271,7 +1278,9 @@ export function ArticleComposer({
       const isEmpty =
         target.type === "text" || target.type === "callout"
           ? stripHtml(target.content).length === 0
-          : !target.content.trim() && !target.url?.trim() && !target.title?.trim() && !stagedFiles[id];
+          : target.type === "related"
+            ? (target.relatedSlugs?.length ?? 0) === 0
+            : !target.content.trim() && !target.url?.trim() && !target.title?.trim() && !stagedFiles[id];
 
       if (isEmpty) {
         cleanupStagedKey(id);
@@ -2701,6 +2710,10 @@ export function ArticleComposer({
                 compressionInfo={compressionInfo[blk.id]}
                 isCompressing={compressingIds.has(blk.id)}
                 contacts={contacts}
+                availableArticles={availableArticles}
+                currentArticleId={articleId}
+                currentArticleSlug={customSlug.trim() || article?.slug || null}
+                currentCategory={category}
                 onUpdate={updateBlock}
                 onMove={moveBlock}
                 onDuplicate={duplicateBlock}

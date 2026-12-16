@@ -617,6 +617,49 @@ async function queryArticleBySlug(
 
     const article = serializeArticle(row);
 
+    // Hydrate up-to-date headlines for embedded "Baca Juga" (related) blocks in one lightweight query
+    const relatedBlockSlugs = Array.from(
+      new Set(
+        article.blocks.flatMap((b) =>
+          b.type === "related" && Array.isArray(b.relatedSlugs) ? b.relatedSlugs : [],
+        ),
+      ),
+    );
+    if (relatedBlockSlugs.length > 0) {
+      const linkedRows = await prisma.article.findMany({
+        where: { slug: { in: relatedBlockSlugs }, deletedAt: null },
+        select: {
+          slug: true,
+          title: true,
+          category: true,
+          coverImage: true,
+          publishedAt: true,
+        },
+      });
+      if (linkedRows.length > 0) {
+        const linkedMap = new Map(
+          linkedRows.map((r) => [
+            r.slug,
+            {
+              slug: r.slug,
+              title: r.title,
+              category: r.category,
+              coverImage: r.coverImage ?? undefined,
+              publishedAt: r.publishedAt ? r.publishedAt.toISOString() : null,
+            },
+          ]),
+        );
+        article.blocks = article.blocks.map((b) => {
+          if (b.type !== "related" || !b.relatedSlugs?.length) return b;
+          const storedMap = new Map((b.relatedItems ?? []).map((item) => [item.slug, item]));
+          const hydratedItems = b.relatedSlugs
+            .map((s) => linkedMap.get(s) ?? storedMap.get(s))
+            .filter((item): item is NonNullable<typeof item> => Boolean(item));
+          return { ...b, relatedItems: hydratedItems };
+        });
+      }
+    }
+
     const related = recentPublished
       .filter((a) => a.id !== row.id)
       .sort((a, b) => {

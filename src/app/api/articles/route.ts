@@ -69,6 +69,17 @@ const blockSchema = z.object({
     .array(z.object({ label: z.string(), value: z.number() }))
     .optional(),
   relatedSlugs: z.array(z.string()).optional(),
+  relatedItems: z
+    .array(
+      z.object({
+        slug: z.string().min(1),
+        title: z.string().min(1),
+        category: z.string().optional(),
+        coverImage: z.string().optional(),
+        publishedAt: z.string().nullable().optional(),
+      }),
+    )
+    .optional(),
   pollId: z.string().optional(),
   platform: z.enum(["x", "instagram", "tiktok", "threads", "other"]).optional(),
 });
@@ -131,19 +142,39 @@ const saveArticleSchema = z.object({
 });
 
 function sanitizeBlocks(blocks: ArticleBlock[]): ArticleBlock[] {
-  return blocks.map((block) => ({
-    ...block,
-    content:
-      block.type === "text" || block.type === "callout"
-        ? sanitizeRichHtml(block.content)
-        : block.content.trim(),
-    url: block.url?.trim() || undefined,
-    secondaryUrl: block.secondaryUrl?.trim() || undefined,
-    title: block.title?.trim() || undefined,
-    caption: block.caption?.trim() || undefined,
-    secondaryCaption: block.secondaryCaption?.trim() || undefined,
-    credit: block.credit?.trim() || undefined,
-  }));
+  return blocks.map((block) => {
+    const cleanRelatedSlugs = block.relatedSlugs
+      ? Array.from(new Set(block.relatedSlugs.map((s) => s.trim()).filter(Boolean)))
+      : undefined;
+    const cleanRelatedItems = block.relatedItems
+      ? block.relatedItems
+          .map((item) => ({
+            slug: item.slug.trim(),
+            title: item.title.trim(),
+            category: item.category?.trim() || undefined,
+            coverImage: item.coverImage?.trim() || undefined,
+            publishedAt: item.publishedAt ?? undefined,
+          }))
+          .filter((item) => item.slug.length > 0 && item.title.length > 0)
+      : undefined;
+
+    return {
+      ...block,
+      content:
+        block.type === "text" || block.type === "callout"
+          ? sanitizeRichHtml(block.content)
+          : block.content.trim(),
+      url: block.url?.trim() || undefined,
+      secondaryUrl: block.secondaryUrl?.trim() || undefined,
+      title: block.title?.trim() || undefined,
+      caption: block.caption?.trim() || undefined,
+      secondaryCaption: block.secondaryCaption?.trim() || undefined,
+      credit: block.credit?.trim() || undefined,
+      relatedSlugs: cleanRelatedSlugs,
+      relatedItems:
+        cleanRelatedItems && cleanRelatedItems.length > 0 ? cleanRelatedItems : undefined,
+    };
+  });
 }
 
 async function triggerOptionalPublishWebhooks(article: { title: string; slug: string; summary: string; category: string }) {
@@ -196,6 +227,11 @@ export async function GET(request: NextRequest) {
     }
 
     const includeAll = sp.get("includeAll") === "1";
+    const requestedLimit = Number(sp.get("limit") ?? "250");
+    const take =
+      Number.isFinite(requestedLimit) && requestedLimit > 0
+        ? Math.min(250, Math.floor(requestedLimit))
+        : 250;
     const where: Record<string, unknown> = includeAll
       ? {}
       : { deletedAt: trash ? { not: null } : null };
@@ -208,27 +244,36 @@ export async function GET(request: NextRequest) {
     if (category) {
       where.category = category;
     }
+    if (q) {
+      const tokens = q
+        .split(/\s+/)
+        .map((t) => t.trim())
+        .filter(Boolean)
+        .slice(0, 6);
+      if (tokens.length > 0) {
+        where.AND = tokens.map((token) => ({
+          OR: [
+            { title: { contains: token } },
+            { slug: { contains: token } },
+            { summary: { contains: token } },
+            { category: { contains: token } },
+            { location: { contains: token } },
+            { tagsJson: { contains: token } },
+            { author: { name: { contains: token } } },
+            { expert: { name: { contains: token } } },
+          ],
+        }));
+      }
+    }
 
     const rows = await prisma.article.findMany({
       where,
       select: STUDIO_ARTICLE_LIST_SELECT,
-      orderBy: { updatedAt: "desc" },
-      take: 250,
+      orderBy: q ? [{ publishedAt: "desc" }, { updatedAt: "desc" }] : { updatedAt: "desc" },
+      take,
     });
 
-    let articles = rows.map(serializeArticle);
-    if (q) {
-      const needle = q.toLowerCase();
-      articles = articles.filter(
-        (art) =>
-          art.title.toLowerCase().includes(needle) ||
-          art.summary.toLowerCase().includes(needle) ||
-          art.category.toLowerCase().includes(needle) ||
-          art.location.toLowerCase().includes(needle) ||
-          (art.expert?.name.toLowerCase().includes(needle) ?? false) ||
-          (art.author?.name.toLowerCase().includes(needle) ?? false),
-      );
-    }
+    const articles = rows.map(serializeArticle);
 
     return NextResponse.json({ ok: true, articles });
   }

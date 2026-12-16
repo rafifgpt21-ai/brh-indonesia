@@ -2,7 +2,7 @@
 
 import { memo, useEffect, useRef, useState, type DragEvent } from "react";
 import dynamic from "next/dynamic";
-import type { ArticleBlock, ContactOption } from "@/lib/news-types";
+import type { Article, ArticleBlock, ContactOption } from "@/lib/news-types";
 import { getVideoEmbedUrl, stripHtml } from "@/lib/article-blocks";
 import { formatFileSize, type ImageCompressionResult } from "@/lib/image-compression";
 import {
@@ -26,6 +26,7 @@ import {
   IconVideo,
   IconVolume,
 } from "@/components/Icons";
+import { RelatedArticlesBlockEditor } from "./RelatedArticlesBlockEditor";
 import { StudioImage } from "./StudioImage";
 import { StudioArticleBodySkeleton } from "./StudioSkeletons";
 import { TactileSelect } from "@/components/TactileSelect";
@@ -119,6 +120,10 @@ interface ArticleBlockCardProps {
   compressionInfo?: ImageCompressionResult;
   isCompressing?: boolean;
   contacts: ContactOption[];
+  availableArticles?: Article[];
+  currentArticleId?: string | null;
+  currentArticleSlug?: string | null;
+  currentCategory?: string;
   onUpdate: (id: string, patch: Partial<ArticleBlock>) => void;
   onMove: (index: number, direction: "up" | "down") => void;
   onDuplicate: (index: number) => void;
@@ -144,6 +149,10 @@ export const ArticleBlockCard = memo(function ArticleBlockCard({
   compressionInfo,
   isCompressing = false,
   contacts,
+  availableArticles = [],
+  currentArticleId,
+  currentArticleSlug,
+  currentCategory,
   onUpdate,
   onMove,
   onDuplicate,
@@ -168,6 +177,11 @@ export const ArticleBlockCard = memo(function ArticleBlockCard({
       return plain.slice(0, 72) || "Kosong";
     }
     if (block.type === "quote") return block.content.slice(0, 72) || "Kutipan kosong";
+    if (block.type === "related") {
+      const count = block.relatedSlugs?.length ?? 0;
+      const heading = block.title?.trim() || "Baca Juga";
+      return count > 0 ? `${heading} · ${count} berita` : `${heading} · Belum ada berita`;
+    }
     return block.title || block.caption || block.url || "Belum diisi";
   })();
 
@@ -1026,29 +1040,21 @@ export const ArticleBlockCard = memo(function ArticleBlockCard({
           )}
 
           {block.type === "related" && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              <input
-                className="rdx-input"
-                disabled={!editable}
-                value={block.title ?? ""}
-                onChange={(e) => onUpdate(block.id, { title: e.target.value })}
-                placeholder="Judul kotak (bawaan: Baca Juga)"
-              />
-              <input
-                className="rdx-input"
-                disabled={!editable}
-                value={(block.relatedSlugs ?? []).join(", ")}
-                onChange={(e) =>
-                  onUpdate(block.id, {
-                    relatedSlugs: e.target.value
-                      .split(",")
-                      .map((s) => s.trim())
-                      .filter(Boolean),
-                  })
-                }
-                placeholder="Masukkan slug berita dipisah koma (mis. integrasi-tarif-tunggal-mrt, ...)"
-              />
-            </div>
+            <RelatedArticlesBlockEditor
+              blockId={block.id}
+              title={block.title ?? ""}
+              relatedSlugs={block.relatedSlugs ?? []}
+              relatedItems={block.relatedItems}
+              editable={editable}
+              availableArticles={availableArticles}
+              currentArticleId={currentArticleId}
+              currentArticleSlug={currentArticleSlug}
+              currentCategory={currentCategory}
+              onChangeTitle={(nextTitle) => onUpdate(block.id, { title: nextTitle })}
+              onChangeRelated={(relatedSlugs, relatedItems) =>
+                onUpdate(block.id, { relatedSlugs, relatedItems })
+              }
+            />
           )}
 
           {block.type === "poll" && (

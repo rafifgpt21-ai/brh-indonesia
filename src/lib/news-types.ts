@@ -249,6 +249,14 @@ export interface ChartDataPoint {
   value: number;
 }
 
+export interface RelatedArticleRef {
+  slug: string;
+  title: string;
+  category?: string;
+  coverImage?: string;
+  publishedAt?: string | null;
+}
+
 export interface ArticleBlock {
   id: string;
   type: ArticleBlockType;
@@ -269,6 +277,7 @@ export interface ArticleBlock {
   chartUnit?: string;
   chartData?: ChartDataPoint[];
   relatedSlugs?: string[];
+  relatedItems?: RelatedArticleRef[];
   pollId?: string;
   platform?: "x" | "instagram" | "tiktok" | "threads" | "other";
 }

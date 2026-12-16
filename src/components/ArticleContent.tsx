@@ -411,17 +411,31 @@ export function ArticleContent({
               }
             } else if (block.type === "related") {
               if (block.relatedSlugs && block.relatedSlugs.length > 0) {
+                const itemBySlug = new Map(
+                  (block.relatedItems ?? []).map((item) => [item.slug, item]),
+                );
                 node = (
-                  <aside className="editorial-callout" data-tone="info">
+                  <aside
+                    className="editorial-callout editorial-related-box"
+                    data-tone="info"
+                    aria-label={block.title || "Baca Juga"}
+                  >
                     <h3 className="editorial-callout-title">{block.title || "Baca Juga"}</h3>
-                    <ul style={{ margin: 0, paddingLeft: 18, display: "flex", flexDirection: "column", gap: 6 }}>
-                      {block.relatedSlugs.map((slug) => (
-                        <li key={slug}>
-                          <Link href={`/berita/${slug}`} style={{ color: "var(--accent-text)", fontWeight: 600 }}>
-                            {slug.replace(/-/g, " ").replace(/^\w/, (c) => c.toUpperCase())}
-                          </Link>
-                        </li>
-                      ))}
+                    <ul className="editorial-related-list">
+                      {block.relatedSlugs.map((slug) => {
+                        const meta = itemBySlug.get(slug);
+                        const label =
+                          meta?.title?.trim() ||
+                          slug.replace(/-/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+                        return (
+                          <li key={slug} className="editorial-related-item">
+                            <Link href={`/berita/${slug}`} className="editorial-related-link">
+                              <span>{label}</span>
+                              <IconArrowUpRight size={14} className="editorial-related-arrow" />
+                            </Link>
+                          </li>
+                        );
+                      })}
                     </ul>
                   </aside>
                 );

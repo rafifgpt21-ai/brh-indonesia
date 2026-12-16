@@ -121,6 +121,9 @@ Acuan teknis & checklist lengkap: [`docs/NAVIGATION_AND_PERFORMANCE_GUIDELINES.m
 ---
 
 ## 6. Riwayat Preferensi Pengguna
+- **2026-12-16 (Balok `Baca Juga` — Search & Multi-Add Picker):**
+  - Balok `Baca Juga` (`related`) di Composer mengganti input slug manual dipisah koma menjadi **pemilih pencarian & tambah instan (`RelatedArticlesBlockEditor`)**: kolom `Judul Kotak` + kolom `Cari & Tambah Berita` berdampingan (menumpuk otomatis di layar `< 640px`), popover hasil ber-portal frosted matte dengan rekomendasi otomatis berita rubrik sejenis/terbaru, pencarian instan lokal + pencarian server latar belakang, dukungan tempel URL/slug `/berita/...` (termasuk opsi tambah manual bila slug belum ada), multi-tambah 1-klik tanpa menutup dropdown (`+ Tambah` ↔ `✓ Ditambahkan`), navigasi keyboard penuh (`↑`/`↓`/`Enter`/`Esc`), serta daftar berita terpilih lengkap dengan thumbnail, rubrik, tanggal, penanda status non-terbit, pengurutan `↑`/`↓`, dan hapus 1-klik.
+  - Halaman baca publik dan pratinjau menampilkan **judul berita asli** (tersimpan di `relatedItems` dan dihidrasi langsung dari database pada `queryArticleBySlug`), bukan teks slug mentah.
 - **2026-12-16 (Composer Block Inserter, Dock Desktop/Mobile, Dropdown & Kartu WA):**
   - Popover sisip balok antar-bagian (`.rdx-inserter-menu`) dirender melalui **Portal** (`position: fixed; z-index: 70`, grid 4×4 seragam, auto-flip atas/bawah dengan jarak `8px` dari pemicu `+`) sehingga tidak pernah terpotong toolbar format teks sticky maupun menutupi tombol `+`.
   - Bar `Tambah` bawah desktop (`.rdx-add-dock`) tampil **1 baris rapi tanpa wrap orphan**: 6 balok utama langsung + pemicu raised `Lainnya` (membuka popover portal 2 kolom untuk 10 balok lainnya) + tombol `Dikte` sejajar kanan dengan tinggi setara (`28px`).

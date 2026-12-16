@@ -3,6 +3,7 @@ import type {
   ArticleBlockType,
   ChartDataPoint,
   GallerySlideItem,
+  RelatedArticleRef,
   TimelineEntryItem,
 } from "./news-types";
 
@@ -119,6 +120,7 @@ export function createEmptyBlock(type: ArticleBlockType): ArticleBlock {
         title: "Baca Juga",
         content: "",
         relatedSlugs: [],
+        relatedItems: [],
       };
     case "poll":
       return {
@@ -348,6 +350,26 @@ function parseChartData(raw: unknown): ChartDataPoint[] | undefined {
     }));
 }
 
+function parseRelatedItems(raw: unknown): RelatedArticleRef[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const parsed = raw
+    .filter((i): i is Record<string, unknown> => Boolean(i && typeof i === "object"))
+    .map((i) => ({
+      slug: typeof i.slug === "string" ? i.slug.trim() : "",
+      title: typeof i.title === "string" ? i.title.trim() : "",
+      category: typeof i.category === "string" && i.category.trim() ? i.category.trim() : undefined,
+      coverImage: typeof i.coverImage === "string" && i.coverImage.trim() ? i.coverImage.trim() : undefined,
+      publishedAt:
+        typeof i.publishedAt === "string" && i.publishedAt.trim()
+          ? i.publishedAt.trim()
+          : i.publishedAt === null
+            ? null
+            : undefined,
+    }))
+    .filter((i) => i.slug.length > 0 && i.title.length > 0);
+  return parsed.length > 0 ? parsed : undefined;
+}
+
 export function parseBlocksJson(
   blocksJson: string | null | undefined,
   fallbackMarkdown?: string,
@@ -389,6 +411,7 @@ export function parseBlocksJson(
             relatedSlugs: Array.isArray(item.relatedSlugs)
               ? item.relatedSlugs.filter((s): s is string => typeof s === "string" && s.trim().length > 0)
               : undefined,
+            relatedItems: parseRelatedItems(item.relatedItems),
             pollId: typeof item.pollId === "string" ? item.pollId : undefined,
             platform:
               item.platform === "x" ||
