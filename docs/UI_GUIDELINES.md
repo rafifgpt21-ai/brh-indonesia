@@ -79,11 +79,15 @@ Dokumen ini adalah **standar resmi dan living document** untuk seluruh antarmuka
   - Stage menulis berlatar kertas putih penuh (`padding: 0`), banner status/pemulihan menempel rata penuh di atas, toolbar format teks `sticky` di `top: 0`, area ketik teks terakhir meregang penuh (`flex: 1`) hingga ke dock bawah `Tambah` (`sticky` di `bottom: 0`).
   - Mode `Pratinjau` kembali memakai latar matte backdrop agar bingkai pratinjau Web/Ponsel terlihat jelas.
 
+### Panel Koleksi (Desktop & Mobile)
+- Letakkan pencarian dan filter tepat di atas daftar, dengan tinggi sesuai isi. Mulai hasil dari bagian atas panel meski daftar pendek atau kosong.
+- Pertahankan tinggi alami daftar, tabel, dan grid. Gunakan panel konten sebagai area gulir vertikal agar baris terakhir selalu terjangkau tanpa memotong isi koleksi. Di Ruang Redaksi, `.rdx-os-pane` menangani gulir layar utama, sementara daftar tim bergulir melalui `.rdx-hub-scroll` di desktop dan `.rdx-hub-pane` di mobile.
+
 ### Mobile & Layar Sempit (`< 1024px` & `< 768px`)
 - **Single-mount responsif:** Jangan pernah me-render dua salinan editor/form secara bersamaan dengan CSS `display: none`. Gunakan deteksi viewport (`useIsMobile` / `useSyncExternalStore`) agar hanya satu pohon DOM & satu instance editor yang aktif.
 - **App-shell `100dvh` pada Mobile:**
   - `.rdx-shell` dan `.rdx-main` tetap `height: 100dvh; overflow: hidden;` dengan bar atas (`48px`), tab mode (`40px`), dan bar bawah (`flex-shrink: 0`) tersusun native dalam flex column (tanpa `position: fixed` yang bertabrakan dengan keyboard atau menutupi konten).
-  - Konten bergulir di dalam panel gulir internal (`.rdx-hub-pane`, `.rdx-composer-stage`, `.rdx-account-scroll`) dengan `-webkit-overflow-scrolling: touch`.
+  - Konten bergulir di dalam panel gulir internal (`.rdx-os-pane`, `.rdx-hub-pane`, `.rdx-composer-stage`, `.rdx-account-scroll`) dengan `-webkit-overflow-scrolling: touch`.
 - **Editor & Kontrol Mobile:**
   - Toolbar Tiptap tampil 1 baris geser horizontal (`flex-wrap: nowrap; overflow-x: auto; position: sticky; top: 0`) — jangan gunakan toolbar `position: fixed; bottom: 0` yang bertabrakan dengan keyboard virtual.
   - Input form memakai `font-size: 16px` di `< 768px` untuk mencegah iOS auto-zoom.

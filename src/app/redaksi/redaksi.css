@@ -1157,8 +1157,6 @@ body:has(.rdx-root)::-webkit-scrollbar-thumb:active,
   flex: 1;
   overflow-y: auto;
   padding: 16px 20px 32px;
-  display: flex;
-  flex-direction: column;
   gap: 12px;
 }
 
@@ -3694,10 +3692,17 @@ body:has(.rdx-root)::-webkit-scrollbar-thumb:active,
   min-height: 0;
   overflow-y: auto;
   padding: 18px 22px 36px;
-  display: flex;
-  flex-direction: column;
   gap: 16px;
   -webkit-overflow-scrolling: touch;
+}
+
+/* Keep filters compact and let full-height collections overflow into the pane. */
+.rdx-os-pane,
+.rdx-hub-scroll {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  align-content: start;
 }
 
 .rdx-os-tabs {
