@@ -457,7 +457,9 @@ export function SiteSettingsView({
                           seo.defaultOgImage &&
                           seo.defaultOgImage !== "/api/media/placeholders/jakarta-transit.jpg"
                             ? seo.defaultOgImage
-                            : "/og/site"
+                            : `/og/site?v=og-v3-${encodeURIComponent(
+                                `${brand.siteName}|${brand.tagline}|${brand.accentColor}|${seo.siteUrl}`,
+                              )}`
                         }
                         alt="Pratinjau thumbnail bagikan situs"
                         style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}

@@ -14,8 +14,10 @@ export function cleanMetaText(value: string | null | undefined, maxLen = 220): s
   return `${collapsed.slice(0, maxLen - 1).trimEnd()}…`;
 }
 
+const OG_TEMPLATE_VERSION = "og-v3";
+
 export function buildOgVersionTag(parts: Array<string | null | undefined>): string {
-  const input = parts.filter(Boolean).join("|") || "v1";
+  const input = [OG_TEMPLATE_VERSION, ...parts.filter(Boolean)].join("|");
   return crypto.createHash("sha1").update(input).digest("hex").slice(0, 10);
 }
 

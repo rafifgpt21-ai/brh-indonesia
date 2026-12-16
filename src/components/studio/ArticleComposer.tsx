@@ -1,6 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+} from "react";
+import { createPortal } from "react-dom";
 import { SmartLink as Link } from "@/components/SmartLink";
 import {
   ARTICLE_TEMPLATES,
@@ -50,6 +60,7 @@ import {
   IconBarChart,
   IconCheck,
   IconCheckCircle,
+  IconChevronDown,
   IconClock,
   IconClose,
   IconEye,
@@ -145,6 +156,83 @@ const ADD_BLOCK_OPTIONS: Array<{
   { type: "contact", label: "Kontak WhatsApp", shortLabel: "WhatsApp", hint: "Tombol hotline redaksi", icon: <IconMessageCircle size={15} /> },
 ];
 
+const ADD_BLOCK_MAP = new Map(ADD_BLOCK_OPTIONS.map((opt) => [opt.type, opt]));
+
+const DESKTOP_DOCK_PRIMARY_TYPES: ArticleBlockType[] = [
+  "text",
+  "image",
+  "quote",
+  "callout",
+  "gallery",
+  "related",
+];
+
+const DESKTOP_DOCK_PRIMARY_SET = new Set<ArticleBlockType>(DESKTOP_DOCK_PRIMARY_TYPES);
+
+const DESKTOP_DOCK_PRIMARY_OPTIONS = DESKTOP_DOCK_PRIMARY_TYPES.map(
+  (type) => ADD_BLOCK_MAP.get(type)!,
+);
+
+const DESKTOP_DOCK_MORE_OPTIONS = ADD_BLOCK_OPTIONS.filter(
+  (opt) => !DESKTOP_DOCK_PRIMARY_SET.has(opt.type),
+);
+
+const MOBILE_BLOCK_GROUPS: Array<{
+  id: string;
+  label: string;
+  types: ArticleBlockType[];
+}> = [
+  {
+    id: "core",
+    label: "Dasar & Media",
+    types: ["text", "image", "quote", "callout", "gallery", "video"],
+  },
+  {
+    id: "visual",
+    label: "Data & Visual",
+    types: ["comparison", "chart", "timeline", "audio"],
+  },
+  {
+    id: "embed",
+    label: "Tautan & Interaksi",
+    types: ["related", "social", "poll", "pdf", "link", "contact"],
+  },
+];
+
+function isSvgPreviewUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  const clean = url.split("?")[0]?.split("#")[0]?.toLowerCase() ?? "";
+  return clean.endsWith(".svg") || url.startsWith("data:image/svg");
+}
+
+function resolveWaPhotoSource(
+  previews: Record<string, string>,
+  coverImage: string,
+  existingArticleOg: string | null | undefined,
+  blocks: ArticleBlock[],
+): { url: string; isCover: boolean } | null {
+  const directCover = (previews.cover || coverImage || "").trim();
+  if (directCover && !isSvgPreviewUrl(directCover)) {
+    return { url: directCover, isCover: true };
+  }
+  const og = (existingArticleOg || "").trim();
+  if (og && !isSvgPreviewUrl(og)) {
+    return { url: og, isCover: false };
+  }
+  for (const block of blocks) {
+    if (block.type === "image") {
+      const u = (previews[block.id] || block.url || "").trim();
+      if (u && !isSvgPreviewUrl(u)) return { url: u, isCover: false };
+    } else if (block.type === "gallery" && Array.isArray(block.items)) {
+      for (const item of block.items) {
+        const u = (item.url || "").trim();
+        if (u && !isSvgPreviewUrl(u)) return { url: u, isCover: false };
+      }
+    }
+  }
+  return null;
+}
+
 function toDateInputValue(iso?: string | null): string {
   const date = iso ? new Date(iso) : new Date();
   if (Number.isNaN(date.getTime())) return new Date().toISOString().slice(0, 10);
@@ -209,6 +297,69 @@ function statusTone(status: ArticleStatus): "published" | "review" | "archived" 
   }
 }
 
+interface FloatingPopoverPos {
+  left: number;
+  width: number;
+  top?: number;
+  bottom?: number;
+  maxHeight: number;
+}
+
+function computeInserterMenuPosition(triggerEl: HTMLElement): FloatingPopoverPos | null {
+  const rect = triggerEl.getBoundingClientRect();
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const margin = 12;
+  const gap = 8;
+  const estHeight = 160;
+
+  const stageEl = triggerEl.closest(".rdx-composer-stage") as HTMLElement | null;
+  const stageRect = stageEl?.getBoundingClientRect();
+  const footEl = stageEl?.querySelector(".rdx-manuscript-foot") as HTMLElement | null;
+  const footRect = footEl?.getBoundingClientRect();
+
+  const topLimit = stageRect ? Math.max(margin, stageRect.top + 4) : margin;
+  const bottomLimit = Math.min(
+    vh - margin,
+    stageRect ? stageRect.bottom - 4 : vh - margin,
+    footRect && footRect.height > 0 ? footRect.top - 4 : vh - margin,
+  );
+
+  if (rect.bottom < topLimit - 14 || rect.top > bottomLimit + 14) {
+    return null;
+  }
+
+  const width = Math.min(456, vw - margin * 2);
+  let minLeft = margin;
+  let maxLeft = vw - width - margin;
+  if (stageRect && stageRect.width >= width + 16) {
+    minLeft = Math.max(margin, stageRect.left + 8);
+    maxLeft = Math.min(vw - width - margin, stageRect.right - width - 8);
+  }
+  const centered = rect.left + rect.width / 2 - width / 2;
+  const left = Math.min(Math.max(centered, minLeft), Math.max(minLeft, maxLeft));
+
+  const spaceBelow = bottomLimit - rect.bottom - gap;
+  const spaceAbove = rect.top - topLimit - gap;
+  const openBelow = spaceBelow >= estHeight || spaceBelow >= spaceAbove;
+
+  if (openBelow) {
+    return {
+      left,
+      width,
+      top: rect.bottom + gap,
+      maxHeight: Math.max(120, Math.min(280, vh - rect.bottom - gap - margin)),
+    };
+  }
+
+  return {
+    left,
+    width,
+    bottom: vh - rect.top + gap,
+    maxHeight: Math.max(120, Math.min(280, rect.top - gap - margin)),
+  };
+}
+
 function InlineBlockInserter({
   atIndex,
   onInsert,
@@ -217,58 +368,383 @@ function InlineBlockInserter({
   onInsert: (atIndex: number, type: ArticleBlockType) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<FloatingPopoverPos | null>(null);
+  const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
   const ref = useRef<HTMLDivElement>(null);
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  const closeMenu = useCallback((restoreFocus = false) => {
+    setOpen(false);
+    if (restoreFocus) {
+      window.requestAnimationFrame(() => btnRef.current?.focus());
+    }
+  }, []);
+
+  const toggleMenu = () => {
+    if (open) {
+      closeMenu(false);
+      return;
+    }
+    const triggerEl = btnRef.current;
+    if (triggerEl) {
+      const nextPos = computeInserterMenuPosition(triggerEl);
+      setPos(nextPos);
+      const rdxRoot = triggerEl.closest(".rdx-root") as HTMLElement | null;
+      setPortalTarget(rdxRoot ?? document.body);
+    }
+    setOpen(true);
+  };
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const updatePosition = (event?: Event) => {
+      if (
+        event?.type === "scroll" &&
+        event.target instanceof Node &&
+        menuRef.current?.contains(event.target)
+      ) {
+        return;
+      }
+      const triggerEl = btnRef.current;
+      if (!triggerEl) return;
+      const nextPos = computeInserterMenuPosition(triggerEl);
+      if (!nextPos) {
+        closeMenu(false);
+        return;
+      }
+      setPos(nextPos);
+    };
+
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
+    return () => {
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
+    };
+  }, [open, closeMenu]);
 
   useEffect(() => {
     if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (ref.current?.contains(target)) return;
+      if (menuRef.current?.contains(target)) return;
+      closeMenu(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeMenu(true);
+      }
     };
-    document.addEventListener("mousedown", onDown);
+    document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKey);
     return () => {
-      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [open]);
+  }, [open, closeMenu]);
+
+  const menuStyle: CSSProperties | undefined = pos
+    ? {
+        position: "fixed",
+        left: `${pos.left}px`,
+        width: `${pos.width}px`,
+        top: pos.top !== undefined ? `${pos.top}px` : undefined,
+        bottom: pos.bottom !== undefined ? `${pos.bottom}px` : undefined,
+        maxHeight: `${pos.maxHeight}px`,
+      }
+    : undefined;
 
   return (
     <div className="rdx-inserter" data-open={open ? "true" : undefined} ref={ref}>
       <div className="rdx-inserter-hit">
         <span className="rdx-inserter-line" aria-hidden="true" />
         <button
+          ref={btnRef}
           type="button"
           className="rdx-inserter-btn"
-          onClick={() => setOpen((prev) => !prev)}
+          onClick={toggleMenu}
           title="Sisipkan balok di sini"
           aria-label="Sisipkan balok di sini"
+          aria-haspopup="menu"
           aria-expanded={open}
         >
           <IconPlus size={12} />
         </button>
 
-        {open && (
-          <div className="rdx-inserter-menu" role="menu">
-            {ADD_BLOCK_OPTIONS.map((opt) => (
-              <button
-                key={opt.type}
-                type="button"
-                role="menuitem"
-                className="rdx-inserter-opt"
-                onClick={() => {
-                  onInsert(atIndex, opt.type);
-                  setOpen(false);
-                }}
-              >
-                {opt.icon}
-                <span>{opt.shortLabel}</span>
-              </button>
-            ))}
+        {open &&
+          pos &&
+          portalTarget &&
+          createPortal(
+            <div
+              ref={menuRef}
+              className="rdx-inserter-menu"
+              role="menu"
+              aria-label="Sisipkan balok konten"
+              style={menuStyle}
+            >
+              {ADD_BLOCK_OPTIONS.map((opt) => (
+                <button
+                  key={opt.type}
+                  type="button"
+                  role="menuitem"
+                  className="rdx-inserter-opt"
+                  title={opt.hint}
+                  onClick={() => {
+                    onInsert(atIndex, opt.type);
+                    closeMenu(false);
+                  }}
+                >
+                  <span className="rdx-inserter-opt-icon">{opt.icon}</span>
+                  <span className="rdx-inserter-opt-label">{opt.shortLabel}</span>
+                </button>
+              ))}
+            </div>,
+            portalTarget,
+          )}
+      </div>
+    </div>
+  );
+}
+
+function DesktopDockMoreMenu({
+  onSelect,
+}: {
+  onSelect: (type: ArticleBlockType) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<FloatingPopoverPos | null>(null);
+  const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  const computePos = useCallback((triggerEl: HTMLElement): FloatingPopoverPos => {
+    const rect = triggerEl.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const margin = 12;
+    const gap = 8;
+    const width = Math.min(448, vw - margin * 2);
+    const left = Math.min(Math.max(rect.right - width, margin), vw - width - margin);
+    const spaceAbove = rect.top - margin - gap;
+    return {
+      left,
+      width,
+      bottom: vh - rect.top + gap,
+      maxHeight: Math.max(180, Math.min(380, spaceAbove)),
+    };
+  }, []);
+
+  const closeMenu = useCallback((restoreFocus = false) => {
+    setOpen(false);
+    if (restoreFocus) {
+      window.requestAnimationFrame(() => btnRef.current?.focus());
+    }
+  }, []);
+
+  const toggleMenu = () => {
+    if (open) {
+      closeMenu(false);
+      return;
+    }
+    const triggerEl = btnRef.current;
+    if (triggerEl) {
+      setPos(computePos(triggerEl));
+      const rdxRoot = triggerEl.closest(".rdx-root") as HTMLElement | null;
+      setPortalTarget(rdxRoot ?? document.body);
+    }
+    setOpen(true);
+  };
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const updatePosition = (event?: Event) => {
+      if (
+        event?.type === "scroll" &&
+        event.target instanceof Node &&
+        menuRef.current?.contains(event.target)
+      ) {
+        return;
+      }
+      const triggerEl = btnRef.current;
+      if (!triggerEl) return;
+      setPos(computePos(triggerEl));
+    };
+
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
+    return () => {
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
+    };
+  }, [open, computePos]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (btnRef.current?.contains(target)) return;
+      if (menuRef.current?.contains(target)) return;
+      closeMenu(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeMenu(true);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open, closeMenu]);
+
+  return (
+    <>
+      <button
+        ref={btnRef}
+        type="button"
+        className="rdx-btn rdx-btn-raised rdx-btn-sm rdx-dock-more-btn"
+        data-open={open ? "true" : undefined}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={toggleMenu}
+        title="Pilih jenis balok lainnya"
+      >
+        <IconPlus size={13} />
+        <span>Lainnya</span>
+        <IconChevronDown
+          size={13}
+          style={{
+            transform: open ? "rotate(180deg)" : undefined,
+            transition: "transform var(--st-ease)",
+          }}
+        />
+      </button>
+
+      {open &&
+        pos &&
+        portalTarget &&
+        createPortal(
+          <div
+            ref={menuRef}
+            className="rdx-dock-more-menu"
+            role="menu"
+            aria-label="Balok konten lainnya"
+            style={{
+              position: "fixed",
+              left: `${pos.left}px`,
+              width: `${pos.width}px`,
+              bottom: pos.bottom !== undefined ? `${pos.bottom}px` : undefined,
+              maxHeight: `${pos.maxHeight}px`,
+            }}
+          >
+            <div className="rdx-dock-more-grid">
+              {DESKTOP_DOCK_MORE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.type}
+                  type="button"
+                  role="menuitem"
+                  className="rdx-dock-more-item"
+                  onClick={() => {
+                    onSelect(opt.type);
+                    closeMenu(false);
+                  }}
+                >
+                  <span className="rdx-dock-more-icon">{opt.icon}</span>
+                  <span className="rdx-dock-more-copy">
+                    <span className="rdx-dock-more-title">{opt.label}</span>
+                    <span className="rdx-dock-more-hint">{opt.hint}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>,
+          portalTarget,
+        )}
+    </>
+  );
+}
+
+function LiveEditorialOgPreview({
+  kicker,
+  title,
+  description,
+  footerTags,
+  domainLabel,
+  expert,
+}: {
+  kicker: string;
+  title: string;
+  description: string;
+  footerTags: string[];
+  domainLabel: string;
+  expert: Pick<ExpertColumnistItem, "name" | "title" | "organization" | "avatarUrl"> | null;
+}) {
+  const displayTitle = title.trim() || "Membaca Peristiwa, Memahami Dunia.";
+  const displayDesc =
+    description.trim() ||
+    "Jejaring media dan pengetahuan digital multiplatform yang menyajikan berita strategis, analisis mendalam, dan perspektif kredibel.";
+  const displayFooter =
+    footerTags.length > 0
+      ? footerTags.slice(0, 3).join(" · ")
+      : "Membaca Peristiwa, Memahami Dunia.";
+  const expertSubtitle = expert
+    ? [expert.title, expert.organization].filter(Boolean).join(" · ")
+    : "";
+
+  return (
+    <div className="rdx-og-live" aria-label="Pratinjau kartu Open Graph editorial BRH Indonesia">
+      <div className="rdx-og-live-head">
+        <div className="rdx-og-live-brand">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/brand/brh-mark.png"
+            alt="BRH"
+            className="rdx-og-live-mark"
+          />
+          <span className="rdx-og-live-wordmark">Indonesia</span>
+        </div>
+        <span className="rdx-og-live-kicker">{kicker}</span>
+      </div>
+
+      <div className="rdx-og-live-main">
+        <div className="rdx-og-live-copy">
+          <div className="rdx-og-live-title">{displayTitle}</div>
+          <div className="rdx-og-live-desc">{displayDesc}</div>
+        </div>
+
+        {expert && (
+          <div className="rdx-og-live-expert">
+            {expert.avatarUrl && !isSvgPreviewUrl(expert.avatarUrl) ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={expert.avatarUrl}
+                alt={expert.name}
+                className="rdx-og-live-avatar"
+              />
+            ) : (
+              <span className="rdx-og-live-initials">
+                {getInitials(expert.name)}
+              </span>
+            )}
+            <span className="rdx-og-live-expert-name">{expert.name}</span>
+            {expertSubtitle && (
+              <span className="rdx-og-live-expert-sub">{expertSubtitle}</span>
+            )}
           </div>
         )}
+      </div>
+
+      <div className="rdx-og-live-foot">
+        <span className="rdx-og-live-tags">{displayFooter}</span>
+        <span className="rdx-og-live-domain">{domainLabel}</span>
       </div>
     </div>
   );
@@ -589,6 +1065,9 @@ export function ArticleComposer({
   const autoCoverUrl = firstImageBlock ? previews[firstImageBlock.id] || firstImageBlock.url || "" : "";
   // Actual chosen or derived cover (never forces a broken default image on empty drafts)
   const resolvedCoverPreview = previews.cover || coverImage || autoCoverUrl || "";
+
+  // Mirror pickArticleRasterSource() in /og/article/[slug] (cover -> image block -> gallery block, skipping SVG)
+  const resolvedWaPhoto = resolveWaPhotoSource(previews, coverImage, article?.ogImage, blocks);
 
   const selectedExpert = useMemo(() => {
     if (!expertId) return null;
@@ -1963,19 +2442,40 @@ export function ArticleComposer({
       <div className="rdx-inspector-group">
         <div className="rdx-wa-card">
           <div className="rdx-wa-thumb">
-            <StudioImage
-              src={
-                resolvedCoverPreview ||
-                (article?.slug ? `/og/article/${encodeURIComponent(article.slug)}` : "/og/site")
-              }
-              alt="Pratinjau bagikan"
-              emptyLabel="Kartu editorial otomatis"
-            />
+            {resolvedWaPhoto ? (
+              <StudioImage
+                src={resolvedWaPhoto.url}
+                alt="Pratinjau bagikan"
+                emptyLabel="Kartu editorial otomatis"
+                style={
+                  resolvedWaPhoto.isCover
+                    ? { objectPosition: `${coverFocalX}% ${coverFocalY}%` }
+                    : undefined
+                }
+              />
+            ) : (
+              <LiveEditorialOgPreview
+                kicker={
+                  selectedExpert
+                    ? "Kolom Pakar"
+                    : category || "Jejaring Media, Analisis & Perspektif"
+                }
+                title={seoTitle.trim() || title.trim()}
+                description={seoDescription.trim() || summary.trim()}
+                footerTags={[
+                  ...(category ? [category] : []),
+                  ...(location.trim() ? [location.trim()] : []),
+                  ...tags.slice(0, 2).map((t) => `#${t}`),
+                ]}
+                domainLabel={currentHost.replace(/^www\./i, "")}
+                expert={selectedExpert}
+              />
+            )}
           </div>
           <div className="seo-wa-copy">
             <div className="seo-wa-domain">
-              {currentHost.toUpperCase()} ·{" "}
-              {category.toUpperCase()}
+              {currentHost.replace(/^www\./i, "").toUpperCase()} ·{" "}
+              {(selectedExpert ? "Kolom Pakar" : category).toUpperCase()}
             </div>
             <div className="seo-wa-title">
               {seoTitle.trim() || title.trim() || "Judul berita"}
@@ -2243,39 +2743,45 @@ export function ArticleComposer({
             </div>
           )}
 
-          {/* Desktop Docked Footer Add-Block Bar */}
+          {/* Desktop Docked Footer Add-Block Bar (Single-Row, Curated Primary + Lainnya Popover) */}
           {editable && !isMobile && (
-            <div className="rdx-add-dock" role="toolbar" aria-label="Tambah balok konten" style={{ overflowX: "auto" }}>
+            <div className="rdx-add-dock" role="toolbar" aria-label="Tambah balok konten">
               <span className="rdx-add-dock-label">Tambah</span>
-              {ADD_BLOCK_OPTIONS.map((opt) => (
-                <button
-                  key={opt.type}
-                  type="button"
-                  className="rdx-btn rdx-btn-ghost rdx-btn-sm"
-                  onClick={() => appendBlock(opt.type)}
-                  title={opt.hint}
-                >
-                  {opt.icon}
-                  <span>{opt.shortLabel}</span>
-                </button>
-              ))}
-              <FieldReporterVoiceAndOffline
-                onDictatedText={(spoken) => {
-                  setBlocks((prev) => {
-                    const next = [...prev];
-                    const last = next[next.length - 1];
-                    if (last && last.type === "text") {
-                      next[next.length - 1] = {
-                        ...last,
-                        content: `${last.content}<p>${spoken}</p>`,
-                      };
-                      return next;
-                    }
-                    return [...next, { id: createBlockId(), type: "text", content: `<p>${spoken}</p>` }];
-                  });
-                  markDirty();
-                }}
-              />
+              <div className="rdx-add-dock-quick">
+                {DESKTOP_DOCK_PRIMARY_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.type}
+                    type="button"
+                    className="rdx-btn rdx-btn-ghost rdx-btn-sm rdx-add-dock-btn"
+                    onClick={() => appendBlock(opt.type)}
+                    title={opt.hint}
+                  >
+                    {opt.icon}
+                    <span>{opt.shortLabel}</span>
+                  </button>
+                ))}
+              </div>
+              <div className="rdx-add-dock-end">
+                <DesktopDockMoreMenu onSelect={appendBlock} />
+                <span className="rdx-tb-sep" aria-hidden="true" />
+                <FieldReporterVoiceAndOffline
+                  onDictatedText={(spoken) => {
+                    setBlocks((prev) => {
+                      const next = [...prev];
+                      const last = next[next.length - 1];
+                      if (last && last.type === "text") {
+                        next[next.length - 1] = {
+                          ...last,
+                          content: `${last.content}<p>${spoken}</p>`,
+                        };
+                        return next;
+                      }
+                      return [...next, { id: createBlockId(), type: "text", content: `<p>${spoken}</p>` }];
+                    });
+                    markDirty();
+                  }}
+                />
+              </div>
             </div>
           )}
         </div>
@@ -2599,41 +3105,42 @@ export function ArticleComposer({
         )}
       </div>
 
-      {/* Dedicated Mobile Bottom Composer Dock */}
+      {/* Dedicated Mobile Bottom Composer Dock (Matte Tactile Ghost Quick-Add + Raised Lainnya) */}
       {isMobile && editable && mobileMode === "write" && (
         <div className="rdx-mobile-composer-bar" role="toolbar" aria-label="Tambah balok cepat">
           <div className="rdx-mobile-add-strip">
             {(["text", "image", "quote"] as const).map((type) => {
-              const opt = ADD_BLOCK_OPTIONS.find((o) => o.type === type)!;
+              const opt = ADD_BLOCK_MAP.get(type)!;
               return (
                 <button
                   key={type}
                   type="button"
-                  className="rdx-mobile-add-chip"
+                  className="rdx-mobile-add-btn"
                   onClick={() => appendBlock(type)}
+                  title={opt.hint}
                 >
-                  <IconPlus size={13} />
+                  <span className="rdx-mobile-add-icon">{opt.icon}</span>
                   <span>{opt.shortLabel}</span>
                 </button>
               );
             })}
-            <button
-              type="button"
-              className="rdx-mobile-add-chip"
-              onClick={() => setMobileAddOpen(true)}
-            >
-              <span>Lainnya</span>
-            </button>
           </div>
-          {stats.words > 0 && (
-            <span className="rdx-hint tabular" style={{ flexShrink: 0 }}>
-              {stats.words} kata
-            </span>
-          )}
+          <span className="rdx-mobile-dock-sep" aria-hidden="true" />
+          <button
+            type="button"
+            className="rdx-mobile-add-more"
+            data-open={mobileAddOpen ? "true" : undefined}
+            aria-haspopup="dialog"
+            aria-expanded={mobileAddOpen}
+            onClick={() => setMobileAddOpen(true)}
+          >
+            <IconPlus size={14} />
+            <span>Lainnya</span>
+          </button>
         </div>
       )}
 
-      {/* Mobile Bottom Sheet: Full 8-Block Picker */}
+      {/* Mobile Bottom Sheet: Categorized Matte Tactile Block Picker */}
       {mobileAddOpen && (
         <div
           className="rdx-sheet-backdrop"
@@ -2659,21 +3166,33 @@ export function ArticleComposer({
                 <IconClose size={16} />
               </button>
             </div>
-            <div className="rdx-block-picker-grid">
-              {ADD_BLOCK_OPTIONS.map((opt) => (
-                <button
-                  key={opt.type}
-                  type="button"
-                  className="rdx-block-picker-tile"
-                  onClick={() => {
-                    appendBlock(opt.type);
-                    setMobileAddOpen(false);
-                  }}
-                >
-                  <span className="rdx-block-picker-icon">{opt.icon}</span>
-                  <span className="rdx-block-picker-title">{opt.label}</span>
-                  <span className="rdx-block-picker-hint">{opt.hint}</span>
-                </button>
+            <div className="rdx-block-picker-scroll">
+              {MOBILE_BLOCK_GROUPS.map((group) => (
+                <div key={group.id} className="rdx-block-picker-section">
+                  <div className="rdx-block-picker-heading">{group.label}</div>
+                  <div className="rdx-block-picker-grid">
+                    {group.types.map((type) => {
+                      const opt = ADD_BLOCK_MAP.get(type)!;
+                      return (
+                        <button
+                          key={opt.type}
+                          type="button"
+                          className="rdx-block-picker-tile"
+                          onClick={() => {
+                            appendBlock(opt.type);
+                            setMobileAddOpen(false);
+                          }}
+                        >
+                          <span className="rdx-block-picker-row">
+                            <span className="rdx-block-picker-icon">{opt.icon}</span>
+                            <span className="rdx-block-picker-title">{opt.label}</span>
+                          </span>
+                          <span className="rdx-block-picker-hint">{opt.hint}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               ))}
             </div>
           </div>

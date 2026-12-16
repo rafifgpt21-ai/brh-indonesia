@@ -325,11 +325,11 @@ export function FieldReporterVoiceAndOffline({
       )}
       <button
         type="button"
-        className={listening ? "rdx-btn rdx-btn-primary rdx-btn-xs" : "rdx-btn rdx-btn-ghost rdx-btn-xs"}
+        className={listening ? "rdx-btn rdx-btn-primary rdx-btn-sm" : "rdx-btn rdx-btn-ghost rdx-btn-sm"}
         onClick={toggleVoice}
         title="Dikte suara bahasa Indonesia untuk wartawan lapangan"
       >
-        <IconMic size={13} />
+        <IconMic size={14} />
         <span className="rdx-desktop-only">{listening ? "Mendengarkan..." : "Dikte"}</span>
       </button>
     </div>

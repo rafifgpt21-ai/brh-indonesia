@@ -6426,6 +6426,7 @@ a.kolom-expert-name:hover {
   position: relative;
   display: flex;
   align-items: center;
+  flex-shrink: 0;
   padding: 5px;
   border-bottom: 1px solid var(--tc-seam);
 }
@@ -6488,6 +6489,8 @@ a.kolom-expert-name:hover {
 .tc-select-list {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
   gap: 2px;
   padding: 5px;
   overflow-y: auto;
@@ -6504,10 +6507,12 @@ html[data-reader-theme="dark"]:not(:has(.rdx-root)) .tc-select-list::-webkit-scr
 
 .tc-select-option {
   display: flex;
+  flex: 0 0 auto;
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
   width: 100%;
+  height: auto;
   min-height: 32px;
   padding: 6px 9px;
   border: 0;

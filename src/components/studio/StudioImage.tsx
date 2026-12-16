@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type CSSProperties } from "react";
 import { IconImage } from "@/components/Icons";
 
 interface StudioImageProps {
@@ -9,6 +9,7 @@ interface StudioImageProps {
   className?: string;
   emptyLabel?: string;
   compact?: boolean;
+  style?: CSSProperties;
 }
 
 /**
@@ -21,6 +22,7 @@ export function StudioImage({
   className = "rdx-img",
   emptyLabel = "Belum ada foto",
   compact = false,
+  style,
 }: StudioImageProps) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const cleanSrc = src?.trim() || "";
@@ -41,6 +43,7 @@ export function StudioImage({
       src={cleanSrc}
       alt={alt}
       className={className}
+      style={style}
       loading="lazy"
       decoding="async"
       onError={() => setFailedSrc(cleanSrc)}
