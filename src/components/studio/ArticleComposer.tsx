@@ -178,6 +178,14 @@ function useIsMobile(): boolean {
   );
 }
 
+function useCurrentHost(): string {
+  return useSyncExternalStore(
+    () => () => {},
+    () => window.location.host,
+    () => "brh.id",
+  );
+}
+
 function isBlocksPristine(blks: ArticleBlock[]): boolean {
   if (blks.length === 0) return true;
   if (blks.length === 1 && blks[0].type === "text") {
@@ -344,6 +352,7 @@ export function ArticleComposer({
   const [mediaPickerOpen, setMediaPickerOpen] = useState(false);
   const [lockWarning, setLockWarning] = useState<string | null>(null);
   const isMobile = useIsMobile();
+  const currentHost = useCurrentHost();
 
   // Acquire & release Article Lock only when this editor session owns the lease
   useEffect(() => {
@@ -1934,33 +1943,46 @@ export function ArticleComposer({
       <div className="rdx-inspector-group">
         <div className="rdx-seo-box">
           <div className="seo-google-url">
-            brh.id › berita › {article?.slug || slugify(title) || "judul-artikel"}
+            {currentHost} › berita ›{" "}
+            {article?.slug || slugify(title) || "judul-artikel"}
           </div>
           <div className="seo-google-title">
-            {title.trim() || "Judul berita Anda"} — BRH Indonesia
+            {seoTitle.trim() || title.trim() || "Judul berita Anda"} — BRH Indonesia
           </div>
           <div className="seo-google-desc">
-            {summary.trim() || "Ringkasan berita 1–2 kalimat muncul di hasil pencarian."}
+            {seoDescription.trim() ||
+              summary.trim() ||
+              "Ringkasan berita 1–2 kalimat muncul di hasil pencarian."}
           </div>
         </div>
       </div>
 
       <div className="rdx-inspector-band">
-        <h2 className="rdx-band-title">Kartu Bagikan (WhatsApp)</h2>
+        <h2 className="rdx-band-title">Kartu Bagikan (WhatsApp &amp; Facebook)</h2>
       </div>
       <div className="rdx-inspector-group">
         <div className="rdx-wa-card">
           <div className="rdx-wa-thumb">
             <StudioImage
-              src={resolvedCoverPreview || selectedExpert?.avatarUrl || ""}
+              src={
+                resolvedCoverPreview ||
+                (article?.slug ? `/og/article/${encodeURIComponent(article.slug)}` : "/og/site")
+              }
               alt="Pratinjau bagikan"
-              emptyLabel="Belum ada foto sampul"
+              emptyLabel="Kartu editorial otomatis"
             />
           </div>
           <div className="seo-wa-copy">
-            <div className="seo-wa-domain">BRH.ID · {category.toUpperCase()}</div>
-            <div className="seo-wa-title">{title.trim() || "Judul berita"}</div>
-            <div className="seo-wa-desc">{summary.trim() || "Ringkasan berita..."}</div>
+            <div className="seo-wa-domain">
+              {currentHost.toUpperCase()} ·{" "}
+              {category.toUpperCase()}
+            </div>
+            <div className="seo-wa-title">
+              {seoTitle.trim() || title.trim() || "Judul berita"}
+            </div>
+            <div className="seo-wa-desc">
+              {seoDescription.trim() || summary.trim() || "Ringkasan berita..."}
+            </div>
           </div>
         </div>
       </div>

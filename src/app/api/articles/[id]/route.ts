@@ -16,6 +16,7 @@ import { getPrisma } from "@/lib/prisma";
 import { ARTICLE_PUBLIC_INCLUDE, AUTHOR_SELECT, syncArticleSearchIndex } from "@/lib/public-data";
 import { serializeArticle, serializeNote } from "@/lib/serializers";
 import { getIntegrationSettingsServer, getSiteSettingsServer } from "@/lib/site-config";
+import { resolveSiteBaseUrl } from "@/lib/site-url";
 
 const patchSchema = z.object({
   status: z
@@ -429,7 +430,7 @@ export async function PATCH(
     // Fire optional Telegram / Webhook distribution asynchronously without blocking response
     void Promise.all([getIntegrationSettingsServer(), getSiteSettingsServer()])
       .then(([integrations, site]) => {
-        const articleUrl = `${site.seo.siteUrl || "https://brh.id"}/berita/${updated.slug}`;
+        const articleUrl = `${resolveSiteBaseUrl(site.seo.siteUrl)}/berita/${updated.slug}`;
         if (integrations.telegramBotToken && integrations.telegramChannelId) {
           void fetch(
             `https://api.telegram.org/bot${integrations.telegramBotToken}/sendMessage`,

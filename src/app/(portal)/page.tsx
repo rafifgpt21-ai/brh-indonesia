@@ -1,5 +1,7 @@
+import type { Metadata } from "next";
 import { SmartLink as Link } from "@/components/SmartLink";
 import { PortalView } from "@/components/PortalView";
+import { buildPortalPageMetadata } from "@/lib/og-metadata";
 import {
   buildBriefingFromArticles,
   getPublishedArticlesServer,
@@ -13,6 +15,24 @@ import {
 } from "@/lib/site-config";
 
 export const revalidate = 60;
+
+export async function generateMetadata(): Promise<Metadata> {
+  const settings = await getSiteSettingsServer();
+  const siteName = settings.brand.siteName || "BRH Indonesia";
+  const homeTitle =
+    settings.seo.defaultTitle || `${siteName} — Portal Berita Independen & Terverifikasi`;
+  const meta = buildPortalPageMetadata({
+    settings,
+    title: homeTitle,
+    ogTitle: homeTitle,
+    description: settings.seo.defaultDescription,
+    pathname: "/",
+  });
+  return {
+    ...meta,
+    title: { absolute: homeTitle },
+  };
+}
 
 export default async function HomePage() {
   const [articles, expertColumns, settings, layout, specialSeries, ads] = await Promise.all([

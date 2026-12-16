@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getPrisma, hasDatabaseConfig } from "@/lib/prisma";
 import { getSiteSettingsServer } from "@/lib/site-config";
+import { resolveSiteBaseUrl } from "@/lib/site-url";
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +17,7 @@ function escapeXml(value: string): string {
 /** Google News Sitemap — strictly articles published within the last 48 hours */
 export async function GET() {
   const settings = await getSiteSettingsServer();
-  const baseUrl = (settings.seo.siteUrl || "https://brh.id").replace(/\/+$/, "");
+  const baseUrl = resolveSiteBaseUrl(settings.seo.siteUrl);
   const pubName = settings.brand.siteName || "BRH Indonesia";
 
   let itemsXml = "";

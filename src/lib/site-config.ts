@@ -69,7 +69,7 @@ export const DEFAULT_SEO_SETTINGS: SeoSettings = {
   defaultTitle: "BRH Indonesia — Portal Berita Independen & Terverifikasi",
   defaultDescription:
     "Portal berita nasional independen BRH Indonesia dengan ruang redaksi kolaboratif.",
-  defaultOgImage: "/api/media/placeholders/jakarta-transit.jpg",
+  defaultOgImage: "",
   siteUrl: process.env.NEXT_PUBLIC_SITE_URL || "https://brh.id",
   googleVerification: "",
   bingVerification: "",

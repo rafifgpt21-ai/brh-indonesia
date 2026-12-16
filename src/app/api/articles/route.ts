@@ -29,7 +29,8 @@ import {
   syncArticleSearchIndex,
 } from "@/lib/public-data";
 import { serializeArticle } from "@/lib/serializers";
-import { getIntegrationSettingsServer } from "@/lib/site-config";
+import { getIntegrationSettingsServer, getSiteSettingsServer } from "@/lib/site-config";
+import { resolveSiteBaseUrl } from "@/lib/site-url";
 
 const blockSchema = z.object({
   id: z.string().min(1),
@@ -156,7 +157,8 @@ async function triggerOptionalPublishWebhooks(article: { title: string; slug: st
       }).catch(() => {});
     }
     if (integrations.telegramBotToken && integrations.telegramChannelId) {
-      const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://brh.id";
+      const site = await getSiteSettingsServer();
+      const siteUrl = resolveSiteBaseUrl(site.seo.siteUrl);
       const text = `📰 *${article.category}*\n\n${article.title}\n\n${article.summary}\n\n${siteUrl}/berita/${article.slug}`;
       void fetch(`https://api.telegram.org/bot${integrations.telegramBotToken}/sendMessage`, {
         method: "POST",
@@ -661,7 +663,15 @@ export async function POST(request: Request) {
     ipAddress,
   });
 
-  const pathsToRevalidate = ["/", `/berita/${saved.slug}`, "/indeks", "/cari", "/kolom"];
+  const pathsToRevalidate = [
+    "/",
+    `/berita/${saved.slug}`,
+    `/live/${saved.slug}`,
+    `/og/article/${saved.slug}`,
+    "/indeks",
+    "/cari",
+    "/kolom",
+  ];
   if (resolvedExpertSlug) pathsToRevalidate.push(`/kolom/${resolvedExpertSlug}`);
   if (existing?.expert?.slug && existing.expert.slug !== resolvedExpertSlug) {
     pathsToRevalidate.push(`/kolom/${existing.expert.slug}`);

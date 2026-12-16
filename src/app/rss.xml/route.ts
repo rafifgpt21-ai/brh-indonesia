@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getPublishedArticlesServer } from "@/lib/public-data";
 import { getSiteSettingsServer } from "@/lib/site-config";
+import { resolveSiteBaseUrl } from "@/lib/site-url";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +19,7 @@ export async function GET() {
     getSiteSettingsServer(),
     getPublishedArticlesServer(30),
   ]);
-  const baseUrl = (settings.seo.siteUrl || "https://brh.id").replace(/\/+$/, "");
+  const baseUrl = resolveSiteBaseUrl(settings.seo.siteUrl);
 
   const items = articles
     .map((a) => {

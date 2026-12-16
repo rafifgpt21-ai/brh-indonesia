@@ -1,7 +1,13 @@
 import type { Metadata } from "next";
 import { ArticleDetailView } from "@/components/ArticleDetailView";
+import {
+  buildOgImageDescriptor,
+  buildOgVersionTag,
+  cleanMetaText,
+} from "@/lib/og-metadata";
 import { getArticleBySlugServer } from "@/lib/public-data";
 import { getActiveAdSlotsServer, getSiteSettingsServer } from "@/lib/site-config";
+import { resolveSiteBaseUrl } from "@/lib/site-url";
 
 export const revalidate = 30;
 export const dynamicParams = true;
@@ -12,11 +18,55 @@ export async function generateStaticParams() {
 
 export async function generateMetadata(props: PageProps<"/live/[slug]">): Promise<Metadata> {
   const { slug } = await props.params;
-  const { article } = await getArticleBySlugServer(slug, false);
+  const [{ article }, settings] = await Promise.all([
+    getArticleBySlugServer(slug, false),
+    getSiteSettingsServer(),
+  ]);
   if (!article) return { title: "Liputan Langsung Tidak Ditemukan" };
+
+  const baseUrl = resolveSiteBaseUrl(settings.seo.siteUrl);
+  const siteName = settings.brand.siteName || "BRH Indonesia";
+  const title = cleanMetaText(`LIVE: ${article.seoTitle || article.title}`, 120);
+  const description = cleanMetaText(
+    article.seoDescription || article.summary || settings.seo.defaultDescription,
+    220,
+  );
+  const liveUrl = `${baseUrl}/live/${article.slug}`;
+  const ogVersion = buildOgVersionTag([
+    article.updatedAt,
+    article.ogImage,
+    article.coverImage,
+  ]);
+  const ogImage = buildOgImageDescriptor({
+    baseUrl,
+    imagePath: `/og/article/${encodeURIComponent(article.slug)}`,
+    version: ogVersion,
+    alt: article.coverCaption || title,
+  });
+
   return {
-    title: `LIVE: ${article.title}`,
-    description: article.summary,
+    title,
+    description,
+    alternates: { canonical: liveUrl },
+    openGraph: {
+      type: "article",
+      locale: "id_ID",
+      siteName,
+      title,
+      description,
+      url: liveUrl,
+      publishedTime: article.publishedAt ?? undefined,
+      modifiedTime: article.updatedAt,
+      section: article.category,
+      tags: article.tags,
+      images: [ogImage],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title,
+      description,
+      images: [{ url: ogImage.url, alt: ogImage.alt }],
+    },
   };
 }
 
@@ -28,7 +78,7 @@ export default async function LiveBlogPage(props: PageProps<"/live/[slug]">) {
   ]);
   const ads = article ? await getActiveAdSlotsServer(article.category) : {};
 
-  const baseUrl = (settings.seo.siteUrl || "https://brh.id").replace(/\/+$/, "");
+  const baseUrl = resolveSiteBaseUrl(settings.seo.siteUrl);
   const liveJsonLd = article
     ? {
         "@context": "https://schema.org",

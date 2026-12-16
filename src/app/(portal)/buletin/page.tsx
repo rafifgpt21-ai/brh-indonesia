@@ -1,12 +1,20 @@
 import type { Metadata } from "next";
 import { NewsletterInlineBox } from "@/components/ReaderWidgets";
+import { buildPortalPageMetadata } from "@/lib/og-metadata";
+import { getSiteSettingsServer } from "@/lib/site-config";
 
 export const revalidate = 300;
 
-export const metadata: Metadata = {
-  title: "Buletin Harian & Notifikasi",
-  description: "Berlangganan buletin Ringkasan Pagi BRH Indonesia langsung ke kotak masuk Anda.",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const settings = await getSiteSettingsServer();
+  return buildPortalPageMetadata({
+    settings,
+    title: "Buletin Harian & Notifikasi",
+    description:
+      "Berlangganan buletin Ringkasan Pagi BRH Indonesia langsung ke kotak masuk Anda.",
+    pathname: "/buletin",
+  });
+}
 
 export default function BuletinPage() {
   return (

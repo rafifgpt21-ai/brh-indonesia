@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type {
   BrandSettings,
   CompanySettings,
@@ -10,9 +10,17 @@ import type {
   SiteSettingsBundle,
   UrlRedirectItem,
 } from "@/lib/news-types";
-import { formatFileSize } from "@/lib/image-compression";
-import { IconDownload, IconPlus, IconRefresh, IconTrash } from "@/components/Icons";
+import { compressImage, formatFileSize } from "@/lib/image-compression";
+import {
+  IconDownload,
+  IconImage,
+  IconPlus,
+  IconRefresh,
+  IconTrash,
+  IconUpload,
+} from "@/components/Icons";
 import { TactileSelect } from "@/components/TactileSelect";
+import { MediaPickerModal } from "./MediaLibraryView";
 import { usePublishProgress } from "./PublishProgressProvider";
 import { SegmentedControl, StudioSheet, TactileSwitch } from "./StudioPrimitives";
 import { StudioFormSkeleton } from "./StudioSkeletons";
@@ -51,8 +59,46 @@ export function SiteSettingsView({
   const [toPath, setToPath] = useState("");
   const [redirectNote, setRedirectNote] = useState("");
   const [redirectSheetOpen, setRedirectSheetOpen] = useState(false);
+  const [ogPickerOpen, setOgPickerOpen] = useState(false);
+  const [ogUploading, setOgUploading] = useState(false);
+  const currentOrigin = useSyncExternalStore(
+    () => () => {},
+    () => window.location.origin,
+    () => "",
+  );
+  const ogFileInputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ type: "ok" | "error"; text: string } | null>(null);
+
+  const handleUploadOgImage = async (file: File) => {
+    setOgUploading(true);
+    setMsg(null);
+    try {
+      const compressed = await compressImage(file, "thumbnail");
+      const form = new FormData();
+      form.append("file", compressed.file);
+      form.append("kind", "banner");
+      form.append("width", String(compressed.width));
+      form.append("height", String(compressed.height));
+      form.append("folder", "Brand");
+      form.append("caption", "Thumbnail Bagikan Situs");
+      const res = await fetch("/api/media/upload", { method: "POST", body: form });
+      const data = (await res.json()) as { ok?: boolean; url?: string; error?: string };
+      if (!res.ok || !data.ok || !data.url) {
+        setMsg({ type: "error", text: data.error ?? "Gagal mengunggah thumbnail bagikan." });
+        return;
+      }
+      setSeo((prev) => (prev ? { ...prev, defaultOgImage: data.url! } : prev));
+      notify({ tone: "success", message: "Thumbnail diunggah — klik Simpan Pengaturan Google untuk menerapkan" });
+    } catch (err) {
+      setMsg({
+        type: "error",
+        text: err instanceof Error ? err.message : "Gagal memproses gambar.",
+      });
+    } finally {
+      setOgUploading(false);
+    }
+  };
 
   type SettingsPayload = { ok?: boolean; settings?: SiteSettingsBundle; health?: SystemHealth };
 
@@ -338,7 +384,25 @@ export function SiteSettingsView({
                 <div className="rdx-os-grid-2">
                   <label className="rdx-field">
                     <span className="rdx-label">Domain Resmi Situs</span>
-                    <input className="rdx-input" value={seo.siteUrl} onChange={(e) => setSeo({ ...seo, siteUrl: e.target.value })} placeholder="https://brh.id" />
+                    <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                      <input
+                        className="rdx-input"
+                        style={{ flex: 1, minWidth: 0 }}
+                        value={seo.siteUrl}
+                        onChange={(e) => setSeo({ ...seo, siteUrl: e.target.value })}
+                        placeholder="https://domain-anda.com"
+                      />
+                      {currentOrigin &&
+                        seo.siteUrl.replace(/\/+$/, "") !== currentOrigin && (
+                          <button
+                            type="button"
+                            className="rdx-btn rdx-btn-raised rdx-btn-sm"
+                            onClick={() => setSeo({ ...seo, siteUrl: currentOrigin })}
+                          >
+                            Pakai domain ini
+                          </button>
+                        )}
+                    </div>
                   </label>
                   <label className="rdx-field">
                     <span className="rdx-label">Kode Verifikasi Google Search Console</span>
@@ -353,6 +417,92 @@ export function SiteSettingsView({
                   <span className="rdx-label">Deskripsi Utama di Google &amp; WhatsApp</span>
                   <textarea className="rdx-textarea" rows={2} value={seo.defaultDescription} onChange={(e) => setSeo({ ...seo, defaultDescription: e.target.value })} />
                 </label>
+
+                <div className="rdx-field">
+                  <span className="rdx-label">Thumbnail Bagikan Situs (WhatsApp &amp; Facebook · 1200×630)</span>
+                  <input
+                    ref={ogFileInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/avif"
+                    style={{ display: "none" }}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) void handleUploadOgImage(file);
+                      e.currentTarget.value = "";
+                    }}
+                  />
+                  <div
+                    style={{
+                      display: "flex",
+                      flexWrap: "wrap",
+                      gap: 14,
+                      alignItems: "center",
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: "100%",
+                        maxWidth: 260,
+                        flex: "0 0 auto",
+                        aspectRatio: "1200 / 630",
+                        borderRadius: 10,
+                        overflow: "hidden",
+                        border: "1px solid var(--st-seam-strong)",
+                        background: "var(--st-panel)",
+                      }}
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={
+                          seo.defaultOgImage &&
+                          seo.defaultOgImage !== "/api/media/placeholders/jakarta-transit.jpg"
+                            ? seo.defaultOgImage
+                            : "/og/site"
+                        }
+                        alt="Pratinjau thumbnail bagikan situs"
+                        style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                      />
+                    </div>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 8, flex: "1 1 220px", minWidth: 0 }}>
+                      <div style={{ fontSize: 12.5, color: "var(--st-text-secondary)", lineHeight: "18px" }}>
+                        {seo.defaultOgImage &&
+                        seo.defaultOgImage !== "/api/media/placeholders/jakarta-transit.jpg"
+                          ? "Memakai gambar kustom (otomatis dikonversi ke JPEG 1200×630 ramah WhatsApp & Facebook)."
+                          : "Memakai kartu editorial BRH Indonesia otomatis saat tautan beranda dibagikan."}
+                      </div>
+                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                        <button
+                          type="button"
+                          className="rdx-btn rdx-btn-raised rdx-btn-sm"
+                          disabled={ogUploading}
+                          onClick={() => ogFileInputRef.current?.click()}
+                        >
+                          <IconUpload size={13} />
+                          <span>{ogUploading ? "Mengunggah..." : "Unggah Gambar"}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="rdx-btn rdx-btn-raised rdx-btn-sm"
+                          disabled={ogUploading}
+                          onClick={() => setOgPickerOpen(true)}
+                        >
+                          <IconImage size={13} />
+                          <span>Galeri Media</span>
+                        </button>
+                        {seo.defaultOgImage &&
+                          seo.defaultOgImage !== "/api/media/placeholders/jakarta-transit.jpg" && (
+                            <button
+                              type="button"
+                              className="rdx-btn rdx-btn-ghost rdx-btn-sm"
+                              onClick={() => setSeo({ ...seo, defaultOgImage: "" })}
+                            >
+                              Kartu Otomatis
+                            </button>
+                          )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
                 <div className="rdx-os-grid-2">
                   <TactileSwitch
                     label="Izinkan indeksasi mesin pencari"
@@ -692,6 +842,14 @@ export function SiteSettingsView({
           </label>
         </form>
       </StudioSheet>
+      <MediaPickerModal
+        open={ogPickerOpen}
+        onClose={() => setOgPickerOpen(false)}
+        onSelect={(asset) => {
+          setSeo((prev) => (prev ? { ...prev, defaultOgImage: asset.url } : prev));
+          setOgPickerOpen(false);
+        }}
+      />
     </div>
   );
 }

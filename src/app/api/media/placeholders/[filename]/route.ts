@@ -29,14 +29,14 @@ async function readLocalFallback(filename: string): Promise<Uint8Array | null> {
   }
 }
 
-export async function GET(
-  _req: NextRequest,
+async function handlePlaceholderRequest(
   ctx: RouteContext<"/api/media/placeholders/[filename]">,
+  method: "GET" | "HEAD",
 ) {
   const { filename } = await ctx.params;
 
   if (!SAFE_FILENAME_RE.test(filename)) {
-    return new Response("Not found", { status: 404 });
+    return new Response(method === "HEAD" ? null : "Not found", { status: 404 });
   }
 
   if (hasR2Config()) {
@@ -51,10 +51,12 @@ export async function GET(
 
       if (object.Body) {
         const bytes = await object.Body.transformToByteArray();
-        return new Response(Buffer.from(bytes), {
+        const buf = Buffer.from(bytes);
+        return new Response(method === "HEAD" ? null : buf, {
           status: 200,
           headers: {
             "Content-Type": object.ContentType || getContentType(filename),
+            "Content-Length": String(buf.byteLength),
             "Cache-Control": "public, max-age=86400, stale-while-revalidate=604800",
           },
         });
@@ -66,14 +68,30 @@ export async function GET(
 
   const localBytes = await readLocalFallback(filename);
   if (localBytes) {
-    return new Response(Buffer.from(localBytes), {
+    const buf = Buffer.from(localBytes);
+    return new Response(method === "HEAD" ? null : buf, {
       status: 200,
       headers: {
         "Content-Type": getContentType(filename),
+        "Content-Length": String(buf.byteLength),
         "Cache-Control": "public, max-age=3600",
       },
     });
   }
 
-  return new Response("Not found", { status: 404 });
+  return new Response(method === "HEAD" ? null : "Not found", { status: 404 });
+}
+
+export async function GET(
+  _req: NextRequest,
+  ctx: RouteContext<"/api/media/placeholders/[filename]">,
+) {
+  return handlePlaceholderRequest(ctx, "GET");
+}
+
+export async function HEAD(
+  _req: NextRequest,
+  ctx: RouteContext<"/api/media/placeholders/[filename]">,
+) {
+  return handlePlaceholderRequest(ctx, "HEAD");
 }

@@ -1,12 +1,20 @@
 import type { Metadata } from "next";
 import { PublicSubmissionForm } from "@/components/PublicSubmissionForm";
+import { buildPortalPageMetadata } from "@/lib/og-metadata";
+import { getSiteSettingsServer } from "@/lib/site-config";
 
 export const revalidate = 300;
 
-export const metadata: Metadata = {
-  title: "Hak Jawab & Permintaan Koreksi",
-  description: "Formulir layanan Hak Jawab dan Koreksi gratis sesuai UU Pers No. 40/1999 dan Pedoman Media Siber Dewan Pers.",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const settings = await getSiteSettingsServer();
+  return buildPortalPageMetadata({
+    settings,
+    title: "Hak Jawab & Permintaan Koreksi",
+    description:
+      "Formulir layanan Hak Jawab dan Koreksi gratis sesuai UU Pers No. 40/1999 dan Pedoman Media Siber Dewan Pers.",
+    pathname: "/hak-jawab",
+  });
+}
 
 export default function HakJawabPage() {
   return (

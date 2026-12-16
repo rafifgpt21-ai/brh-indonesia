@@ -1,15 +1,22 @@
 import type { Metadata } from "next";
 import { ArticleFeedGrid, PaginationNav } from "@/components/ArticleListCard";
 import { IndeksFilterForm } from "@/components/PortalFilterForm";
+import { buildPortalPageMetadata } from "@/lib/og-metadata";
 import { getPaginatedArticlesServer } from "@/lib/public-data";
-import { getCategoriesServer } from "@/lib/site-config";
+import { getCategoriesServer, getSiteSettingsServer } from "@/lib/site-config";
 
 export const revalidate = 60;
 
-export const metadata: Metadata = {
-  title: "Indeks Berita",
-  description: "Arsip kronologis seluruh berita BRH Indonesia berdasarkan tanggal, rubrik, dan format.",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const settings = await getSiteSettingsServer();
+  return buildPortalPageMetadata({
+    settings,
+    title: "Indeks Berita",
+    description:
+      "Arsip kronologis seluruh berita BRH Indonesia berdasarkan tanggal, rubrik, dan format.",
+    pathname: "/indeks",
+  });
+}
 
 export default async function IndeksPage(props: PageProps<"/indeks">) {
   const sp = await props.searchParams;

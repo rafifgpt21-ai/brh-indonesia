@@ -1,12 +1,20 @@
 import type { Metadata } from "next";
 import { PublicSubmissionForm } from "@/components/PublicSubmissionForm";
+import { buildPortalPageMetadata } from "@/lib/og-metadata";
+import { getSiteSettingsServer } from "@/lib/site-config";
 
 export const revalidate = 300;
 
-export const metadata: Metadata = {
-  title: "Kirim Laporan Warga & Kontak Redaksi",
-  description: "Saluran informasi publik (Tip Line), pengajuan iklan, dan kontak resmi redaksi BRH Indonesia.",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const settings = await getSiteSettingsServer();
+  return buildPortalPageMetadata({
+    settings,
+    title: "Kirim Laporan Warga & Kontak Redaksi",
+    description:
+      "Saluran informasi publik (Tip Line), pengajuan iklan, dan kontak resmi redaksi BRH Indonesia.",
+    pathname: "/kirim-laporan",
+  });
+}
 
 export default function KirimLaporanPage() {
   return (

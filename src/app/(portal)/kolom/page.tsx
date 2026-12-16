@@ -2,14 +2,22 @@ import type { Metadata } from "next";
 import { SmartLink as Link } from "@/components/SmartLink";
 import { PaginationNav } from "@/components/ArticleListCard";
 import { formatLongDateTimeWib, getInitials } from "@/lib/format";
+import { buildPortalPageMetadata } from "@/lib/og-metadata";
 import { getActiveExpertsServer, getPaginatedArticlesServer } from "@/lib/public-data";
+import { getSiteSettingsServer } from "@/lib/site-config";
 
 export const revalidate = 60;
 
-export const metadata: Metadata = {
-  title: "Kolom Pakar",
-  description: "Analisis, opini, dan pandangan mendalam dari para pakar, akademisi, dan praktisi di BRH Indonesia.",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const settings = await getSiteSettingsServer();
+  return buildPortalPageMetadata({
+    settings,
+    title: "Kolom Pakar",
+    description:
+      "Analisis, opini, dan pandangan mendalam dari para pakar, akademisi, dan praktisi di BRH Indonesia.",
+    pathname: "/kolom",
+  });
+}
 
 export default async function KolomPakarIndexPage(props: PageProps<"/kolom">) {
   const sp = await props.searchParams;

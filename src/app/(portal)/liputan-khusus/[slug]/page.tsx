@@ -3,7 +3,9 @@ import { SmartLink as Link } from "@/components/SmartLink";
 import { notFound } from "next/navigation";
 import { NewsImage } from "@/components/NewsImage";
 import { formatShortDateWib } from "@/lib/format";
+import { buildOgVersionTag, buildPortalPageMetadata } from "@/lib/og-metadata";
 import { getSpecialSeriesBySlugServer } from "@/lib/public-data";
+import { getSiteSettingsServer } from "@/lib/site-config";
 
 export const revalidate = 60;
 export const dynamicParams = true;
@@ -14,12 +16,21 @@ export async function generateStaticParams() {
 
 export async function generateMetadata(props: PageProps<"/liputan-khusus/[slug]">): Promise<Metadata> {
   const { slug } = await props.params;
-  const series = await getSpecialSeriesBySlugServer(slug);
+  const [series, settings] = await Promise.all([
+    getSpecialSeriesBySlugServer(slug),
+    getSiteSettingsServer(),
+  ]);
   if (!series) return { title: "Liputan Khusus Tidak Ditemukan" };
-  return {
-    title: `Liputan Khusus: ${series.title}`,
+  const title = `Liputan Khusus: ${series.title}`;
+  return buildPortalPageMetadata({
+    settings,
+    title,
     description: series.summary,
-  };
+    pathname: `/liputan-khusus/${series.slug}`,
+    imagePath: `/og/section/liputan-khusus/${encodeURIComponent(series.slug)}`,
+    imageAlt: series.title,
+    imageVersion: buildOgVersionTag([series.title, series.summary, series.coverImage]),
+  });
 }
 
 export default async function SpecialSeriesPage(props: PageProps<"/liputan-khusus/[slug]">) {

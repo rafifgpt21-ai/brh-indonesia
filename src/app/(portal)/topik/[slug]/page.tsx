@@ -1,19 +1,30 @@
 import type { Metadata } from "next";
 import { notFound, permanentRedirect, redirect } from "next/navigation";
 import { ArticleFeedGrid, PaginationNav } from "@/components/ArticleListCard";
+import { buildOgVersionTag, buildPortalPageMetadata } from "@/lib/og-metadata";
 import { getPaginatedArticlesServer, getTagBySlugServer } from "@/lib/public-data";
-import { lookupUrlRedirectServer } from "@/lib/site-config";
+import { getSiteSettingsServer, lookupUrlRedirectServer } from "@/lib/site-config";
 
 export const revalidate = 60;
 
 export async function generateMetadata(props: PageProps<"/topik/[slug]">): Promise<Metadata> {
   const { slug } = await props.params;
-  const tag = await getTagBySlugServer(slug);
+  const [tag, settings] = await Promise.all([
+    getTagBySlugServer(slug),
+    getSiteSettingsServer(),
+  ]);
   if (!tag) return { title: "Topik Tidak Ditemukan" };
-  return {
-    title: `Topik #${tag.name}`,
-    description: tag.description || `Kumpulan liputan terbaru terkait topik ${tag.name}.`,
-  };
+  const title = `Topik #${tag.name}`;
+  const description = tag.description || `Kumpulan liputan terbaru terkait topik ${tag.name}.`;
+  return buildPortalPageMetadata({
+    settings,
+    title,
+    description,
+    pathname: `/topik/${tag.slug}`,
+    imagePath: `/og/section/topik/${encodeURIComponent(tag.slug)}`,
+    imageAlt: title,
+    imageVersion: buildOgVersionTag([tag.name, tag.description]),
+  });
 }
 
 export default async function TopicDossierPage(props: PageProps<"/topik/[slug]">) {

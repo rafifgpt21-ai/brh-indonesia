@@ -2,20 +2,39 @@ import type { Metadata } from "next";
 import { SmartLink as Link } from "@/components/SmartLink";
 import { notFound, permanentRedirect, redirect } from "next/navigation";
 import { ArticleFeedGrid, PaginationNav } from "@/components/ArticleListCard";
+import { buildOgVersionTag, buildPortalPageMetadata } from "@/lib/og-metadata";
 import { getCategoryBySlugServer, getPaginatedArticlesServer } from "@/lib/public-data";
-import { lookupUrlRedirectServer } from "@/lib/site-config";
+import { getSiteSettingsServer, lookupUrlRedirectServer } from "@/lib/site-config";
 
 export const revalidate = 60;
 
 export async function generateMetadata(props: PageProps<"/rubrik/[slug]">): Promise<Metadata> {
   const { slug } = await props.params;
-  const { category } = await getCategoryBySlugServer(slug);
+  const [{ category }, settings] = await Promise.all([
+    getCategoryBySlugServer(slug),
+    getSiteSettingsServer(),
+  ]);
   if (!category) return { title: "Rubrik Tidak Ditemukan" };
-  return {
-    title: category.seoTitle || `Rubrik ${category.name}`,
-    description: category.seoDescription || category.description || `Berita terbaru rubrik ${category.name}.`,
+  const title = category.seoTitle || `Rubrik ${category.name}`;
+  const description =
+    category.seoDescription ||
+    category.description ||
+    `Berita terbaru rubrik ${category.name} di ${settings.brand.siteName}.`;
+  return buildPortalPageMetadata({
+    settings,
+    title,
+    description,
+    pathname: `/rubrik/${category.slug}`,
+    imagePath: `/og/section/rubrik/${encodeURIComponent(category.slug)}`,
+    imageAlt: title,
+    imageVersion: buildOgVersionTag([
+      category.name,
+      category.description,
+      category.coverImage,
+      category.accentColor,
+    ]),
     alternates: { types: { "application/rss+xml": `/rubrik/${category.slug}/rss.xml` } },
-  };
+  });
 }
 
 export default async function RubricPage(props: PageProps<"/rubrik/[slug]">) {

@@ -3,21 +3,34 @@ import { SmartLink as Link } from "@/components/SmartLink";
 import { notFound } from "next/navigation";
 import { PaginationNav } from "@/components/ArticleListCard";
 import { formatLongDateTimeWib, getInitials } from "@/lib/format";
+import { buildOgVersionTag, buildPortalPageMetadata } from "@/lib/og-metadata";
 import { getExpertBySlugServer, getPaginatedArticlesServer } from "@/lib/public-data";
 import { getSiteSettingsServer } from "@/lib/site-config";
+import { resolveSiteBaseUrl, toAbsoluteSiteUrl } from "@/lib/site-url";
 
 export const revalidate = 60;
 
 export async function generateMetadata(props: PageProps<"/kolom/[slug]">): Promise<Metadata> {
   const { slug } = await props.params;
-  const expert = await getExpertBySlugServer(slug);
+  const [expert, settings] = await Promise.all([
+    getExpertBySlugServer(slug),
+    getSiteSettingsServer(),
+  ]);
   if (!expert) return { title: "Pakar Tidak Ditemukan" };
-  return {
-    title: `${expert.name} — Kolom Pakar`,
-    description:
-      expert.bio ||
-      `Kumpulan tulisan dan analisis ${expert.name}${expert.title ? ` (${expert.title})` : ""} di Kolom Pakar BRH Indonesia.`,
-  };
+  const title = `${expert.name} — Kolom Pakar`;
+  const description =
+    expert.bio ||
+    `Kumpulan tulisan dan analisis ${expert.name}${expert.title ? ` (${expert.title})` : ""} di Kolom Pakar ${settings.brand.siteName}.`;
+  return buildPortalPageMetadata({
+    settings,
+    title,
+    description,
+    pathname: `/kolom/${expert.slug}`,
+    type: "profile",
+    imagePath: `/og/section/kolom/${encodeURIComponent(expert.slug)}`,
+    imageAlt: title,
+    imageVersion: buildOgVersionTag([expert.name, expert.title, expert.avatarUrl]),
+  });
 }
 
 export default async function ExpertProfilePage(props: PageProps<"/kolom/[slug]">) {
@@ -33,7 +46,7 @@ export default async function ExpertProfilePage(props: PageProps<"/kolom/[slug]"
 
   if (!expert) notFound();
 
-  const baseUrl = (settings.seo.siteUrl || "https://brh.id").replace(/\/+$/, "");
+  const baseUrl = resolveSiteBaseUrl(settings.seo.siteUrl);
   const personJsonLd = {
     "@context": "https://schema.org",
     "@type": "Person",
@@ -46,9 +59,7 @@ export default async function ExpertProfilePage(props: PageProps<"/kolom/[slug]"
     ...(expert.bio ? { description: expert.bio } : {}),
     ...(expert.avatarUrl
       ? {
-          image: expert.avatarUrl.startsWith("http")
-            ? expert.avatarUrl
-            : `${baseUrl}${expert.avatarUrl}`,
+          image: toAbsoluteSiteUrl(expert.avatarUrl, baseUrl),
         }
       : {}),
   };

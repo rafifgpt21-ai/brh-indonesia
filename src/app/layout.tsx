@@ -1,7 +1,13 @@
 import type { Metadata } from "next";
 import { Inter, Newsreader, Plus_Jakarta_Sans } from "next/font/google";
 import { InstantNavigationProvider } from "@/components/InstantNavigationProvider";
+import {
+  buildOgImageDescriptor,
+  buildSiteOgImagePath,
+  cleanMetaText,
+} from "@/lib/og-metadata";
 import { getSiteSettingsServer } from "@/lib/site-config";
+import { resolveSiteBaseUrl, toAbsoluteSiteUrl } from "@/lib/site-url";
 import "./globals.css";
 
 const inter = Inter({
@@ -27,38 +33,48 @@ const plusJakarta = Plus_Jakarta_Sans({
 
 export async function generateMetadata(): Promise<Metadata> {
   const settings = await getSiteSettingsServer();
-  const baseUrl = settings.seo.siteUrl || "https://brh.id";
-  const ogImage = settings.seo.defaultOgImage?.startsWith("http")
-    ? settings.seo.defaultOgImage
-    : `${baseUrl.replace(/\/+$/, "")}${settings.seo.defaultOgImage || "/api/media/placeholders/jakarta-transit.jpg"}`;
+  const baseUrl = resolveSiteBaseUrl(settings.seo.siteUrl);
+  const siteName = settings.brand.siteName || "BRH Indonesia";
+  const defaultTitle =
+    settings.seo.defaultTitle || `${siteName} — Portal Berita Independen & Terverifikasi`;
+  const defaultDescription = cleanMetaText(settings.seo.defaultDescription, 220);
+  const siteOg = buildSiteOgImagePath(settings);
+  const ogImage = buildOgImageDescriptor({
+    baseUrl,
+    imagePath: siteOg.imagePath,
+    version: siteOg.version,
+    alt: defaultTitle,
+  });
 
   return {
     metadataBase: new URL(baseUrl),
     title: {
-      default: settings.seo.defaultTitle || `${settings.brand.siteName} — Portal Berita`,
-      template: settings.seo.titleTemplate || `%s — ${settings.brand.siteName}`,
+      default: defaultTitle,
+      template: settings.seo.titleTemplate || `%s — ${siteName}`,
     },
-    description: settings.seo.defaultDescription,
+    description: defaultDescription,
     robots: settings.seo.allowSearchIndexing
       ? { index: true, follow: true, googleBot: { "max-image-preview": "large", "max-snippet": -1 } }
       : { index: false, follow: false },
     openGraph: {
       type: "website",
       locale: "id_ID",
-      siteName: settings.brand.siteName,
-      title: settings.seo.defaultTitle,
-      description: settings.seo.defaultDescription,
-      images: [{ url: ogImage, width: 1200, height: 630 }],
+      siteName,
+      url: baseUrl,
+      title: defaultTitle,
+      description: defaultDescription,
+      images: [ogImage],
     },
     twitter: {
       card: "summary_large_image",
-      title: settings.seo.defaultTitle,
-      description: settings.seo.defaultDescription,
-      images: [ogImage],
+      title: defaultTitle,
+      description: defaultDescription,
+      images: [{ url: ogImage.url, alt: ogImage.alt }],
     },
     alternates: {
+      canonical: baseUrl,
       types: {
-        "application/rss+xml": `${baseUrl.replace(/\/+$/, "")}/rss.xml`,
+        "application/rss+xml": `${baseUrl}/rss.xml`,
       },
     },
     verification: {
@@ -72,7 +88,7 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function RootLayout({ children }: LayoutProps<"/">) {
   const settings = await getSiteSettingsServer();
-  const baseUrl = (settings.seo.siteUrl || "https://brh.id").replace(/\/+$/, "");
+  const baseUrl = resolveSiteBaseUrl(settings.seo.siteUrl);
   const accent = settings.brand.accentColor || "#bf091c";
 
   const orgJsonLd = {
@@ -80,7 +96,9 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
     "@type": "NewsMediaOrganization",
     name: settings.brand.siteName,
     url: baseUrl,
-    logo: settings.brand.logoUrl || `${baseUrl}/icon.png`,
+    logo: settings.brand.logoUrl
+      ? toAbsoluteSiteUrl(settings.brand.logoUrl, baseUrl)
+      : `${baseUrl}/icon.png`,
     description: settings.seo.defaultDescription,
     publishingPrinciples: `${baseUrl}/pedoman-media-siber`,
     correctionsPolicy: `${baseUrl}/hak-jawab`,

@@ -7,6 +7,7 @@ import { getPermissions } from "@/lib/permissions";
 import { getPrisma, hasDatabaseConfig } from "@/lib/prisma";
 import { serializeNewsletterCampaign } from "@/lib/serializers";
 import { getIntegrationSettingsServer, getSiteSettingsServer } from "@/lib/site-config";
+import { resolveSiteBaseUrl } from "@/lib/site-url";
 
 const subscribeSchema = z.object({
   action: z.literal("subscribe"),
@@ -129,7 +130,7 @@ export async function POST(request: Request) {
         where: { id: { in: data.articleIds } },
         select: { title: true, slug: true, summary: true, category: true },
       });
-      const siteUrl = siteSettings.seo.siteUrl || "https://brh.id";
+      const siteUrl = resolveSiteBaseUrl(siteSettings.seo.siteUrl);
       const articlesHtml = selectedArticles
         .map(
           (a) =>

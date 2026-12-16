@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getPaginatedArticlesServer } from "@/lib/public-data";
 import { getCategoriesServer, getSiteSettingsServer } from "@/lib/site-config";
+import { resolveSiteBaseUrl, toAbsoluteSiteUrl } from "@/lib/site-url";
 
 export async function GET(request: NextRequest) {
   const sp = request.nextUrl.searchParams;
@@ -16,7 +17,7 @@ export async function GET(request: NextRequest) {
     getPaginatedArticlesServer({ page, pageSize, categorySlug, tagSlug, q }),
   ]);
 
-  const baseUrl = settings.seo.siteUrl || "https://brh.id";
+  const baseUrl = resolveSiteBaseUrl(settings.seo.siteUrl);
   return NextResponse.json(
     {
       publisher: settings.brand.siteName,
@@ -36,7 +37,9 @@ export async function GET(request: NextRequest) {
         format: a.format,
         location: a.location,
         tags: a.tags,
-        coverImage: a.coverImage.startsWith("http") ? a.coverImage : `${baseUrl}${a.coverImage}`,
+        coverImage: a.coverImage
+          ? toAbsoluteSiteUrl(a.coverImage, baseUrl)
+          : `${baseUrl}/og/article/${encodeURIComponent(a.slug)}`,
         author: a.author?.name ?? "Redaksi",
         readMinutes: a.readMinutes,
         publishedAt: a.publishedAt,

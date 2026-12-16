@@ -2,18 +2,33 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { ArticleFeedGrid, PaginationNav } from "@/components/ArticleListCard";
 import { getInitials } from "@/lib/format";
+import { buildOgVersionTag, buildPortalPageMetadata } from "@/lib/og-metadata";
 import { getAuthorByUsernameServer, getPaginatedArticlesServer } from "@/lib/public-data";
+import { getSiteSettingsServer } from "@/lib/site-config";
 
 export const revalidate = 60;
 
 export async function generateMetadata(props: PageProps<"/penulis/[username]">): Promise<Metadata> {
   const { username } = await props.params;
-  const author = await getAuthorByUsernameServer(username);
+  const [author, settings] = await Promise.all([
+    getAuthorByUsernameServer(username),
+    getSiteSettingsServer(),
+  ]);
   if (!author) return { title: "Penulis Tidak Ditemukan" };
-  return {
-    title: `${author.name} — ${author.jobTitle}`,
-    description: author.bio || `Profil jurnalis dan arsip tulisan ${author.name} di BRH Indonesia.`,
-  };
+  const title = `${author.name} — ${author.jobTitle}`;
+  const description =
+    author.bio || `Profil jurnalis dan arsip tulisan ${author.name} di ${settings.brand.siteName}.`;
+  const authorHandle = author.username || username;
+  return buildPortalPageMetadata({
+    settings,
+    title,
+    description,
+    pathname: `/penulis/${authorHandle}`,
+    type: "profile",
+    imagePath: `/og/section/penulis/${encodeURIComponent(authorHandle)}`,
+    imageAlt: title,
+    imageVersion: buildOgVersionTag([author.name, author.jobTitle, author.avatarUrl]),
+  });
 }
 
 export default async function AuthorProfilePage(props: PageProps<"/penulis/[username]">) {

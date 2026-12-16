@@ -2,7 +2,9 @@ import type { Metadata } from "next";
 import { notFound, permanentRedirect, redirect } from "next/navigation";
 import { sanitizeRichHtml } from "@/lib/article-blocks";
 import { formatShortDateWib } from "@/lib/format";
+import { buildOgVersionTag, buildPortalPageMetadata } from "@/lib/og-metadata";
 import {
+  getSiteSettingsServer,
   getStaticPageBySlugServer,
   lookupUrlRedirectServer,
 } from "@/lib/site-config";
@@ -16,12 +18,22 @@ export async function generateStaticParams() {
 
 export async function generateMetadata(props: PageProps<"/[slug]">): Promise<Metadata> {
   const { slug } = await props.params;
-  const page = await getStaticPageBySlugServer(slug);
+  const [page, settings] = await Promise.all([
+    getStaticPageBySlugServer(slug),
+    getSiteSettingsServer(),
+  ]);
   if (!page) return { title: "Halaman Tidak Ditemukan" };
-  return {
-    title: page.seoTitle || page.title,
-    description: page.seoDescription || page.summary,
-  };
+  const title = page.seoTitle || page.title;
+  const description = page.seoDescription || page.summary || settings.seo.defaultDescription;
+  return buildPortalPageMetadata({
+    settings,
+    title,
+    description,
+    pathname: `/${page.slug}`,
+    imagePath: `/og/section/halaman/${encodeURIComponent(page.slug)}`,
+    imageAlt: title,
+    imageVersion: buildOgVersionTag([page.updatedAt, title]),
+  });
 }
 
 export default async function DynamicStaticPage(props: PageProps<"/[slug]">) {

@@ -1,14 +1,20 @@
 import type { Metadata } from "next";
 import { ReaderHubClient } from "@/components/ReaderHubClient";
+import { buildPortalPageMetadata } from "@/lib/og-metadata";
 import { getPublishedArticlesServer } from "@/lib/public-data";
-import { getCategoriesServer } from "@/lib/site-config";
+import { getCategoriesServer, getSiteSettingsServer } from "@/lib/site-config";
 
 export const revalidate = 60;
 
-export const metadata: Metadata = {
-  title: "Untuk Anda",
-  description: "Berita pilihan berdasarkan rubrik dan topik yang Anda ikuti di BRH Indonesia.",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const settings = await getSiteSettingsServer();
+  return buildPortalPageMetadata({
+    settings,
+    title: "Untuk Anda",
+    description: "Berita pilihan berdasarkan rubrik dan topik yang Anda ikuti di BRH Indonesia.",
+    pathname: "/untuk-anda",
+  });
+}
 
 export default async function UntukAndaPage() {
   const [categories, articles] = await Promise.all([

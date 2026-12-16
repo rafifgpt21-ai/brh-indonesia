@@ -1,12 +1,18 @@
 import type { Metadata } from "next";
 import { permanentRedirect, redirect } from "next/navigation";
 import { ArticleDetailView } from "@/components/ArticleDetailView";
+import {
+  buildOgImageDescriptor,
+  buildOgVersionTag,
+  cleanMetaText,
+} from "@/lib/og-metadata";
 import { getArticleBySlugServer } from "@/lib/public-data";
 import {
   getActiveAdSlotsServer,
   getSiteSettingsServer,
   lookupUrlRedirectServer,
 } from "@/lib/site-config";
+import { resolveSiteBaseUrl, toAbsoluteSiteUrl } from "@/lib/site-url";
 
 export const revalidate = 300;
 export const dynamicParams = true;
@@ -27,39 +33,61 @@ export async function generateMetadata(
     return { title: "Artikel Tidak Ditemukan" };
   }
 
-  const baseUrl = (settings.seo.siteUrl || "https://brh.id").replace(/\/+$/, "");
-  const title = article.seoTitle || article.title;
-  const description = article.seoDescription || article.summary;
-  const rawImg =
-    article.ogImage ||
-    article.coverImage ||
-    article.expert?.avatarUrl ||
-    settings.seo.defaultOgImage;
-  const imageUrl = rawImg.startsWith("http") ? rawImg : `${baseUrl}${rawImg}`;
+  const baseUrl = resolveSiteBaseUrl(settings.seo.siteUrl);
+  const siteName = settings.brand.siteName || "BRH Indonesia";
+  const title = cleanMetaText(article.seoTitle || article.title, 120);
+  const description = cleanMetaText(
+    article.seoDescription || article.summary || settings.seo.defaultDescription,
+    220,
+  );
+  const articleUrl = `${baseUrl}/berita/${article.slug}`;
+  const ogVersion = buildOgVersionTag([
+    article.updatedAt,
+    article.ogImage,
+    article.coverImage,
+    article.expert?.avatarUrl,
+    String(article.coverFocalX ?? ""),
+    String(article.coverFocalY ?? ""),
+  ]);
+  const ogImage = buildOgImageDescriptor({
+    baseUrl,
+    imagePath: `/og/article/${encodeURIComponent(article.slug)}`,
+    version: ogVersion,
+    alt: article.coverCaption || title,
+  });
+
+  const authorNames = article.expert
+    ? [article.expert.name]
+    : settings.features.showArticleAuthor && article.author?.name
+      ? [article.author.name]
+      : [siteName];
 
   return {
     title,
     description,
     robots: article.noIndex ? { index: false, follow: false } : { index: true, follow: true },
     alternates: {
-      canonical: article.canonicalUrl || `${baseUrl}/berita/${article.slug}`,
+      canonical: article.canonicalUrl || articleUrl,
     },
     openGraph: {
       type: "article",
+      locale: "id_ID",
+      siteName,
       title,
       description,
-      url: `${baseUrl}/berita/${article.slug}`,
+      url: articleUrl,
       publishedTime: article.publishedAt ?? undefined,
       modifiedTime: article.updatedAt,
-      section: article.category,
+      section: article.expert ? "Kolom Pakar" : article.category,
+      authors: authorNames,
       tags: article.tags,
-      images: [{ url: imageUrl, width: 1200, height: 675, alt: article.coverCaption || title }],
+      images: [ogImage],
     },
     twitter: {
       card: "summary_large_image",
       title,
       description,
-      images: [imageUrl],
+      images: [{ url: ogImage.url, alt: ogImage.alt }],
     },
   };
 }
@@ -82,13 +110,17 @@ export default async function ArticlePage(props: PageProps<"/berita/[slug]">) {
 
   const ads = article ? await getActiveAdSlotsServer(article.category) : {};
 
-  const baseUrl = (settings.seo.siteUrl || "https://brh.id").replace(/\/+$/, "");
-  const rawDisplayImg =
-    article?.coverImage || article?.expert?.avatarUrl || settings.seo.defaultOgImage;
+  const baseUrl = resolveSiteBaseUrl(settings.seo.siteUrl);
+  const ogVersion = article
+    ? buildOgVersionTag([
+        article.updatedAt,
+        article.ogImage,
+        article.coverImage,
+        article.expert?.avatarUrl,
+      ])
+    : "";
   const imageUrl = article
-    ? rawDisplayImg.startsWith("http")
-      ? rawDisplayImg
-      : `${baseUrl}${rawDisplayImg}`
+    ? `${baseUrl}/og/article/${encodeURIComponent(article.slug)}?v=${ogVersion}`
     : "";
 
   const newsArticleJsonLd = article
@@ -136,7 +168,9 @@ export default async function ArticlePage(props: PageProps<"/berita/[slug]">) {
           name: settings.brand.siteName,
           logo: {
             "@type": "ImageObject",
-            url: settings.brand.logoUrl || `${baseUrl}/icon.png`,
+            url: settings.brand.logoUrl
+              ? toAbsoluteSiteUrl(settings.brand.logoUrl, baseUrl)
+              : `${baseUrl}/icon.png`,
           },
         },
       }

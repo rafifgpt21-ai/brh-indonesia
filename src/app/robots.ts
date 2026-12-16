@@ -1,22 +1,29 @@
 import type { MetadataRoute } from "next";
 import { getSiteSettingsServer } from "@/lib/site-config";
+import { resolveSiteBaseUrl } from "@/lib/site-url";
 
 export const dynamic = "force-dynamic";
 
 export default async function robots(): Promise<MetadataRoute.Robots> {
   const settings = await getSiteSettingsServer();
-  const baseUrl = (settings.seo.siteUrl || "https://brh.id").replace(/\/+$/, "");
+  const baseUrl = resolveSiteBaseUrl(settings.seo.siteUrl);
 
   if (!settings.seo.allowSearchIndexing) {
     return {
-      rules: [{ userAgent: "*", disallow: "/" }],
+      rules: [
+        {
+          userAgent: "*",
+          allow: ["/og/", "/api/media/"],
+          disallow: "/",
+        },
+      ],
     };
   }
 
   const rules: MetadataRoute.Robots["rules"] = [
     {
       userAgent: "*",
-      allow: "/",
+      allow: ["/", "/og/", "/api/media/"],
       disallow: ["/redaksi", "/redaksi/", "/api/"],
     },
   ];

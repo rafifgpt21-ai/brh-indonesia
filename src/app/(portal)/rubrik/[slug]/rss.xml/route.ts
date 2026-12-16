@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCategoryBySlugServer, getPaginatedArticlesServer } from "@/lib/public-data";
 import { getSiteSettingsServer } from "@/lib/site-config";
+import { resolveSiteBaseUrl } from "@/lib/site-url";
 
 export const dynamic = "force-dynamic";
 
@@ -28,7 +29,7 @@ export async function GET(
     return new NextResponse("Rubrik tidak ditemukan", { status: 404 });
   }
 
-  const baseUrl = (settings.seo.siteUrl || "https://brh.id").replace(/\/+$/, "");
+  const baseUrl = resolveSiteBaseUrl(settings.seo.siteUrl);
   const items = pageData.articles
     .map((a) => {
       const link = `${baseUrl}/berita/${a.slug}`;

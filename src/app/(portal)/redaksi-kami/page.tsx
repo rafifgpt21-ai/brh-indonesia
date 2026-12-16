@@ -2,15 +2,22 @@ import type { Metadata } from "next";
 import { SmartLink as Link } from "@/components/SmartLink";
 import { getInitials } from "@/lib/format";
 import { ROLE_LABELS, type EditorRole } from "@/lib/news-types";
+import { buildPortalPageMetadata } from "@/lib/og-metadata";
 import { getMastheadTeamServer } from "@/lib/public-data";
 import { getSiteSettingsServer } from "@/lib/site-config";
 
 export const revalidate = 300;
 
-export const metadata: Metadata = {
-  title: "Susunan Redaksi (Box Redaksi)",
-  description: "Identitas badan hukum, alamat kantor, penanggung jawab, dan susunan tim redaksi BRH Indonesia sesuai standar Dewan Pers.",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const settings = await getSiteSettingsServer();
+  return buildPortalPageMetadata({
+    settings,
+    title: "Susunan Redaksi (Box Redaksi)",
+    description:
+      "Identitas badan hukum, alamat kantor, penanggung jawab, dan susunan tim redaksi BRH Indonesia sesuai standar Dewan Pers.",
+    pathname: "/redaksi-kami",
+  });
+}
 
 export default async function MastheadPage() {
   const [settings, team] = await Promise.all([

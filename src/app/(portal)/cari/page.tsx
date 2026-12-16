@@ -1,15 +1,21 @@
 import type { Metadata } from "next";
 import { ArticleFeedGrid, PaginationNav } from "@/components/ArticleListCard";
 import { SearchFilterForm } from "@/components/PortalFilterForm";
+import { buildPortalPageMetadata } from "@/lib/og-metadata";
 import { getPaginatedArticlesServer } from "@/lib/public-data";
-import { getCategoriesServer } from "@/lib/site-config";
+import { getCategoriesServer, getSiteSettingsServer } from "@/lib/site-config";
 
 export const revalidate = 60;
 
-export const metadata: Metadata = {
-  title: "Cari Berita",
-  description: "Pencarian cepat seluruh arsip berita BRH Indonesia.",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const settings = await getSiteSettingsServer();
+  return buildPortalPageMetadata({
+    settings,
+    title: "Cari Berita",
+    description: "Pencarian cepat seluruh arsip berita BRH Indonesia.",
+    pathname: "/cari",
+  });
+}
 
 export default async function SearchPage(props: PageProps<"/cari">) {
   const sp = await props.searchParams;
