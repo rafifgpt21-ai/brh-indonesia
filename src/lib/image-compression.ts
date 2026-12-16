@@ -133,13 +133,16 @@ export async function compressImage(
     }
 
     const profile = PROFILES[profileName];
+    const preferJpeg = profileName === "thumbnail";
     const originalLongest = Math.max(bitmap.width, bitmap.height);
 
     if (
       source.size <= profile.targetBytes &&
       originalLongest <= profile.maxLongestEdge &&
       source.size <= MAX_UPLOAD_BYTES &&
-      EFFICIENT_PASSTHROUGH_TYPES.has(source.type)
+      (preferJpeg
+        ? source.type === "image/jpeg"
+        : EFFICIENT_PASSTHROUGH_TYPES.has(source.type))
     ) {
       return {
         file: source,
@@ -154,7 +157,7 @@ export async function compressImage(
 
     let longestEdge = Math.min(originalLongest, profile.maxLongestEdge);
     let bestBlob: Blob | null = null;
-    let bestMime: "image/webp" | "image/jpeg" = "image/webp";
+    let bestMime: "image/webp" | "image/jpeg" = preferJpeg ? "image/jpeg" : "image/webp";
     let bestWidth = bitmap.width;
     let bestHeight = bitmap.height;
 
@@ -163,8 +166,12 @@ export async function compressImage(
       const canvas = document.createElement("canvas");
       canvas.width = dimensions.width;
       canvas.height = dimensions.height;
-      const context = canvas.getContext("2d", { alpha: true });
+      const context = canvas.getContext("2d", { alpha: !preferJpeg });
       if (!context) throw new Error("Canvas browser tidak tersedia.");
+      if (preferJpeg) {
+        context.fillStyle = "#ffffff";
+        context.fillRect(0, 0, dimensions.width, dimensions.height);
+      }
       context.imageSmoothingEnabled = true;
       context.imageSmoothingQuality = "high";
       context.drawImage(bitmap, 0, 0, dimensions.width, dimensions.height);
@@ -172,12 +179,19 @@ export async function compressImage(
       let quality = profile.initialQuality;
       while (quality >= profile.minQuality - 0.001) {
         const q = Math.max(profile.minQuality, quality);
-        let blob = await canvasToBlob(canvas, "image/webp", q);
-        let usedMime: "image/webp" | "image/jpeg" = "image/webp";
+        let blob: Blob | null = null;
+        let usedMime: "image/webp" | "image/jpeg" = preferJpeg ? "image/jpeg" : "image/webp";
 
-        if (!blob || blob.type !== "image/webp") {
+        if (preferJpeg) {
           blob = await canvasToBlob(canvas, "image/jpeg", q);
           usedMime = "image/jpeg";
+        } else {
+          blob = await canvasToBlob(canvas, "image/webp", q);
+          usedMime = "image/webp";
+          if (!blob || blob.type !== "image/webp") {
+            blob = await canvasToBlob(canvas, "image/jpeg", q);
+            usedMime = "image/jpeg";
+          }
         }
 
         if (blob && (!bestBlob || blob.size < bestBlob.size)) {
@@ -205,7 +219,8 @@ export async function compressImage(
     if (
       source.size < bestBlob.size &&
       originalLongest <= profile.maxLongestEdge &&
-      source.size <= MAX_UPLOAD_BYTES
+      source.size <= MAX_UPLOAD_BYTES &&
+      (!preferJpeg || source.type === "image/jpeg")
     ) {
       return {
         file: source,

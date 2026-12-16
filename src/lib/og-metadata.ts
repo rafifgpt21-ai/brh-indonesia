@@ -34,7 +34,6 @@ export function buildOgImageDescriptor(params: {
     ...(absoluteUrl.startsWith("https://") ? { secureUrl: absoluteUrl } : {}),
     width: OG_IMAGE_WIDTH,
     height: OG_IMAGE_HEIGHT,
-    type: OG_IMAGE_TYPE,
     alt: cleanMetaText(params.alt, 160),
   };
 }

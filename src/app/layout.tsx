@@ -36,7 +36,7 @@ export async function generateMetadata(): Promise<Metadata> {
   const baseUrl = resolveSiteBaseUrl(settings.seo.siteUrl);
   const siteName = settings.brand.siteName || "BRH Indonesia";
   const defaultTitle =
-    settings.seo.defaultTitle || `${siteName} — Portal Berita Independen & Terverifikasi`;
+    settings.seo.defaultTitle || `${siteName} — Jejaring Media, Analisis & Perspektif`;
   const defaultDescription = cleanMetaText(settings.seo.defaultDescription, 220);
   const siteOg = buildSiteOgImagePath(settings);
   const ogImage = buildOgImageDescriptor({

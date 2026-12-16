@@ -833,6 +833,21 @@ export function CommandPalette({
             },
           ]
         : []),
+      ...(perms.canManagePages
+        ? [
+            {
+              id: "act-about-page",
+              group: "Aksi" as const,
+              title: "Sunting About Us",
+              meta: "Portal · Halaman /tentang",
+              icon: <IconFileText size={15} />,
+              run: () => {
+                onClose();
+                onNavigate({ tab: "portal", view: "pages", page: "tentang" });
+              },
+            },
+          ]
+        : []),
     ];
     for (const a of actions) {
       if (!q || a.title.toLowerCase().includes(q) || (a.meta?.toLowerCase().includes(q) ?? false)) {

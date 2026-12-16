@@ -182,7 +182,7 @@ function useCurrentHost(): string {
   return useSyncExternalStore(
     () => () => {},
     () => window.location.host,
-    () => "brh.id",
+    () => "brhindonesia.com",
   );
 }
 

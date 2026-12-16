@@ -430,21 +430,30 @@ export function PortalChrome({
         openInNewTab: Boolean(n.openInNewTab),
       }));
     }
-    return categories
-      .filter((c) => c.active && c.showInNav && !c.parentId)
-      .map((c) => ({
-        id: c.id,
-        label: c.name,
-        href: `/rubrik/${c.slug}`,
-        targetSlug: c.slug,
+    return [
+      ...categories
+        .filter((c) => c.active && c.showInNav && !c.parentId)
+        .map((c) => ({
+          id: c.id,
+          label: c.name,
+          href: `/rubrik/${c.slug}`,
+          targetSlug: c.slug,
+          openInNewTab: false,
+        })),
+      {
+        id: "__about__",
+        label: "About Us",
+        href: "/tentang",
+        targetSlug: null,
         openInNewTab: false,
-      }));
+      },
+    ];
   }, [navItems, categories]);
 
   const desktopNavEntries = useMemo<TopNavEntry[]>(
     () => [
       { id: "__home__", label: "Terbaru", href: "/", targetSlug: null, openInNewTab: false },
-      ...headerNav.slice(0, 8),
+      ...headerNav.slice(0, 9),
     ],
     [headerNav],
   );
@@ -627,7 +636,7 @@ export function PortalChrome({
                 {(footerInfo.length > 0
                   ? footerInfo
                   : [
-                      { id: "1", label: "Tentang Kami", href: "/tentang", openInNewTab: false },
+                      { id: "1", label: "About Us", href: "/tentang", openInNewTab: false },
                       { id: "2", label: "Susunan Redaksi", href: "/redaksi-kami", openInNewTab: false },
                       { id: "3", label: "Pedoman Media Siber", href: "/pedoman-media-siber", openInNewTab: false },
                       { id: "4", label: "Kode Etik & AI", href: "/kode-etik", openInNewTab: false },
@@ -762,7 +771,7 @@ export function PortalChrome({
                   Rubrik
                 </div>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                  {headerNav.slice(0, 8).map((item) => (
+                  {headerNav.slice(0, 9).map((item) => (
                     <Link
                       key={item.id}
                       href={item.href}
@@ -781,6 +790,11 @@ export function PortalChrome({
                   <Link href="/untuk-anda" className="trending-pill" onClick={() => setSearchOpen(false)}>
                     Untuk Anda
                   </Link>
+                  {!headerNav.some((item) => normalizePathname(item.href) === "/tentang") && (
+                    <Link href="/tentang" className="trending-pill" onClick={() => setSearchOpen(false)}>
+                      About Us
+                    </Link>
+                  )}
                 </div>
               </div>
 

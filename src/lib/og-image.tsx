@@ -158,6 +158,60 @@ export async function loadRasterImageBytes(
   return null;
 }
 
+export function detectRasterMime(bytes: Buffer): "image/jpeg" | "image/png" | "image/webp" | null {
+  if (bytes.byteLength < 12) return null;
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  if (
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
+    return "image/png";
+  }
+  if (
+    bytes.subarray(0, 4).toString("ascii") === "RIFF" &&
+    bytes.subarray(8, 12).toString("ascii") === "WEBP"
+  ) {
+    return "image/webp";
+  }
+  return null;
+}
+
+/**
+ * Loads the pre-generated static default site OG JPEG (fast path, 0ms WASM/sharp).
+ */
+export async function loadStaticDefaultSiteOg(): Promise<Buffer | null> {
+  try {
+    const filePath = path.resolve(process.cwd(), "public/brand/og-default.jpg");
+    return await readFile(filePath);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Converts any raster buffer (JPEG/PNG/WebP/AVIF) to a universal 1200x630 JPEG
+ * guaranteed under WhatsApp's ~300 KB preview threshold.
+ * If sharp is unavailable on the host runtime, preserves native JPEG/PNG directly
+ * so real article cover photos are never discarded.
+ */
+export async function optimizePhotoForOg(
+  input: Buffer,
+  options?: { focalX?: number | null; focalY?: number | null },
+): Promise<{ buffer: Buffer; contentType: string } | null> {
+  try {
+    const jpeg = await optimizePhotoForOgJpeg(input, options);
+    return { buffer: jpeg, contentType: "image/jpeg" };
+  } catch {
+    const detected = detectRasterMime(input);
+    if (detected === "image/jpeg" || detected === "image/png") {
+      return { buffer: input, contentType: detected };
+    }
+    return null;
+  }
+}
+
 /**
  * Converts any raster buffer (JPEG/PNG/WebP/AVIF) to a universal 1200x630 JPEG
  * guaranteed under WhatsApp's ~300 KB preview threshold.
@@ -252,6 +306,10 @@ async function encodePortraitDataUri(rawUrl: string | null | undefined): Promise
       .toBuffer();
     return `data:image/jpeg;base64,${avatarBuf.toString("base64")}`;
   } catch {
+    const mime = detectRasterMime(bytes);
+    if ((mime === "image/jpeg" || mime === "image/png") && bytes.byteLength <= 512 * 1024) {
+      return `data:${mime};base64,${bytes.toString("base64")}`;
+    }
     return null;
   }
 }
@@ -320,297 +378,231 @@ export async function renderEditorialOgCardJpeg(
           height: "100%",
           display: "flex",
           flexDirection: "column",
-          backgroundColor: "#f4f6f9",
+          justifyContent: "space-between",
+          padding: "56px 72px 52px 72px",
+          backgroundColor: "#ffffff",
           color: "#0f172a",
           fontFamily: "sans-serif",
-          position: "relative",
         }}
       >
-        {/* Top Crimson Brand Accent Bar */}
+        {/* Header Masthead Row — Open Editorial Canvas, no top stripe, no pills */}
         <div
           style={{
-            width: "100%",
-            height: 10,
-            backgroundColor: accent,
             display: "flex",
-          }}
-        />
-
-        {/* Editorial Canvas Container */}
-        <div
-          style={{
-            flex: 1,
-            display: "flex",
-            flexDirection: "column",
+            alignItems: "center",
             justifyContent: "space-between",
-            padding: "46px 64px 44px 64px",
-            backgroundColor: "#ffffff",
-            margin: "20px 24px 24px 24px",
-            border: "1px solid #dbe2ea",
-            borderRadius: 20,
+            paddingBottom: 26,
+            borderBottom: "1px solid #e2e8f0",
           }}
         >
-          {/* Header Masthead Row */}
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              paddingBottom: 24,
-              borderBottom: "1px solid #e2e8f0",
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
-              {markUri ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={markUri}
-                  alt="BRH"
-                  width={125}
-                  height={42}
-                  style={{ objectFit: "contain" }}
-                />
-              ) : (
-                <div
-                  style={{
-                    fontSize: 40,
-                    fontWeight: 700,
-                    color: accent,
-                    letterSpacing: "-0.04em",
-                    display: "flex",
-                  }}
-                >
-                  BRH
-                </div>
-              )}
+          <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
+            {markUri ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={markUri}
+                alt="BRH"
+                width={131}
+                height={44}
+                style={{ objectFit: "contain" }}
+              />
+            ) : (
               <div
                 style={{
-                  fontSize: 40,
+                  fontSize: 42,
                   fontWeight: 700,
-                  color: "#0f172a",
-                  letterSpacing: "-0.03em",
+                  color: accent,
+                  letterSpacing: "-0.04em",
                   display: "flex",
                 }}
               >
-                {wordmarkSuffix}
+                BRH
               </div>
-            </div>
-
+            )}
             <div
               style={{
+                fontSize: 42,
+                fontWeight: 700,
+                color: "#0f172a",
+                letterSpacing: "-0.03em",
                 display: "flex",
-                alignItems: "center",
-                gap: 10,
-                padding: "8px 18px",
-                borderRadius: 999,
-                backgroundColor: "#f8fafc",
-                border: "1px solid #e2e8f0",
               }}
             >
-              <div
-                style={{
-                  width: 9,
-                  height: 9,
-                  borderRadius: 999,
-                  backgroundColor: accent,
-                  display: "flex",
-                }}
-              />
-              <div
-                style={{
-                  fontSize: 18,
-                  fontWeight: 600,
-                  color: "#334155",
-                  letterSpacing: "0.06em",
-                  textTransform: "uppercase",
-                  display: "flex",
-                }}
-              >
-                {truncateText(input.kicker, 34)}
-              </div>
+              {wordmarkSuffix}
             </div>
           </div>
 
-          {/* Center Main Editorial Body */}
+          <div
+            style={{
+              fontSize: 18,
+              fontWeight: 600,
+              color: accent,
+              letterSpacing: "0.08em",
+              textTransform: "uppercase",
+              display: "flex",
+            }}
+          >
+            {truncateText(input.kicker, 32)}
+          </div>
+        </div>
+
+        {/* Main Editorial Content — Full-Bleed Open Canvas */}
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 56,
+            flex: 1,
+            paddingTop: 30,
+            paddingBottom: 24,
+          }}
+        >
           <div
             style={{
               display: "flex",
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 44,
+              flexDirection: "column",
+              justifyContent: "center",
               flex: 1,
-              paddingTop: 26,
-              paddingBottom: 22,
+              gap: 20,
             }}
           >
             <div
               style={{
+                fontSize: titleFontSize,
+                fontWeight: 700,
+                lineHeight: 1.15,
+                letterSpacing: "-0.025em",
+                color: "#0f172a",
                 display: "flex",
-                flexDirection: "column",
-                justifyContent: "center",
-                flex: 1,
-                gap: 18,
               }}
             >
-              <div
-                style={{
-                  fontSize: titleFontSize,
-                  fontWeight: 700,
-                  lineHeight: 1.16,
-                  letterSpacing: "-0.025em",
-                  color: "#0f172a",
-                  display: "flex",
-                }}
-              >
-                {title}
-              </div>
-
-              {description ? (
-                <div
-                  style={{
-                    fontSize: 23,
-                    lineHeight: 1.45,
-                    color: "#475569",
-                    display: "flex",
-                  }}
-                >
-                  {description}
-                </div>
-              ) : null}
+              {title}
             </div>
 
-            {hasPortraitSide ? (
+            {description ? (
               <div
                 style={{
+                  fontSize: 24,
+                  lineHeight: 1.46,
+                  color: "#475569",
                   display: "flex",
-                  flexDirection: "column",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  width: 228,
-                  gap: 14,
-                  padding: "20px 16px",
-                  borderRadius: 18,
-                  backgroundColor: "#f8fafc",
-                  border: "1px solid #e2e8f0",
                 }}
               >
-                {portraitUri ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={portraitUri}
-                    alt={input.portraitLabel || "Profil"}
-                    width={142}
-                    height={142}
-                    style={{
-                      borderRadius: 999,
-                      objectFit: "cover",
-                      border: `3px solid ${accent}`,
-                    }}
-                  />
-                ) : (
-                  <div
-                    style={{
-                      width: 132,
-                      height: 132,
-                      borderRadius: 999,
-                      backgroundColor: "#e8edf2",
-                      border: `3px solid ${accent}`,
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      fontSize: 44,
-                      fontWeight: 700,
-                      color: "#1e293b",
-                    }}
-                  >
-                    {getInitialsSafe(input.portraitLabel || input.title)}
-                  </div>
-                )}
-
-                {input.portraitLabel ? (
-                  <div
-                    style={{
-                      fontSize: 18,
-                      fontWeight: 700,
-                      color: "#0f172a",
-                      textAlign: "center",
-                      lineHeight: 1.25,
-                      display: "flex",
-                    }}
-                  >
-                    {truncateText(input.portraitLabel, 38)}
-                  </div>
-                ) : null}
-
-                {input.portraitSubtitle ? (
-                  <div
-                    style={{
-                      fontSize: 14,
-                      color: "#64748b",
-                      textAlign: "center",
-                      lineHeight: 1.3,
-                      display: "flex",
-                    }}
-                  >
-                    {truncateText(input.portraitSubtitle, 48)}
-                  </div>
-                ) : null}
+                {description}
               </div>
             ) : null}
           </div>
 
-          {/* Footer Structural Row */}
+          {hasPortraitSide ? (
+            <div
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                justifyContent: "center",
+                width: 224,
+                gap: 14,
+                paddingLeft: 32,
+                borderLeft: "1px solid #e2e8f0",
+              }}
+            >
+              {portraitUri ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={portraitUri}
+                  alt={input.portraitLabel || "Profil"}
+                  width={148}
+                  height={148}
+                  style={{
+                    borderRadius: 999,
+                    objectFit: "cover",
+                    border: "1px solid #cbd5e1",
+                  }}
+                />
+              ) : (
+                <div
+                  style={{
+                    width: 136,
+                    height: 136,
+                    borderRadius: 999,
+                    backgroundColor: "#f1f5f9",
+                    border: "1px solid #cbd5e1",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    fontSize: 44,
+                    fontWeight: 700,
+                    color: "#1e293b",
+                  }}
+                >
+                  {getInitialsSafe(input.portraitLabel || input.title)}
+                </div>
+              )}
+
+              {input.portraitLabel ? (
+                <div
+                  style={{
+                    fontSize: 19,
+                    fontWeight: 700,
+                    color: "#0f172a",
+                    textAlign: "center",
+                    lineHeight: 1.25,
+                    display: "flex",
+                  }}
+                >
+                  {truncateText(input.portraitLabel, 38)}
+                </div>
+              ) : null}
+
+              {input.portraitSubtitle ? (
+                <div
+                  style={{
+                    fontSize: 15,
+                    color: "#64748b",
+                    textAlign: "center",
+                    lineHeight: 1.32,
+                    display: "flex",
+                  }}
+                >
+                  {truncateText(input.portraitSubtitle, 48)}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+
+        {/* Minimal Footer Seam */}
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            paddingTop: 22,
+            borderTop: "1px solid #e2e8f0",
+          }}
+        >
           <div
             style={{
+              fontSize: 19,
+              color: "#64748b",
               display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              paddingTop: 20,
-              borderTop: "1px solid #e2e8f0",
             }}
           >
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 14,
-                fontSize: 19,
-                color: "#475569",
-              }}
-            >
-              {(input.footerTags && input.footerTags.length > 0
-                ? input.footerTags
-                : ["Nasional", "Ekonomi", "Teknologi", "Investigasi", "Kolom Pakar"]
-              )
-                .slice(0, 5)
-                .map((tag, idx) => (
-                  <div
-                    key={tag}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 14,
-                    }}
-                  >
-                    {idx > 0 ? (
-                      <div style={{ color: "#cbd5e1", display: "flex" }}>·</div>
-                    ) : null}
-                    <div style={{ display: "flex" }}>{tag}</div>
-                  </div>
-                ))}
-            </div>
+            {input.footerTags && input.footerTags.length > 0
+              ? input.footerTags.slice(0, 3).join(" · ")
+              : "Membaca Peristiwa, Memahami Dunia."}
+          </div>
 
-            <div
-              style={{
-                fontSize: 20,
-                fontWeight: 600,
-                color: accent,
-                display: "flex",
-              }}
-            >
-              {input.domainLabel}
-            </div>
+          <div
+            style={{
+              fontSize: 20,
+              fontWeight: 600,
+              color: "#0f172a",
+              display: "flex",
+            }}
+          >
+            {input.domainLabel}
           </div>
         </div>
       </div>
@@ -655,6 +647,6 @@ export function extractDomainLabel(baseUrl: string): string {
   try {
     return new URL(baseUrl).host.replace(/^www\./i, "");
   } catch {
-    return "brh.id";
+    return "brhindonesia.com";
   }
 }

@@ -995,7 +995,13 @@ function StudioInner({
               categories={categories}
               experts={experts}
               activeView={(route.view as PortalSubView | undefined) ?? "home"}
+              initialEditPageSlug={route.page}
               onChangeView={(view) => navigate({ tab: "portal", view })}
+              onClearEditPageSlug={() => {
+                if (route.page) {
+                  navigate({ tab: "portal", view: "pages" }, { replace: true });
+                }
+              }}
               onCategoriesChange={setCategories}
               onExpertsChange={setExperts}
               onRefreshUsers={refreshUsers}

@@ -8,7 +8,9 @@ export default async function manifest(): Promise<MetadataRoute.Manifest> {
   return {
     name: settings.brand.siteName || "BRH Indonesia",
     short_name: settings.brand.siteName?.slice(0, 12) || "BRH ID",
-    description: settings.brand.tagline || "Portal berita nasional independen BRH Indonesia.",
+    description:
+      settings.brand.tagline ||
+      "Jejaring Media, Analisis & Perspektif. Membaca Peristiwa, Memahami Dunia.",
     start_url: "/",
     display: "standalone",
     background_color: "#e8edf2",

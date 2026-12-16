@@ -247,7 +247,7 @@ export function QuoteCardModal({
     ctx.fillText(articleTitle.slice(0, 74), 120, 1185);
     ctx.fillStyle = "#64748b";
     ctx.font = "600 22px sans-serif";
-    ctx.fillText("brh.id · Jurnalisme Independen", 120, 1230);
+    ctx.fillText("brhindonesia.com · Membaca Peristiwa, Memahami Dunia.", 120, 1230);
 
     setReadyUrl(canvas.toDataURL("image/png"));
   }, [quote, source, articleTitle, siteName]);

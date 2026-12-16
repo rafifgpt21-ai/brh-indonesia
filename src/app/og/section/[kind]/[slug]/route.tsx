@@ -4,7 +4,7 @@ import {
   extractDomainLabel,
   isSvgImageUrl,
   loadRasterImageBytes,
-  optimizePhotoForOgJpeg,
+  optimizePhotoForOg,
   renderEditorialOgCardJpeg,
 } from "@/lib/og-image";
 import {
@@ -27,12 +27,9 @@ async function tryServeRasterCover(
   if (!trimmed || isSvgImageUrl(trimmed)) return null;
   const rawBytes = await loadRasterImageBytes(trimmed);
   if (!rawBytes) return null;
-  try {
-    const jpeg = await optimizePhotoForOgJpeg(rawBytes);
-    return buildOgImageResponse(jpeg, "image/jpeg", method);
-  } catch {
-    return null;
-  }
+  const optimized = await optimizePhotoForOg(rawBytes);
+  if (!optimized) return null;
+  return buildOgImageResponse(optimized.buffer, optimized.contentType, method);
 }
 
 async function handleSectionOg(

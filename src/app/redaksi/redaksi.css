@@ -1977,6 +1977,74 @@ body:has(.rdx-root)::-webkit-scrollbar-thumb:active,
   height: 0;
 }
 
+/* Static Page Editor inside StudioSheet (sticky toolbar + clean hierarchy) */
+.rdx-page-editor-box {
+  border: 1px solid var(--st-seam-strong);
+  border-radius: var(--st-r-lg);
+  background: var(--st-paper);
+  overflow: clip;
+}
+
+.rdx-page-editor-box .rdx-tiptap-toolbar {
+  top: -18px;
+  padding: 6px 12px;
+}
+
+.rdx-page-editor-box .rdx-tiptap-link-bar {
+  padding: 8px 12px;
+}
+
+.rdx-page-editor-box .rdx-tiptap-prose {
+  min-height: 280px;
+  padding: 18px 20px 24px;
+  font-size: 15px;
+  line-height: 26px;
+}
+
+.rdx-page-editor-box .rdx-tiptap-prose h2:has(+ h3) {
+  margin: 26px 0 4px;
+  padding-top: 18px;
+  border-top: 1px solid var(--st-seam);
+  font-family: var(--font-ui), system-ui, sans-serif;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--st-accent);
+}
+
+.rdx-page-editor-box .rdx-tiptap-prose h2 + h3 {
+  margin: 0 0 12px;
+  font-family: var(--font-editorial), Georgia, serif;
+  font-size: 21px;
+  line-height: 27px;
+  font-weight: 500;
+  color: var(--st-text);
+}
+
+.rdx-page-seo-details {
+  border: 1px solid var(--st-seam);
+  border-radius: var(--st-r-md);
+  background: var(--st-panel);
+  padding: 10px 14px;
+}
+
+.rdx-page-seo-details summary {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--st-text-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.rdx-page-seo-fields {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 /* Quote Block (Clean Editorial Matte Surface — Zero Thick Red Stripe!) */
 .rdx-quote-editor {
   display: flex;

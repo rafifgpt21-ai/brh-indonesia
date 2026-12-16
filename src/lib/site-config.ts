@@ -32,17 +32,18 @@ import {
   serializeStaticPage,
   serializeTag,
 } from "./serializers";
+import { DEFAULT_ABOUT_PAGE } from "./default-about-page";
 import { slugify } from "./format";
 
 export const DEFAULT_BRAND_SETTINGS: BrandSettings = {
   siteName: "BRH Indonesia",
-  tagline: "Jurnalisme Independen & Terverifikasi",
+  tagline: "Jejaring Media, Analisis & Perspektif · Membaca Peristiwa, Memahami Dunia.",
   logoUrl: "",
   logoDarkUrl: "",
   faviconUrl: "",
   accentColor: "#bf091c",
   timezone: "WIB",
-  footerNote: "BRH Indonesia · Jurnalisme Independen",
+  footerNote: "BRH Indonesia · Membaca Peristiwa, Memahami Dunia.",
 };
 
 export const DEFAULT_COMPANY_SETTINGS: CompanySettings = {
@@ -66,11 +67,11 @@ export const DEFAULT_COMPANY_SETTINGS: CompanySettings = {
 
 export const DEFAULT_SEO_SETTINGS: SeoSettings = {
   titleTemplate: "%s — BRH Indonesia",
-  defaultTitle: "BRH Indonesia — Portal Berita Independen & Terverifikasi",
+  defaultTitle: "BRH Indonesia — Jejaring Media, Analisis & Perspektif",
   defaultDescription:
-    "Portal berita nasional independen BRH Indonesia dengan ruang redaksi kolaboratif.",
+    "Jejaring Media, Analisis & Perspektif. Membaca Peristiwa, Memahami Dunia — berita strategis, analisis mendalam, wawancara eksklusif, dan perspektif kredibel.",
   defaultOgImage: "",
-  siteUrl: process.env.NEXT_PUBLIC_SITE_URL || "https://brh.id",
+  siteUrl: process.env.NEXT_PUBLIC_SITE_URL || "https://brhindonesia.com",
   googleVerification: "",
   bingVerification: "",
   allowSearchIndexing: true,
@@ -98,7 +99,7 @@ export const DEFAULT_FEATURE_FLAGS: FeatureFlagsSettings = {
   aiCopilotEnabled: true,
   maintenanceMode: false,
   maintenanceMessage:
-    "Portal BRH Indonesia sedang melakukan pembaruan sistem singkat. Kami akan segera kembali.",
+    "BRH Indonesia sedang melakukan pembaruan sistem singkat. Kami akan segera kembali.",
 };
 
 export const DEFAULT_INTEGRATIONS: IntegrationSettings = {
@@ -491,14 +492,16 @@ export const getActiveAdSlotsServer = cache(
 
 const loadStaticPageBySlugCached = unstable_cache(
   async (slug: string): Promise<StaticPageItem | null> => {
-    if (!hasDatabaseConfig()) return null;
+    if (!hasDatabaseConfig()) {
+      return slug === "tentang" ? DEFAULT_ABOUT_PAGE : null;
+    }
     try {
       const prisma = getPrisma();
       const row = await prisma.staticPage.findUnique({ where: { slug } });
       if (!row || !row.published) return null;
       return serializeStaticPage(row);
     } catch {
-      return null;
+      return slug === "tentang" ? DEFAULT_ABOUT_PAGE : null;
     }
   },
   ["static-page-by-slug"],

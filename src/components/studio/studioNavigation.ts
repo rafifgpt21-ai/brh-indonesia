@@ -30,6 +30,7 @@ export interface StudioRoute {
   status?: StoriesStatusFilter;
   scope?: "all" | "mine";
   panel?: AdvancedPanelId;
+  page?: string;
   story?: string;
   edit?: string;
 }
@@ -147,6 +148,7 @@ export function resolveStudioRoute(
   const rawStatus = readStr("status");
   const rawScope = readStr("scope");
   const rawPanel = readStr("panel");
+  const page = readStr("page");
   const story = readStr("story");
   const edit = readStr("edit");
 
@@ -172,6 +174,7 @@ export function resolveStudioRoute(
           rawPanel && VALID_PANELS.has(rawPanel as AdvancedPanelId)
             ? (rawPanel as AdvancedPanelId)
             : undefined,
+        page,
         story,
         edit,
       };
@@ -252,6 +255,9 @@ export function routeToQueryString(route: StudioRoute): string {
   }
   if (route.tab === "preferences" && route.view === "advanced" && route.panel) {
     qs.set("panel", route.panel);
+  }
+  if (route.tab === "portal" && route.view === "pages" && route.page) {
+    qs.set("page", route.page);
   }
   if (route.story) qs.set("story", route.story);
   if (route.edit) qs.set("edit", route.edit);

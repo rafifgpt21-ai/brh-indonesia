@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { SmartLink as Link } from "@/components/SmartLink";
 import type { CategoryItem, NavigationItemData, StaticPageItem } from "@/lib/news-types";
@@ -33,10 +33,14 @@ export function PagesMenusView({
   categories,
   lockedTab,
   onOpenPages,
+  initialEditSlug,
+  onConsumedInitialEditSlug,
 }: {
   categories: CategoryItem[];
   lockedTab?: "menus" | "pages";
   onOpenPages?: () => void;
+  initialEditSlug?: string;
+  onConsumedInitialEditSlug?: () => void;
 }) {
   const { notify } = usePublishProgress();
   const [subTab, setSubTab] = useState<"menus" | "pages">(lockedTab ?? "menus");
@@ -68,8 +72,13 @@ export function PagesMenusView({
   const [pageSlug, setPageSlug] = useState("");
   const [pageSummary, setPageSummary] = useState("");
   const [pageHtml, setPageHtml] = useState("<p></p>");
+  const [pageSeoTitle, setPageSeoTitle] = useState("");
+  const [pageSeoDescription, setPageSeoDescription] = useState("");
+  const [pageShowInFooter, setPageShowInFooter] = useState(true);
   const [pagePublished, setPagePublished] = useState(true);
   const [pageIsSystem, setPageIsSystem] = useState(false);
+  const [deletingPageId, setDeletingPageId] = useState<string | null>(null);
+  const consumedSlugRef = useRef<string | null>(null);
 
   const loadAll = useCallback(async (force = false) => {
     const targetKey = activeTab === "menus" ? "pagesmenus:nav" : "pagesmenus:pages";
@@ -160,17 +169,33 @@ export function PagesMenusView({
     await loadAll();
   };
 
-  const openEditPage = (p: StaticPageItem) => {
+  const openEditPage = useCallback((p: StaticPageItem) => {
     setEditingPageId(p.id);
     setPageTitle(p.title);
     setPageSlug(p.slug);
     setPageSummary(p.summary);
     setPageHtml(p.contentHtml || "<p></p>");
+    setPageSeoTitle(p.seoTitle ?? "");
+    setPageSeoDescription(p.seoDescription ?? "");
+    setPageShowInFooter(p.showInFooter);
     setPagePublished(p.published);
     setPageIsSystem(p.isSystem);
     setErrMsg(null);
     setPageSheetOpen(true);
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!initialEditSlug || activeTab !== "pages") return;
+    if (consumedSlugRef.current === initialEditSlug) return;
+    const match = pages.find((p) => p.slug === initialEditSlug);
+    if (!match) return;
+    consumedSlugRef.current = initialEditSlug;
+    const id = window.setTimeout(() => {
+      openEditPage(match);
+      onConsumedInitialEditSlug?.();
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, [initialEditSlug, activeTab, pages, openEditPage, onConsumedInitialEditSlug]);
 
   const openNewPage = () => {
     setEditingPageId(null);
@@ -178,10 +203,30 @@ export function PagesMenusView({
     setPageSlug("");
     setPageSummary("");
     setPageHtml("<p></p>");
+    setPageSeoTitle("");
+    setPageSeoDescription("");
+    setPageShowInFooter(true);
     setPagePublished(true);
     setPageIsSystem(false);
     setErrMsg(null);
     setPageSheetOpen(true);
+  };
+
+  const deletePage = async (p: StaticPageItem) => {
+    if (p.isSystem) return;
+    setDeletingPageId(p.id);
+    try {
+      const res = await fetch(`/api/pages?id=${encodeURIComponent(p.id)}`, { method: "DELETE" });
+      if (!res.ok) {
+        notify({ tone: "danger", message: "Gagal menghapus halaman" });
+        return;
+      }
+      invalidateStudioCache("pagesmenus:", true);
+      await loadAll(true);
+      notify({ tone: "success", message: `Halaman "${p.title}" dihapus` });
+    } finally {
+      setDeletingPageId(null);
+    }
   };
 
   const savePage = async () => {
@@ -198,6 +243,9 @@ export function PagesMenusView({
           slug: pageSlug.trim() || undefined,
           summary: pageSummary.trim(),
           contentHtml: pageHtml,
+          seoTitle: pageSeoTitle.trim() || null,
+          seoDescription: pageSeoDescription.trim() || null,
+          showInFooter: pageShowInFooter,
           published: pagePublished,
         }),
       });
@@ -345,7 +393,16 @@ export function PagesMenusView({
                 </Link>
               </div>
 
-              {pages.map((p) => (
+              {pages.map((p) => {
+                const systemBadge =
+                  p.slug === "tentang"
+                    ? "Profil"
+                    : p.slug === "pedoman-media-siber" || p.slug === "kode-etik"
+                      ? "Dewan Pers"
+                      : p.isSystem
+                        ? "Kelembagaan"
+                        : null;
+                return (
                 <div
                   key={p.id}
                   className="rdx-col-row"
@@ -356,9 +413,12 @@ export function PagesMenusView({
                     <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                       <strong style={{ fontSize: 15 }}>{p.title}</strong>
                       {!p.published && <span className="rdx-pill">Draf</span>}
-                      {p.isSystem && <span className="rdx-pill">Dewan Pers</span>}
+                      {systemBadge && <span className="rdx-pill">{systemBadge}</span>}
                     </div>
-                    <div className="rdx-hint">/{p.slug}</div>
+                    <div className="rdx-hint">
+                      /{p.slug}
+                      {p.summary ? ` · ${p.summary.replace(/\s+/g, " ").slice(0, 90)}` : ""}
+                    </div>
                   </div>
                   <div
                     style={{ display: "flex", gap: 6, flexShrink: 0 }}
@@ -379,9 +439,21 @@ export function PagesMenusView({
                     >
                       <IconArrowUpRight size={14} />
                     </Link>
+                    {!p.isSystem && (
+                      <button
+                        type="button"
+                        className="rdx-btn rdx-btn-danger-ghost rdx-btn-icon rdx-btn-sm"
+                        disabled={deletingPageId === p.id}
+                        aria-label={`Hapus ${p.title}`}
+                        onClick={() => void deletePage(p)}
+                      >
+                        <IconTrash size={14} />
+                      </button>
+                    )}
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
             )}
           </>
@@ -469,19 +541,33 @@ export function PagesMenusView({
         width="lg"
         onClose={() => !busy && setPageSheetOpen(false)}
         footer={
-          <>
-            <button type="button" className="rdx-btn rdx-btn-ghost" onClick={() => setPageSheetOpen(false)}>
-              Batal
-            </button>
-            <button
-              type="button"
-              className="rdx-btn rdx-btn-primary"
-              disabled={busy || !pageTitle.trim()}
-              onClick={() => void savePage()}
-            >
-              {busy ? "Menyimpan..." : "Simpan Halaman"}
-            </button>
-          </>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, width: "100%" }}>
+            <div>
+              {editingPageId && pageSlug && pagePublished && (
+                <Link
+                  href={`/${pageSlug}`}
+                  target="_blank"
+                  className="rdx-btn rdx-btn-ghost rdx-btn-sm"
+                >
+                  <span>Lihat Halaman</span>
+                  <IconArrowUpRight size={13} />
+                </Link>
+              )}
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <button type="button" className="rdx-btn rdx-btn-ghost" onClick={() => setPageSheetOpen(false)}>
+                Batal
+              </button>
+              <button
+                type="button"
+                className="rdx-btn rdx-btn-primary"
+                disabled={busy || !pageTitle.trim()}
+                onClick={() => void savePage()}
+              >
+                {busy ? "Menyimpan..." : "Simpan Halaman"}
+              </button>
+            </div>
+          </div>
         }
       >
         {errMsg && <div className="rdx-banner" data-tone="danger">{errMsg}</div>}
@@ -492,7 +578,7 @@ export function PagesMenusView({
               className="rdx-input"
               value={pageTitle}
               onChange={(e) => setPageTitle(e.target.value)}
-              placeholder="Karir & Magang..."
+              placeholder="About Us — BRH Indonesia"
             />
           </label>
           <label className="rdx-field">
@@ -507,28 +593,56 @@ export function PagesMenusView({
           </label>
         </div>
         <label className="rdx-field">
-          <span className="rdx-label">Ringkasan</span>
-          <input
-            className="rdx-input"
+          <span className="rdx-label">Subjudul / Ringkasan</span>
+          <textarea
+            className="rdx-textarea"
+            rows={2}
             value={pageSummary}
             onChange={(e) => setPageSummary(e.target.value)}
-            placeholder="Ringkasan 1 kalimat..."
+            placeholder="Tagline atau ringkasan singkat (mendukung baris baru)..."
           />
         </label>
-        <div style={{ border: "1px solid var(--st-seam-strong)", borderRadius: 14, overflow: "hidden" }}>
-          <RichTextBlockEditor
-            key={editingPageId ?? "new-page"}
-            content={pageHtml}
-            editable
-            placeholder="Tulis isi halaman..."
-            onChange={setPageHtml}
-          />
+        <div className="rdx-field">
+          <span className="rdx-label">Isi Halaman</span>
+          <div className="rdx-page-editor-box">
+            <RichTextBlockEditor
+              key={editingPageId ?? "new-page"}
+              content={pageHtml}
+              editable
+              placeholder="Tulis isi halaman..."
+              onChange={setPageHtml}
+            />
+          </div>
         </div>
         <TactileSwitch
           label="Tayangkan Halaman"
           checked={pagePublished}
           onChange={setPagePublished}
         />
+        <details className="rdx-page-seo-details">
+          <summary>Tampilan di Google &amp; WhatsApp (Opsional)</summary>
+          <div className="rdx-page-seo-fields">
+            <label className="rdx-field">
+              <span className="rdx-label">Judul Tab / Google</span>
+              <input
+                className="rdx-input"
+                value={pageSeoTitle}
+                onChange={(e) => setPageSeoTitle(e.target.value)}
+                placeholder="Kosongkan untuk memakai judul halaman"
+              />
+            </label>
+            <label className="rdx-field">
+              <span className="rdx-label">Deskripsi Google &amp; WhatsApp</span>
+              <textarea
+                className="rdx-textarea"
+                rows={2}
+                value={pageSeoDescription}
+                onChange={(e) => setPageSeoDescription(e.target.value)}
+                placeholder="Kosongkan untuk memakai ringkasan halaman"
+              />
+            </label>
+          </div>
+        </details>
       </StudioSheet>
     </div>
   );

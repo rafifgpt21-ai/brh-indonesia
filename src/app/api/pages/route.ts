@@ -13,7 +13,7 @@ const savePageSchema = z.object({
   id: z.string().optional(),
   slug: z.string().trim().min(2, "Alamat halaman minimal 2 karakter.").max(80).optional(),
   title: z.string().trim().min(3, "Judul halaman minimal 3 karakter.").max(140),
-  summary: z.string().trim().max(320).optional().default(""),
+  summary: z.string().trim().max(500).optional().default(""),
   contentHtml: z.string().default(""),
   seoTitle: z.string().trim().max(120).optional().nullable(),
   seoDescription: z.string().trim().max(240).optional().nullable(),
@@ -22,12 +22,20 @@ const savePageSchema = z.object({
 });
 
 export async function GET() {
-  if (!hasDatabaseConfig()) return NextResponse.json({ ok: true, pages: [] });
+  if (!hasDatabaseConfig()) {
+    return NextResponse.json(
+      { ok: true, pages: [] },
+      { headers: { "Cache-Control": "private, no-store" } },
+    );
+  }
   const prisma = getPrisma();
   const rows = await prisma.staticPage.findMany({
     orderBy: [{ isSystem: "desc" }, { title: "asc" }],
   });
-  return NextResponse.json({ ok: true, pages: rows.map(serializeStaticPage) });
+  return NextResponse.json(
+    { ok: true, pages: rows.map(serializeStaticPage) },
+    { headers: { "Cache-Control": "private, no-store" } },
+  );
 }
 
 export async function POST(request: Request) {
@@ -65,8 +73,9 @@ export async function POST(request: Request) {
         title: data.title,
         summary: data.summary,
         contentHtml: cleanHtml,
-        seoTitle: data.seoTitle || null,
-        seoDescription: data.seoDescription || null,
+        seoTitle: data.seoTitle === undefined ? existing.seoTitle : data.seoTitle || null,
+        seoDescription:
+          data.seoDescription === undefined ? existing.seoDescription : data.seoDescription || null,
         showInFooter: data.showInFooter,
         published: data.published,
         updatedById: session.account.id,
@@ -106,7 +115,11 @@ export async function POST(request: Request) {
     ipAddress,
   });
 
-  invalidateCacheTags([CACHE_TAGS.PAGES, CACHE_TAGS.NAVIGATION], [`/${saved.slug}`, "/"]);
+  const revalidatePaths = [`/${saved.slug}`, "/"];
+  if (saved.slug === "tentang") {
+    revalidatePaths.push("/about-us", "/about", "/tentang-kami");
+  }
+  invalidateCacheTags([CACHE_TAGS.PAGES, CACHE_TAGS.NAVIGATION], revalidatePaths);
   return NextResponse.json({ ok: true, page: serializeStaticPage(saved) });
 }
 

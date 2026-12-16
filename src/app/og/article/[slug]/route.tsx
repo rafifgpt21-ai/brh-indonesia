@@ -5,7 +5,7 @@ import {
   extractDomainLabel,
   isSvgImageUrl,
   loadRasterImageBytes,
-  optimizePhotoForOgJpeg,
+  optimizePhotoForOg,
   renderEditorialOgCardJpeg,
 } from "@/lib/og-image";
 import { getArticleBySlugServer } from "@/lib/public-data";
@@ -54,14 +54,12 @@ async function handleArticleOg(
   if (photoUrl) {
     const rawBytes = await loadRasterImageBytes(photoUrl);
     if (rawBytes) {
-      try {
-        const jpeg = await optimizePhotoForOgJpeg(rawBytes, {
-          focalX: article.coverFocalX,
-          focalY: article.coverFocalY,
-        });
-        return buildOgImageResponse(jpeg, "image/jpeg", method);
-      } catch {
-        // Fall through to generated editorial card
+      const optimized = await optimizePhotoForOg(rawBytes, {
+        focalX: article.coverFocalX,
+        focalY: article.coverFocalY,
+      });
+      if (optimized) {
+        return buildOgImageResponse(optimized.buffer, optimized.contentType, method);
       }
     }
   }

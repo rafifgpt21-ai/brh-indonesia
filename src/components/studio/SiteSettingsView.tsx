@@ -273,7 +273,7 @@ export function SiteSettingsView({
             <div className="rdx-os-card-body">
               <div className="rdx-os-grid-2">
                 <label className="rdx-field">
-                  <span className="rdx-label">Nama Portal Berita</span>
+                  <span className="rdx-label">Nama Media</span>
                   <input className="rdx-input" value={brand.siteName} onChange={(e) => setBrand({ ...brand, siteName: e.target.value })} />
                 </label>
                 <label className="rdx-field">
@@ -390,7 +390,7 @@ export function SiteSettingsView({
                         style={{ flex: 1, minWidth: 0 }}
                         value={seo.siteUrl}
                         onChange={(e) => setSeo({ ...seo, siteUrl: e.target.value })}
-                        placeholder="https://domain-anda.com"
+                        placeholder="https://brhindonesia.com"
                       />
                       {currentOrigin &&
                         seo.siteUrl.replace(/\/+$/, "") !== currentOrigin && (

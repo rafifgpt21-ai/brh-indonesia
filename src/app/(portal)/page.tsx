@@ -20,7 +20,7 @@ export async function generateMetadata(): Promise<Metadata> {
   const settings = await getSiteSettingsServer();
   const siteName = settings.brand.siteName || "BRH Indonesia";
   const homeTitle =
-    settings.seo.defaultTitle || `${siteName} — Portal Berita Independen & Terverifikasi`;
+    settings.seo.defaultTitle || `${siteName} — Jejaring Media, Analisis & Perspektif`;
   const meta = buildPortalPageMetadata({
     settings,
     title: homeTitle,

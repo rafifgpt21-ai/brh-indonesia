@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import { notFound, permanentRedirect, redirect } from "next/navigation";
+import { SmartLink as Link } from "@/components/SmartLink";
+import { StaticPageEditLink } from "@/components/StaticPageEditLink";
 import { sanitizeRichHtml } from "@/lib/article-blocks";
 import { formatShortDateWib } from "@/lib/format";
 import { buildOgVersionTag, buildPortalPageMetadata } from "@/lib/og-metadata";
@@ -12,14 +14,17 @@ import {
 export const revalidate = 300;
 export const dynamicParams = true;
 
+const ABOUT_PAGE_ALIASES = new Set(["about", "about-us", "tentang-kami"]);
+
 export async function generateStaticParams() {
   return [];
 }
 
 export async function generateMetadata(props: PageProps<"/[slug]">): Promise<Metadata> {
   const { slug } = await props.params;
+  const resolvedSlug = ABOUT_PAGE_ALIASES.has(slug.toLowerCase()) ? "tentang" : slug;
   const [page, settings] = await Promise.all([
-    getStaticPageBySlugServer(slug),
+    getStaticPageBySlugServer(resolvedSlug),
     getSiteSettingsServer(),
   ]);
   if (!page) return { title: "Halaman Tidak Ditemukan" };
@@ -46,6 +51,9 @@ export default async function DynamicStaticPage(props: PageProps<"/[slug]">) {
       if (redir.statusCode === 301) permanentRedirect(redir.toPath);
       redirect(redir.toPath);
     }
+    if (ABOUT_PAGE_ALIASES.has(slug.toLowerCase())) {
+      permanentRedirect("/tentang");
+    }
     notFound();
   }
 
@@ -53,16 +61,31 @@ export default async function DynamicStaticPage(props: PageProps<"/[slug]">) {
     <div className="page-wrap article-canvas">
       <div className="article-layout">
         <article className="article-measure">
-          <div className="meta-line">
-            <span className="tabular">Diperbarui {formatShortDateWib(page.updatedAt)}</span>
+          <div className="static-page-meta-row">
+            <div className="meta-line">
+              <span className="tabular">Diperbarui {formatShortDateWib(page.updatedAt)}</span>
+            </div>
+            <StaticPageEditLink slug={page.slug} />
           </div>
           <h1 className="article-title">{page.title}</h1>
-          {page.summary && <p className="article-lead">{page.summary}</p>}
+          {page.summary && <p className="article-lead static-page-lead">{page.summary}</p>}
           <div
-            className="article-prose article-rich-text"
-            style={{ marginTop: 24 }}
+            className="article-prose article-rich-text static-page-prose"
             dangerouslySetInnerHTML={{ __html: sanitizeRichHtml(page.contentHtml) }}
           />
+          {page.slug === "tentang" && (
+            <nav className="static-page-footer-links" aria-label="Tautan kelembagaan">
+              <Link href="/redaksi-kami" className="btn-raised btn-compact">
+                Susunan Redaksi
+              </Link>
+              <Link href="/kirim-laporan" className="btn-raised btn-compact">
+                Kemitraan &amp; Kontak
+              </Link>
+              <Link href="/pedoman-media-siber" className="btn-ghost btn-compact">
+                Pedoman Media Siber
+              </Link>
+            </nav>
+          )}
         </article>
       </div>
     </div>

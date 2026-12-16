@@ -7,6 +7,7 @@
  */
 
 const PLACEHOLDER_HOSTS = new Set(["brh.id", "www.brh.id"]);
+export const DEFAULT_PUBLIC_SITE_URL = "https://brhindonesia.com";
 
 function normalizeOrigin(raw: string | null | undefined): string | null {
   if (!raw) return null;
@@ -97,8 +98,9 @@ export function resolveSiteBaseUrl(configuredSiteUrl?: string | null): string {
     return `http://localhost:${port}`;
   }
 
-  // 5. Final fallback
-  return configured || "https://brh.id";
+  // 5. Final fallback to official production domain
+  if (configured && !isPlaceholderOrigin(configured)) return configured;
+  return DEFAULT_PUBLIC_SITE_URL;
 }
 
 export function toAbsoluteSiteUrl(pathOrUrl: string, baseUrl: string): string {

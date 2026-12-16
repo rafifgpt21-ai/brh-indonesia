@@ -24,7 +24,9 @@ interface PortalHubViewProps {
   categories: CategoryItem[];
   experts: ExpertColumnistItem[];
   activeView: PortalSubView;
+  initialEditPageSlug?: string;
   onChangeView: (view: PortalSubView) => void;
+  onClearEditPageSlug?: () => void;
   onCategoriesChange: (next: CategoryItem[]) => void;
   onExpertsChange: (next: ExpertColumnistItem[]) => void;
   onRefreshUsers: () => Promise<void>;
@@ -39,7 +41,9 @@ export function PortalHubView({
   categories,
   experts,
   activeView,
+  initialEditPageSlug,
   onChangeView,
+  onClearEditPageSlug,
   onCategoriesChange,
   onExpertsChange,
   onRefreshUsers,
@@ -115,7 +119,12 @@ export function PortalHubView({
       )}
 
       {effectiveView === "pages" && perms.canManagePages && (
-        <PagesMenusView categories={categories} lockedTab="pages" />
+        <PagesMenusView
+          categories={categories}
+          lockedTab="pages"
+          initialEditSlug={initialEditPageSlug}
+          onConsumedInitialEditSlug={onClearEditPageSlug}
+        />
       )}
 
       {effectiveView === "ads" && perms.canManageAds && (
