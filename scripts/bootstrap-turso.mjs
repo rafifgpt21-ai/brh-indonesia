@@ -256,6 +256,7 @@ const DEFAULT_SITE_SETTINGS = [
     group: "features",
     valueJson: JSON.stringify({
       showArticleAuthor: false,
+      showArticleTakeaways: false,
       readerThemeToggle: true,
       audioTts: true,
       commentsEnabled: true,

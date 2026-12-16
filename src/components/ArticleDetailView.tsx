@@ -299,6 +299,7 @@ export function ArticleDetailView({
   const pinnedLive = liveItems.filter((e) => e.isPinned);
   const features = settings?.features;
   const showArticleAuthor = features?.showArticleAuthor === true;
+  const showArticleTakeaways = features?.showArticleTakeaways === true;
   const expert = article.expert ?? null;
 
   const formatLabel = article.format !== "STANDARD" ? FORMAT_LABELS[article.format] : "";
@@ -307,7 +308,9 @@ export function ArticleDetailView({
       formatLabel &&
       formatLabel.trim().toLowerCase() !== article.category.trim().toLowerCase(),
   );
-  const hasTakeaways = Boolean(article.keyTakeaways && article.keyTakeaways.length > 0);
+  const hasTakeaways = Boolean(
+    showArticleTakeaways && article.keyTakeaways && article.keyTakeaways.length > 0,
+  );
   const hasToc = article.format === "DEEP_DIVE" && headings.length >= 2;
   const hasRail = hasTakeaways || hasToc;
   const hasAudioTts = features?.audioTts !== false && article.status !== "RETRACTED";

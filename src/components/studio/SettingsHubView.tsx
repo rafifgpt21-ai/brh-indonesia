@@ -1,6 +1,12 @@
 "use client";
 
-import type { Article, CategoryItem, EditorAccount, ExpertColumnistItem } from "@/lib/news-types";
+import type {
+  Article,
+  CategoryItem,
+  EditorAccount,
+  ExpertColumnistItem,
+  FeatureFlagsSettings,
+} from "@/lib/news-types";
 import { getPermissions } from "@/lib/permissions";
 import {
   IconGlobe,
@@ -45,6 +51,7 @@ interface SettingsHubViewProps {
   onAccountUpdated: (updated: EditorAccount) => void;
   onLogout: () => Promise<void>;
   onOpenPortalPages: () => void;
+  onFeaturesSaved?: (next: FeatureFlagsSettings) => void;
 }
 
 const ADVANCED_LABELS: Record<
@@ -77,6 +84,7 @@ export function SettingsHubView({
   onAccountUpdated,
   onLogout,
   onOpenPortalPages,
+  onFeaturesSaved,
 }: SettingsHubViewProps) {
   const perms = getPermissions(currentUser);
   const allowedViews = getAllowedPreferencesViews(perms);
@@ -180,7 +188,7 @@ export function SettingsHubView({
                 <SiteSettingsView lockedSubTab="seo" />
               )}
               {effectivePanel === "features" && perms.canManageSettings && (
-                <SiteSettingsView lockedSubTab="features" />
+                <SiteSettingsView lockedSubTab="features" onFeaturesSaved={onFeaturesSaved} />
               )}
               {effectivePanel === "integrations" && perms.canManageSettings && (
                 <SiteSettingsView lockedSubTab="integrations" />

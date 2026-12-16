@@ -6,6 +6,7 @@ interface NewsImageProps {
   priority?: boolean;
   sizes?: string;
   className?: string;
+  objectPosition?: string;
 }
 
 export function NewsImage({
@@ -14,12 +15,14 @@ export function NewsImage({
   priority = false,
   sizes = "(max-width: 768px) 100vw, 50vw",
   className = "media-img",
+  objectPosition,
 }: NewsImageProps) {
   const safeSrc = src?.trim() || "/api/media/placeholders/jakarta-transit.jpg";
   const isInline =
     safeSrc.startsWith("data:") ||
     safeSrc.startsWith("blob:") ||
     safeSrc.startsWith("/api/media/");
+  const imgStyle = objectPosition ? { objectPosition } : undefined;
 
   if (isInline) {
     return (
@@ -28,6 +31,7 @@ export function NewsImage({
         src={safeSrc}
         alt={alt}
         className={className}
+        style={imgStyle}
         loading={priority ? "eager" : "lazy"}
         decoding="async"
         fetchPriority={priority ? "high" : undefined}
@@ -43,6 +47,7 @@ export function NewsImage({
       preload={priority}
       sizes={sizes}
       className={className}
+      style={imgStyle}
     />
   );
 }

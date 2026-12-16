@@ -31,9 +31,11 @@ export type SiteSettingsSubTab = "brand" | "company" | "seo" | "features" | "int
 export function SiteSettingsView({
   mode,
   lockedSubTab,
+  onFeaturesSaved,
 }: {
   mode?: "site";
   lockedSubTab?: SiteSettingsSubTab;
+  onFeaturesSaved?: (next: FeatureFlagsSettings) => void;
 } = {}) {
   const { notify } = usePublishProgress();
   const [subTab, setSubTab] = useState<SiteSettingsSubTab>(lockedSubTab ?? "brand");
@@ -124,10 +126,13 @@ export function SiteSettingsView({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ group, value }),
       });
-      const data = (await res.json()) as { ok?: boolean; error?: string };
+      const data = (await res.json()) as { ok?: boolean; error?: string; settings?: SiteSettingsBundle };
       if (!res.ok || !data.ok) {
         setMsg({ type: "error", text: data.error ?? "Gagal menyimpan pengaturan." });
         return;
+      }
+      if (group === "features" && data.settings?.features) {
+        onFeaturesSaved?.(data.settings.features);
       }
       invalidateStudioCache("settings:", true);
       await loadAll(true);
@@ -433,6 +438,7 @@ export function SiteSettingsView({
                 {(
                   [
                     { key: "showArticleAuthor", label: "Tampilkan Penulis Artikel", desc: "Tampilkan nama penulis, editor, dan kotak profil saat berita dibaca." },
+                    { key: "showArticleTakeaways", label: "Intisari 30 Detik", desc: "Tampilkan kotak poin ringkasan di sisi kanan halaman baca artikel." },
                     { key: "readerThemeToggle", label: "Mode Baca Gelap & Sepia", desc: "Izinkan pembaca mengganti tema halaman baca." },
                     { key: "audioTts", label: "Mode Dengar Berita (Audio & TTS)", desc: "Tampilkan pemutar suara di halaman artikel." },
                     { key: "commentsEnabled", label: "Komentar Pembaca", desc: "Aktifkan ruang tanggapan di bawah berita." },

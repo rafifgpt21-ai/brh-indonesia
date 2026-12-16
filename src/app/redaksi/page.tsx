@@ -14,6 +14,7 @@ import {
   serializeCategory,
   serializeExpertColumnist,
 } from "@/lib/serializers";
+import { getSiteSettingsServer } from "@/lib/site-config";
 import { NewsroomStudio } from "@/components/studio/NewsroomStudio";
 import { resolveStudioRoute } from "@/components/studio/studioNavigation";
 import type { ContactOption } from "@/lib/news-types";
@@ -51,7 +52,7 @@ export default async function RedaksiPage(props: PageProps<"/redaksi">) {
   const resolved = resolveStudioRoute(sp, session.account);
   const directBodyArticleId = resolved.route.edit ?? resolved.route.story ?? null;
 
-  const [articleRows, directArticleRow, userRows, categoryRows, expertRows] = await Promise.all([
+  const [articleRows, directArticleRow, userRows, categoryRows, expertRows, siteSettings] = await Promise.all([
     prisma.article.findMany({
       select: STUDIO_ARTICLE_LIST_SELECT,
       orderBy: { updatedAt: "desc" },
@@ -100,6 +101,7 @@ export default async function RedaksiPage(props: PageProps<"/redaksi">) {
         },
       },
     }),
+    getSiteSettingsServer(),
   ]);
 
   const directSerialized = directArticleRow ? serializeArticle(directArticleRow) : null;
@@ -151,6 +153,7 @@ export default async function RedaksiPage(props: PageProps<"/redaksi">) {
       initialContacts={contacts}
       initialCategories={categories}
       initialExperts={experts}
+      initialShowArticleTakeaways={siteSettings.features.showArticleTakeaways === true}
       initialRoute={resolved.route}
       initialWasLegacyAlias={resolved.wasLegacyAlias}
       initialFallbackNotice={resolved.fallbackNotice}

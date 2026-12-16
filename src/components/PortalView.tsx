@@ -11,9 +11,27 @@ import type {
   SpecialSeriesItem,
 } from "@/lib/news-types";
 import { formatEditionDateWib, formatLongDateTimeWib, formatTimeWib, getInitials } from "@/lib/format";
+import { allocateHomepageContent } from "@/lib/homepage-allocation";
 import { NewsImage } from "./NewsImage";
 import { AdSlotBanner, NewsletterInlineBox } from "./ReaderWidgets";
 import { IconRadio } from "./Icons";
+
+function resolveStoryMedia(article: Article): {
+  src: string;
+  isPortrait: boolean;
+  useMonogram: boolean;
+} {
+  if (article.coverImage?.trim()) {
+    return { src: article.coverImage.trim(), isPortrait: false, useMonogram: false };
+  }
+  if (article.expert?.avatarUrl?.trim()) {
+    return { src: article.expert.avatarUrl.trim(), isPortrait: true, useMonogram: false };
+  }
+  if (article.expert) {
+    return { src: "", isPortrait: false, useMonogram: true };
+  }
+  return { src: "", isPortrait: false, useMonogram: false };
+}
 
 interface PortalViewProps {
   articles: Article[];
@@ -45,11 +63,6 @@ export function PortalView({
       });
   }, [articles]);
 
-  const articleById = useMemo(
-    () => new Map(publishedArticles.map((a) => [a.id, a])),
-    [publishedArticles],
-  );
-
   // Resolve breaking ribbon from layout.breakingConfig (with expiry guard)
   const breakingState = useMemo(() => {
     const cfg = layout.breakingConfig;
@@ -77,185 +90,26 @@ export function PortalView({
     publishedArticles[0]?.publishedAt ?? new Date().toISOString(),
   );
 
-  // Compute deduplicated article allocation across ordered enabled homepage sections
-  const renderedZones = useMemo(() => {
-    const usedIds = new Set<string>();
-    const activeSections = layout.sections.filter((s) => s.enabled);
-
-    return activeSections.map((sec) => {
-      const pinExpired = Boolean(sec.pinExpiresAt && new Date(sec.pinExpiresAt) <= new Date());
-      const pinned = !pinExpired
-        ? sec.pinnedArticleIds
-            .map((id) => articleById.get(id))
-            .filter((a): a is Article => Boolean(a))
-        : [];
-
-      const pool = publishedArticles.filter((a) => {
-        if (sec.deduplicate && usedIds.has(a.id)) return false;
-        if (sec.categorySlug && a.categorySlug !== sec.categorySlug) return false;
-        if (sec.format && a.format !== sec.format) return false;
-        return true;
-      });
-
-      if (sec.type === "BROADSHEET_HERO") {
-        const lead =
-          pinned[0] ??
-          pool.find((a) => a.isLead) ??
-          pool.find((a) => !a.expertId) ??
-          pool[0];
-        if (lead) usedIds.add(lead.id);
-
-        const features: Article[] = [];
-        for (const p of pinned.slice(1)) {
-          if (!usedIds.has(p.id) && features.length < 3) {
-            features.push(p);
-            usedIds.add(p.id);
-          }
-        }
-        for (const a of pool) {
-          if (features.length >= 3) break;
-          if (!usedIds.has(a.id) && a.format !== "OPINION" && !a.expertId) {
-            features.push(a);
-            usedIds.add(a.id);
-          }
-        }
-        return { sec, lead, features };
-      }
-
-      if (sec.type === "EXPERT_COLUMN") {
-        const limit = Math.max(1, sec.limit || 5);
-        const expertById = new Map(expertColumns.map((a) => [a.id, a]));
-        const items: Article[] = [];
-        for (const id of !pinExpired ? sec.pinnedArticleIds : []) {
-          const found = expertById.get(id) ?? articleById.get(id);
-          if (found && found.expertId && !items.some((x) => x.id === found.id)) {
-            items.push(found);
-          }
-        }
-        if (sec.sourceMode !== "MANUAL") {
-          for (const a of expertColumns) {
-            if (items.length >= limit) break;
-            if (!items.some((x) => x.id === a.id)) {
-              items.push(a);
-            }
-          }
-        }
-        for (const it of items) {
-          if (sec.deduplicate) usedIds.add(it.id);
-        }
-        return { sec, items };
-      }
-
-      if (sec.type === "SPOTLIGHT_DEEP_OPINION") {
-        const deepDive =
-          pinned.find((a) => a.format === "DEEP_DIVE") ??
-          pool.find((a) => a.format === "DEEP_DIVE");
-        if (deepDive) usedIds.add(deepDive.id);
-
-        const opinion =
-          pinned.find((a) => a.format === "OPINION" || a.category === "Opini") ??
-          pool.find((a) => !usedIds.has(a.id) && (a.format === "OPINION" || a.category === "Opini"));
-        if (opinion) usedIds.add(opinion.id);
-
-        return { sec, deepDive, opinion };
-      }
-
-      const items: Article[] = [];
-      for (const p of pinned) {
-        if (!usedIds.has(p.id) || !sec.deduplicate) {
-          items.push(p);
-          if (sec.deduplicate) usedIds.add(p.id);
-        }
-      }
-      if (sec.sourceMode !== "MANUAL") {
-        for (const a of pool) {
-          if (items.length >= sec.limit) break;
-          if (!items.some((x) => x.id === a.id)) {
-            items.push(a);
-            if (sec.deduplicate) usedIds.add(a.id);
-          }
-        }
-      }
-    return { sec, items };
-    });
-  }, [layout.sections, publishedArticles, articleById, expertColumns]);
-
-  const hasExpertSectionInLayout = useMemo(
-    () => layout.sections.some((s) => s.type === "EXPERT_COLUMN"),
-    [layout.sections],
-  );
-  const dedicatedExpertZone = useMemo(
+  // Compute balanced, deduplicated article allocation across ordered enabled homepage sections
+  const {
+    renderedZones,
+    activeVerticalExpert,
+    firstIndexZoneId,
+    dockExpertInIndexRail,
+    railExpertColumns,
+    railExpertTitle,
+    leadId,
+    latestWire,
+    popularArticles,
+  } = useMemo(
     () =>
-      renderedZones.find(
-        (z) => z.sec.type === "EXPERT_COLUMN" && z.items && z.items.length > 0,
-      ) ?? null,
-    [renderedZones],
+      allocateHomepageContent({
+        publishedArticles,
+        expertColumns,
+        sections: layout.sections,
+      }),
+    [publishedArticles, expertColumns, layout.sections],
   );
-  const firstIndexZoneId = useMemo(
-    () =>
-      renderedZones.find(
-        (z) => z.sec.type === "INDEX_FEED" && z.items && z.items.length > 0,
-      )?.sec.id ?? null,
-    [renderedZones],
-  );
-
-  // Kolom Pakar always renders vertically on the right side:
-  // docked to the right rail of Indeks Berita when present, otherwise inside broadsheet-rail.
-  const activeVerticalExpert = useMemo(() => {
-    if (dedicatedExpertZone && dedicatedExpertZone.items) {
-      return {
-        title: dedicatedExpertZone.sec.title || "Kolom Pakar",
-        items: dedicatedExpertZone.items,
-      };
-    }
-    if (!hasExpertSectionInLayout && expertColumns.length > 0) {
-      return {
-        title: "Kolom Pakar",
-        items: expertColumns.slice(0, 5),
-      };
-    }
-    return null;
-  }, [dedicatedExpertZone, hasExpertSectionInLayout, expertColumns]);
-
-  const dockExpertInIndexRail = Boolean(activeVerticalExpert && firstIndexZoneId);
-  const railExpertColumns = useMemo(
-    () => (!dockExpertInIndexRail && activeVerticalExpert ? activeVerticalExpert.items : []),
-    [dockExpertInIndexRail, activeVerticalExpert],
-  );
-  const railExpertTitle = activeVerticalExpert?.title || "Kolom Pakar";
-  const allShownExpertIds = useMemo(
-    () => new Set((activeVerticalExpert?.items ?? []).map((a) => a.id)),
-    [activeVerticalExpert],
-  );
-
-  const firstHeroZone = renderedZones.find((z) => z.sec.type === "BROADSHEET_HERO");
-  const leadId = firstHeroZone?.lead?.id;
-
-  // Deduplicate Terkini & Terpopuler strictly against Lead + Trio + Kolom Pakar
-  const { latestWire, popularArticles } = useMemo(() => {
-    const heroIds = new Set<string>();
-    if (firstHeroZone?.lead) heroIds.add(firstHeroZone.lead.id);
-    for (const f of firstHeroZone?.features ?? []) heroIds.add(f.id);
-
-    const wire = publishedArticles
-      .filter((a) => !heroIds.has(a.id) && !allShownExpertIds.has(a.id))
-      .slice(0, 5);
-    const wireIds = new Set(wire.map((a) => a.id));
-
-    const popularPool = [...publishedArticles]
-      .sort((a, b) => b.views - a.views)
-      .filter((a) => !heroIds.has(a.id) && !wireIds.has(a.id) && !allShownExpertIds.has(a.id));
-
-    const fallbackPopular =
-      popularPool.length >= 3
-        ? popularPool.slice(0, 5)
-        : [...publishedArticles]
-            .sort((a, b) => b.views - a.views)
-            .filter((a) => a.id !== leadId)
-            .slice(0, 5);
-
-    return { latestWire: wire, popularArticles: fallbackPopular };
-  }, [publishedArticles, firstHeroZone, leadId, allShownExpertIds]);
 
   const showBreakingRibbon = Boolean(breakingState && breakingState.id !== leadId);
   const announcement = layout.announcementConfig;
@@ -334,18 +188,33 @@ export function PortalView({
 
             if (sec.type === "BROADSHEET_HERO" && zone.lead) {
               const leadStory = zone.lead;
+              const leadMedia = resolveStoryMedia(leadStory);
               const featureStories = zone.features ?? [];
               const showLeadBreakingLabel = leadStory.isBreaking && !leadStory.isLiveBlog;
+              const hasBroadsheetRail =
+                latestWire.length > 0 ||
+                railExpertColumns.length > 0 ||
+                popularArticles.length > 0 ||
+                Boolean(ads.SIDEBAR_RAIL);
               return (
                 <section key={sec.id} className="zone-broadsheet" aria-label={sec.title}>
-                  <div className="broadsheet-shell">
+                  <div
+                    className="broadsheet-shell"
+                    data-no-rail={!hasBroadsheetRail ? "true" : undefined}
+                  >
                     <div className="broadsheet-main">
                       <article className="broadsheet-lead">
                         <Link
                           href={leadStory.isLiveBlog ? `/live/${leadStory.slug}` : `/berita/${leadStory.slug}`}
                           className="editorial-link story-link lead-header-stack"
                         >
-                          <div className="media-frame media-frame-lead">
+                          <div
+                            className={
+                              leadMedia.useMonogram
+                                ? "media-frame media-frame-lead media-frame-monogram"
+                                : "media-frame media-frame-lead"
+                            }
+                          >
                             {!showLeadBreakingLabel && (
                               <span
                                 className="glass-media-badge"
@@ -355,12 +224,19 @@ export function PortalView({
                                 {leadStory.isLiveBlog ? "Liputan Langsung" : leadStory.category}
                               </span>
                             )}
-                            <NewsImage
-                              src={leadStory.coverImage}
-                              alt={leadStory.coverCaption || leadStory.title}
-                              priority
-                              sizes="(max-width: 1024px) 100vw, 44vw"
-                            />
+                            {leadMedia.useMonogram && leadStory.expert ? (
+                              <span className="kolom-avatar kolom-avatar-profile" aria-hidden="true">
+                                <span>{getInitials(leadStory.expert.name)}</span>
+                              </span>
+                            ) : (
+                              <NewsImage
+                                src={leadMedia.src}
+                                alt={leadStory.coverCaption || leadStory.title}
+                                priority
+                                sizes="(max-width: 1024px) 100vw, 44vw"
+                                className={leadMedia.isPortrait ? "media-img media-img-portrait" : "media-img"}
+                              />
+                            )}
                           </div>
                           <div className="lead-text-col">
                             <div className="meta-line">
@@ -389,40 +265,68 @@ export function PortalView({
                       </article>
 
                       {featureStories.length > 0 && (
-                        <div className="broadsheet-trio" aria-label="Pilihan utama">
-                          {featureStories.map((article) => (
-                            <article key={article.id} className="trio-cell">
-                              <Link
-                                href={article.isLiveBlog ? `/live/${article.slug}` : `/berita/${article.slug}`}
-                                className="editorial-link story-link feature-item"
-                              >
-                                <div className="media-frame">
-                                  <span
-                                    className="glass-media-badge"
-                                    data-tone={article.isLiveBlog ? "live" : undefined}
+                        <div
+                          className="broadsheet-trio"
+                          data-count={featureStories.length}
+                          aria-label="Pilihan utama"
+                        >
+                          {featureStories.map((article) => {
+                            const media = resolveStoryMedia(article);
+                            return (
+                              <article key={article.id} className="trio-cell">
+                                <Link
+                                  href={article.isLiveBlog ? `/live/${article.slug}` : `/berita/${article.slug}`}
+                                  className="editorial-link story-link feature-item"
+                                >
+                                  <div
+                                    className={
+                                      media.useMonogram
+                                        ? "media-frame media-frame-monogram"
+                                        : "media-frame"
+                                    }
                                   >
-                                    {article.isLiveBlog ? "LIVE" : article.category}
-                                  </span>
-                                  <NewsImage
-                                    src={article.coverImage}
-                                    alt={article.coverCaption || article.title}
-                                    sizes="(max-width: 768px) 100vw, 24vw"
-                                  />
-                                </div>
-                                <div className="meta-line">
-                                  <span>{article.location}</span>
-                                  <span className="meta-dot" aria-hidden="true">·</span>
-                                  <span className="tabular">{formatTimeWib(article.publishedAt)} WIB</span>
-                                </div>
-                                <h2 className="headline-card">{article.title}</h2>
-                                <p className="card-summary card-summary-clamp">{article.summary}</p>
-                              </Link>
-                            </article>
-                          ))}
+                                    <span
+                                      className="glass-media-badge"
+                                      data-tone={article.isLiveBlog ? "live" : undefined}
+                                    >
+                                      {article.isLiveBlog ? "LIVE" : article.category}
+                                    </span>
+                                    {media.useMonogram && article.expert ? (
+                                      <span className="kolom-avatar kolom-avatar-feed" aria-hidden="true">
+                                        <span>{getInitials(article.expert.name)}</span>
+                                      </span>
+                                    ) : (
+                                      <NewsImage
+                                        src={media.src}
+                                        alt={article.coverCaption || article.title}
+                                        sizes="(max-width: 768px) 100vw, 24vw"
+                                        className={media.isPortrait ? "media-img media-img-portrait" : "media-img"}
+                                      />
+                                    )}
+                                  </div>
+                                  <div className="meta-line">
+                                    <span>{article.location}</span>
+                                    <span className="meta-dot" aria-hidden="true">·</span>
+                                    <span className="tabular">{formatTimeWib(article.publishedAt)} WIB</span>
+                                  </div>
+                                  <h2 className="headline-card">{article.title}</h2>
+                                  <p className="card-summary card-summary-clamp">{article.summary}</p>
+                                  {(article.expert?.name || showArticleAuthor) && (
+                                    <div className="meta-line trio-byline">
+                                      <strong style={{ color: "var(--text-primary)", fontWeight: 600 }}>
+                                        {article.expert?.name ?? article.author?.name ?? "Redaksi BRH"}
+                                      </strong>
+                                    </div>
+                                  )}
+                                </Link>
+                              </article>
+                            );
+                          })}
                         </div>
                       )}
                     </div>
 
+                    {hasBroadsheetRail && (
                     <aside className="broadsheet-rail" aria-label="Berita terkini dan terpopuler">
                       {latestWire.length > 0 && (
                         <div className="rail-section">
@@ -532,6 +436,7 @@ export function PortalView({
                         </div>
                       )}
                     </aside>
+                    )}
                   </div>
                 </section>
               );
@@ -570,9 +475,17 @@ export function PortalView({
             }
 
             if (sec.type === "SPOTLIGHT_DEEP_OPINION" && (zone.deepDive || zone.opinion)) {
+              const isSingleSpotlight = !(zone.deepDive && zone.opinion);
+              const opinionMedia = zone.opinion ? resolveStoryMedia(zone.opinion) : null;
+              const renderSoloOpinionFeature = Boolean(
+                !zone.deepDive && zone.opinion && opinionMedia?.src,
+              );
               return (
                 <section key={sec.id} className="zone-spotlight" aria-label={sec.title}>
-                  <div className="page-wrap spotlight-grid">
+                  <div
+                    className="page-wrap spotlight-grid"
+                    data-single={isSingleSpotlight ? "true" : undefined}
+                  >
                     {zone.deepDive && (
                       <article className="spotlight-deep">
                         <Link href={`/berita/${zone.deepDive.slug}`} className="editorial-link story-link spotlight-feature">
@@ -604,37 +517,89 @@ export function PortalView({
                       </article>
                     )}
 
-                    {zone.opinion && (
-                      <aside className="spotlight-opinion" aria-label="Kolom opini">
-                        <Link href={`/berita/${zone.opinion.slug}`} className="editorial-link opinion-plaque">
-                          <span className="section-heading">
-                            {zone.opinion.expert ? "Kolom Pakar" : "Kolom Opini"}
-                          </span>
-                          <h2 className="headline-opinion">{zone.opinion.title}</h2>
-                          <p className="card-summary">{zone.opinion.summary}</p>
-                          {(zone.opinion.expert || showArticleAuthor) && (
-                            <div className="opinion-author">
-                              {zone.opinion.expert && (
-                                <span className="kolom-avatar kolom-avatar-xs" aria-hidden="true">
-                                  {zone.opinion.expert.avatarUrl ? (
-                                    // eslint-disable-next-line @next/next/no-img-element
-                                    <img src={zone.opinion.expert.avatarUrl} alt={zone.opinion.expert.name} />
-                                  ) : (
-                                    <span>{getInitials(zone.opinion.expert.name)}</span>
-                                  )}
-                                </span>
-                              )}
-                              <strong style={{ color: "var(--text-primary)", fontWeight: 600 }}>
-                                {zone.opinion.expert?.name ?? zone.opinion.author?.name ?? "Redaksi"}
-                              </strong>
-                              <span className="meta-dot">·</span>
-                              <span>
-                                {zone.opinion.expert?.title || zone.opinion.author?.jobTitle || "Kolumnis"}
+                    {zone.opinion && renderSoloOpinionFeature && opinionMedia ? (
+                      <article className="spotlight-deep">
+                        <Link href={`/berita/${zone.opinion.slug}`} className="editorial-link story-link spotlight-feature">
+                          <div className="media-frame media-frame-wide">
+                            <span className="glass-media-badge">
+                              {zone.opinion.expert ? "Kolom Pakar" : "Kolom Opini"}
+                            </span>
+                            <NewsImage
+                              src={opinionMedia.src}
+                              alt={zone.opinion.coverCaption || zone.opinion.title}
+                              sizes="(max-width: 1024px) 100vw, 44vw"
+                              className={opinionMedia.isPortrait ? "media-img media-img-portrait" : "media-img"}
+                            />
+                          </div>
+                          <div className="lead-text-col">
+                            <div className="meta-line">
+                              <span className="desk-tag">
+                                {zone.opinion.expert ? "Kolom Pakar" : zone.opinion.category}
                               </span>
+                              <span className="meta-dot">·</span>
+                              <span>{zone.opinion.location}</span>
+                              <span className="meta-dot">·</span>
+                              <span className="tabular">{formatTimeWib(zone.opinion.publishedAt)} WIB</span>
                             </div>
-                          )}
+                            <h2 className="headline-spotlight">{zone.opinion.title}</h2>
+                            <p className="card-summary">{zone.opinion.summary}</p>
+                            {(zone.opinion.expert || showArticleAuthor) && (
+                              <div className="opinion-author">
+                                {zone.opinion.expert && (
+                                  <span className="kolom-avatar kolom-avatar-xs" aria-hidden="true">
+                                    {zone.opinion.expert.avatarUrl ? (
+                                      // eslint-disable-next-line @next/next/no-img-element
+                                      <img src={zone.opinion.expert.avatarUrl} alt={zone.opinion.expert.name} />
+                                    ) : (
+                                      <span>{getInitials(zone.opinion.expert.name)}</span>
+                                    )}
+                                  </span>
+                                )}
+                                <strong style={{ color: "var(--text-primary)", fontWeight: 600 }}>
+                                  {zone.opinion.expert?.name ?? zone.opinion.author?.name ?? "Redaksi"}
+                                </strong>
+                                <span className="meta-dot">·</span>
+                                <span>
+                                  {zone.opinion.expert?.title || zone.opinion.author?.jobTitle || "Kolumnis"}
+                                </span>
+                              </div>
+                            )}
+                          </div>
                         </Link>
-                      </aside>
+                      </article>
+                    ) : (
+                      zone.opinion && (
+                        <aside className="spotlight-opinion" aria-label="Kolom opini">
+                          <Link href={`/berita/${zone.opinion.slug}`} className="editorial-link opinion-plaque">
+                            <span className="section-heading">
+                              {zone.opinion.expert ? "Kolom Pakar" : "Kolom Opini"}
+                            </span>
+                            <h2 className="headline-opinion">{zone.opinion.title}</h2>
+                            <p className="card-summary">{zone.opinion.summary}</p>
+                            {(zone.opinion.expert || showArticleAuthor) && (
+                              <div className="opinion-author">
+                                {zone.opinion.expert && (
+                                  <span className="kolom-avatar kolom-avatar-xs" aria-hidden="true">
+                                    {zone.opinion.expert.avatarUrl ? (
+                                      // eslint-disable-next-line @next/next/no-img-element
+                                      <img src={zone.opinion.expert.avatarUrl} alt={zone.opinion.expert.name} />
+                                    ) : (
+                                      <span>{getInitials(zone.opinion.expert.name)}</span>
+                                    )}
+                                  </span>
+                                )}
+                                <strong style={{ color: "var(--text-primary)", fontWeight: 600 }}>
+                                  {zone.opinion.expert?.name ?? zone.opinion.author?.name ?? "Redaksi"}
+                                </strong>
+                                <span className="meta-dot">·</span>
+                                <span>
+                                  {zone.opinion.expert?.title || zone.opinion.author?.jobTitle || "Kolumnis"}
+                                </span>
+                              </div>
+                            )}
+                          </Link>
+                        </aside>
+                      )
                     )}
                   </div>
                 </section>
@@ -659,7 +624,10 @@ export function PortalView({
                       Lihat semua →
                     </Link>
                   </div>
-                  <div className="index-grid-2">
+                  <div
+                    className="index-grid-2"
+                    data-count={zone.items.length}
+                  >
                     {zone.items.map((article) => (
                       <article key={article.id}>
                         <Link href={`/berita/${article.slug}`} className="editorial-link story-link index-row">

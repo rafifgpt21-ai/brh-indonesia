@@ -93,6 +93,7 @@ interface ArticleComposerProps {
   experts?: ExpertColumnistItem[];
   initialExpertId?: string | null;
   availableCategories?: string[];
+  showArticleTakeaways?: boolean;
   onBack: () => void;
   onSaved: (saved: Article) => void;
   onDeleted: (articleId: string) => void;
@@ -273,6 +274,7 @@ export function ArticleComposer({
   experts = [],
   initialExpertId = null,
   availableCategories,
+  showArticleTakeaways = false,
   onBack,
   onSaved,
   onDeleted,
@@ -1674,23 +1676,25 @@ export function ArticleComposer({
             }}
           />
         </div>
-        <div className="rdx-field">
-          <label htmlFor={`${idPrefix}-takeaways`} className="rdx-label">
-            Intisari 30 Detik (1 poin per baris, opsional)
-          </label>
-          <textarea
-            id={`${idPrefix}-takeaways`}
-            rows={3}
-            className="rdx-textarea"
-            disabled={!editable}
-            value={keyTakeawaysText}
-            onChange={(e) => {
-              setKeyTakeawaysText(e.target.value);
-              markDirty();
-            }}
-            placeholder="Poin kunci 1&#10;Poin kunci 2&#10;Poin kunci 3"
-          />
-        </div>
+        {showArticleTakeaways && (
+          <div className="rdx-field">
+            <label htmlFor={`${idPrefix}-takeaways`} className="rdx-label">
+              Intisari 30 Detik (1 poin per baris, opsional)
+            </label>
+            <textarea
+              id={`${idPrefix}-takeaways`}
+              rows={3}
+              className="rdx-textarea"
+              disabled={!editable}
+              value={keyTakeawaysText}
+              onChange={(e) => {
+                setKeyTakeawaysText(e.target.value);
+                markDirty();
+              }}
+              placeholder="Poin kunci 1&#10;Poin kunci 2&#10;Poin kunci 3"
+            />
+          </div>
+        )}
 
         <label className="rdx-switch-row">
           <span className="rdx-switch-label">Konten Sponsor / Advertorial</span>

@@ -85,6 +85,7 @@ interface NewsroomStudioProps {
   initialContacts: ContactOption[];
   initialCategories: CategoryItem[];
   initialExperts: ExpertColumnistItem[];
+  initialShowArticleTakeaways?: boolean;
   initialRoute: StudioRoute;
   initialWasLegacyAlias?: boolean;
   initialFallbackNotice?: string;
@@ -133,6 +134,7 @@ function StudioInner({
   initialContacts,
   initialCategories,
   initialExperts,
+  initialShowArticleTakeaways = false,
   initialRoute,
   initialWasLegacyAlias = false,
   initialFallbackNotice,
@@ -147,6 +149,9 @@ function StudioInner({
   const [contacts, setContacts] = useState<ContactOption[]>(initialContacts);
   const [categories, setCategories] = useState<CategoryItem[]>(initialCategories);
   const [experts, setExperts] = useState<ExpertColumnistItem[]>(initialExperts);
+  const [showArticleTakeaways, setShowArticleTakeaways] = useState<boolean>(
+    initialShowArticleTakeaways,
+  );
 
   const [route, setRoute] = useState<StudioRoute>(initialRoute);
   const [composerOpen, setComposerOpen] = useState<boolean>(Boolean(initialRoute.edit));
@@ -824,6 +829,7 @@ function StudioInner({
           experts={experts}
           initialExpertId={composerInitialExpertId}
           availableCategories={activeCategoryNames}
+          showArticleTakeaways={showArticleTakeaways}
           onBack={closeComposer}
           onSaved={handleArticleSaved}
           onDeleted={handleArticleDeleted}
@@ -1042,6 +1048,9 @@ function StudioInner({
               }}
               onLogout={handleLogout}
               onOpenPortalPages={() => navigate({ tab: "portal", view: "pages" })}
+              onFeaturesSaved={(next) =>
+                setShowArticleTakeaways(next.showArticleTakeaways === true)
+              }
             />
           )}
 

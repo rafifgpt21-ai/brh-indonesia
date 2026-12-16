@@ -80,6 +80,7 @@ export const DEFAULT_SEO_SETTINGS: SeoSettings = {
 
 export const DEFAULT_FEATURE_FLAGS: FeatureFlagsSettings = {
   showArticleAuthor: false,
+  showArticleTakeaways: false,
   readerThemeToggle: true,
   audioTts: true,
   commentsEnabled: true,
