@@ -93,9 +93,9 @@ export function PortalView({
   // Compute balanced, deduplicated article allocation across ordered enabled homepage sections
   const {
     renderedZones,
-    activeVerticalExpert,
     firstIndexZoneId,
-    dockExpertInIndexRail,
+    dockWireInIndexRail,
+    broadsheetWire,
     railExpertColumns,
     railExpertTitle,
     leadId,
@@ -192,9 +192,9 @@ export function PortalView({
               const featureStories = zone.features ?? [];
               const showLeadBreakingLabel = leadStory.isBreaking && !leadStory.isLiveBlog;
               const hasBroadsheetRail =
-                latestWire.length > 0 ||
-                railExpertColumns.length > 0 ||
                 popularArticles.length > 0 ||
+                railExpertColumns.length > 0 ||
+                broadsheetWire.length > 0 ||
                 Boolean(ads.SIDEBAR_RAIL);
               return (
                 <section key={sec.id} className="zone-broadsheet" aria-label={sec.title}>
@@ -327,26 +327,20 @@ export function PortalView({
                     </div>
 
                     {hasBroadsheetRail && (
-                    <aside className="broadsheet-rail" aria-label="Berita terkini dan terpopuler">
-                      {latestWire.length > 0 && (
+                    <aside className="broadsheet-rail" aria-label="Berita terpopuler dan Kolom Pakar">
+                      {popularArticles.length > 0 && (
                         <div className="rail-section">
                           <div className="rail-band">
-                            <h2 className="section-heading">Terkini</h2>
-                            <Link href="/indeks" className="meta-line" style={{ color: "var(--accent-text)", fontWeight: 600 }}>
-                              Indeks →
-                            </Link>
+                            <h2 className="section-heading">Terpopuler</h2>
                           </div>
-                          <ol className="wire-list">
-                            {latestWire.map((item) => (
-                              <li key={item.id} className="wire-entry">
-                                <Link
-                                  href={item.isLiveBlog ? `/live/${item.slug}` : `/berita/${item.slug}`}
-                                  className="editorial-link wire-entry-link"
-                                >
-                                  <span className="wire-timestamp tabular">{formatTimeWib(item.publishedAt)}</span>
+                          <ol className="popular-list">
+                            {popularArticles.map((article, idx) => (
+                              <li key={article.id} className="popular-row">
+                                <Link href={`/berita/${article.slug}`} className="editorial-link popular-link">
+                                  <span className="popular-num tabular">{String(idx + 1).padStart(2, "0")}</span>
                                   <div style={{ minWidth: 0 }}>
-                                    <p className="headline-wire">{item.title}</p>
-                                    <span className="meta-line">{item.category}</span>
+                                    <p className="headline-wire">{article.title}</p>
+                                    <span className="meta-line">{article.category}</span>
                                   </div>
                                 </Link>
                               </li>
@@ -409,19 +403,25 @@ export function PortalView({
                         </div>
                       )}
 
-                      {popularArticles.length > 0 && (
+                      {broadsheetWire.length > 0 && (
                         <div className="rail-section">
                           <div className="rail-band">
-                            <h2 className="section-heading">Terpopuler</h2>
+                            <h2 className="section-heading">Terkini</h2>
+                            <Link href="/indeks" className="meta-line" style={{ color: "var(--accent-text)", fontWeight: 600 }}>
+                              Indeks →
+                            </Link>
                           </div>
-                          <ol className="popular-list">
-                            {popularArticles.map((article, idx) => (
-                              <li key={article.id} className="popular-row">
-                                <Link href={`/berita/${article.slug}`} className="editorial-link popular-link">
-                                  <span className="popular-num tabular">{String(idx + 1).padStart(2, "0")}</span>
+                          <ol className="wire-list">
+                            {broadsheetWire.map((item) => (
+                              <li key={item.id} className="wire-entry">
+                                <Link
+                                  href={item.isLiveBlog ? `/live/${item.slug}` : `/berita/${item.slug}`}
+                                  className="editorial-link wire-entry-link"
+                                >
+                                  <span className="wire-timestamp tabular">{formatTimeWib(item.publishedAt)}</span>
                                   <div style={{ minWidth: 0 }}>
-                                    <p className="headline-wire">{article.title}</p>
-                                    <span className="meta-line">{article.category}</span>
+                                    <p className="headline-wire">{item.title}</p>
+                                    <span className="meta-line">{item.category}</span>
                                   </div>
                                 </Link>
                               </li>
@@ -470,7 +470,7 @@ export function PortalView({
             }
 
             if (sec.type === "EXPERT_COLUMN") {
-              // Rendered exclusively as a vertical right-side rail (docked beside Indeks Berita or in broadsheet-rail)
+              // Rendered exclusively inside broadsheet-rail directly below Terpopuler
               return null;
             }
 
@@ -607,11 +607,11 @@ export function PortalView({
             }
 
             if ((sec.type === "INDEX_FEED" || sec.type === "CATEGORY_CLUSTER") && zone.items && zone.items.length > 0) {
-              const showRightKolomRail =
+              const showRightWireRail =
                 sec.type === "INDEX_FEED" &&
                 sec.id === firstIndexZoneId &&
-                dockExpertInIndexRail &&
-                activeVerticalExpert;
+                dockWireInIndexRail &&
+                latestWire.length > 0;
 
               const indexContent = (
                 <>
@@ -669,60 +669,36 @@ export function PortalView({
                 </>
               );
 
-              if (showRightKolomRail) {
+              if (showRightWireRail) {
                 return (
                   <section key={sec.id} className="zone-index zone-index-with-rail" aria-label={sec.title}>
                     <div className="index-rail-shell">
                       <div className="index-main-col">{indexContent}</div>
                       <aside
-                        className="index-kolom-rail"
-                        aria-label={activeVerticalExpert.title}
+                        className="index-side-rail"
+                        aria-label="Berita terkini"
                       >
-                        <div className="index-kolom-sticky">
-                          <div className="kolom-rail-head">
-                            <h2 className="kolom-rail-title">
-                              <span>{activeVerticalExpert.title}</span>
-                              <span className="kolom-rail-accent" aria-hidden="true" />
-                            </h2>
+                        <div className="index-side-sticky">
+                          <div className="zone-section-head index-side-head">
+                            <h2 className="section-heading">Terkini</h2>
                             <Link
-                              href="/kolom"
-                              className="kolom-rail-more-link"
-                              aria-label="Lihat semua Kolom Pakar"
+                              href="/indeks"
+                              style={{ fontSize: 13, fontWeight: 600, color: "var(--accent-text)" }}
                             >
-                              <span>Semua</span>
-                              <span aria-hidden="true">›</span>
+                              Indeks →
                             </Link>
                           </div>
-                          <ol className="kolom-rail-list">
-                            {activeVerticalExpert.items.map((item) => (
-                              <li key={item.id} className="kolom-rail-item">
+                          <ol className="wire-list">
+                            {latestWire.map((item) => (
+                              <li key={item.id} className="wire-entry">
                                 <Link
-                                  href={`/berita/${item.slug}`}
-                                  className="editorial-link kolom-rail-link"
+                                  href={item.isLiveBlog ? `/live/${item.slug}` : `/berita/${item.slug}`}
+                                  className="editorial-link wire-entry-link"
                                 >
-                                  <span className="kolom-avatar kolom-avatar-rail" aria-hidden="true">
-                                    {item.expert?.avatarUrl ? (
-                                      // eslint-disable-next-line @next/next/no-img-element
-                                      <img
-                                        src={item.expert.avatarUrl}
-                                        alt={item.expert.name}
-                                        loading="lazy"
-                                      />
-                                    ) : (
-                                      <span>{getInitials(item.expert?.name ?? "PK")}</span>
-                                    )}
-                                  </span>
-                                  <div className="kolom-rail-copy">
-                                    <div className="kolom-expert-name">
-                                      {item.expert?.name ?? (showArticleAuthor ? item.author?.name : null) ?? "Pakar"}
-                                    </div>
-                                    <p className="kolom-rail-headline">{item.title}</p>
-                                    <time
-                                      dateTime={item.publishedAt ?? item.updatedAt}
-                                      className="kolom-article-date tabular"
-                                    >
-                                      {formatLongDateTimeWib(item.publishedAt ?? item.updatedAt)}
-                                    </time>
+                                  <span className="wire-timestamp tabular">{formatTimeWib(item.publishedAt)}</span>
+                                  <div style={{ minWidth: 0 }}>
+                                    <p className="headline-wire">{item.title}</p>
+                                    <span className="meta-line">{item.category}</span>
                                   </div>
                                 </Link>
                               </li>

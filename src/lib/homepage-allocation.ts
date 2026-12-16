@@ -13,7 +13,8 @@ export interface HomepageAllocationResult {
   renderedZones: AllocatedHomepageZone[];
   activeVerticalExpert: { title: string; items: Article[] } | null;
   firstIndexZoneId: string | null;
-  dockExpertInIndexRail: boolean;
+  dockWireInIndexRail: boolean;
+  broadsheetWire: Article[];
   railExpertColumns: Article[];
   railExpertTitle: string;
   leadId: string | undefined;
@@ -227,8 +228,15 @@ export function allocateHomepageContent(params: {
     zoneById.set(sec.id, { sec, items });
   }
 
-  // 3. If EXPERT_COLUMN was deferred (small or expert-heavy catalog), allocate it now
-  //    avoiding side-by-side duplicates with the primary Indeks Berita feed and matching its visual height.
+  // 3. Resolve Hero and primary Indeks Berita zones before final rail allocations.
+  const firstHeroZonePre = activeSections
+    .map((s) => zoneById.get(s.id))
+    .find((z): z is AllocatedHomepageZone => Boolean(z && z.sec.type === "BROADSHEET_HERO"));
+  const leadId = firstHeroZonePre?.lead?.id;
+  const heroIds = new Set<string>();
+  if (firstHeroZonePre?.lead) heroIds.add(firstHeroZonePre.lead.id);
+  for (const f of firstHeroZonePre?.features ?? []) heroIds.add(f.id);
+
   const firstIndexZonePre = activeSections
     .map((s) => zoneById.get(s.id))
     .find((z): z is AllocatedHomepageZone =>
@@ -236,20 +244,18 @@ export function allocateHomepageContent(params: {
     );
   const firstIndexItemIds = new Set((firstIndexZonePre?.items ?? []).map((a) => a.id));
 
+  // If EXPERT_COLUMN was deferred (small or expert-heavy catalog), allocate it now
+  // preferring items not already shown beside it in Hero, with fallback so it never collapses.
   if (!reserveExpertBeforeIndex) {
     for (const sec of activeSections) {
       if (sec.type !== "EXPERT_COLUMN") continue;
       const baseLimit = Math.max(1, sec.limit || 5);
-      const balancedLimit =
-        firstIndexZonePre?.items && firstIndexZonePre.items.length > 0
-          ? Math.min(baseLimit, Math.max(2, firstIndexZonePre.items.length))
-          : Math.min(baseLimit, 4);
 
       zoneById.set(
         sec.id,
         allocateExpertSection(sec, {
-          excludeIds: firstIndexItemIds.size > 0 ? firstIndexItemIds : usedIds,
-          maxItems: balancedLimit,
+          excludeIds: heroIds,
+          maxItems: Math.min(baseLimit, 5),
           markUsed: false,
         }),
       );
@@ -268,8 +274,7 @@ export function allocateHomepageContent(params: {
 
   const firstIndexZoneId = firstIndexZonePre?.sec.id ?? null;
 
-  // Kolom Pakar always renders vertically on the right side:
-  // docked beside Indeks Berita when present, otherwise inside broadsheet-rail.
+  // Kolom Pakar renders prominently in broadsheet-rail directly below Terpopuler.
   let activeVerticalExpert: { title: string; items: Article[] } | null = null;
   if (dedicatedExpertZone && dedicatedExpertZone.items) {
     activeVerticalExpert = {
@@ -277,11 +282,8 @@ export function allocateHomepageContent(params: {
       items: dedicatedExpertZone.items,
     };
   } else if (!hasExpertSectionInLayout && expertColumns.length > 0) {
-    const fallbackLimit =
-      firstIndexZonePre?.items && !reserveExpertBeforeIndex
-        ? Math.min(5, Math.max(2, firstIndexZonePre.items.length))
-        : 5;
-    const preferred = expertColumns.filter((a) => !firstIndexItemIds.has(a.id));
+    const fallbackLimit = 5;
+    const preferred = expertColumns.filter((a) => !heroIds.has(a.id));
     const items = (preferred.length >= fallbackLimit ? preferred : [...preferred, ...expertColumns])
       .filter((a, idx, arr) => arr.findIndex((x) => x.id === a.id) === idx)
       .slice(0, fallbackLimit);
@@ -290,72 +292,65 @@ export function allocateHomepageContent(params: {
     }
   }
 
-  const firstHeroZone = renderedZones.find((z) => z.sec.type === "BROADSHEET_HERO");
-  const leadId = firstHeroZone?.lead?.id;
-  const heroIds = new Set<string>();
-  if (firstHeroZone?.lead) heroIds.add(firstHeroZone.lead.id);
-  for (const f of firstHeroZone?.features ?? []) heroIds.add(f.id);
-
-  const dockExpertInIndexRail = Boolean(activeVerticalExpert && firstIndexZoneId);
-
-  // Only fall back to broadsheet-rail when Indeks Berita is absent AND there are expert items
-  // not already filling the hero, so broadsheet-rail never becomes taller than the hero with duplicates.
-  const railExpertColumns =
-    !dockExpertInIndexRail && activeVerticalExpert
-      ? activeVerticalExpert.items.filter((a) => !heroIds.has(a.id))
-      : [];
+  const railExpertColumns = activeVerticalExpert?.items ?? [];
   const railExpertTitle = activeVerticalExpert?.title || "Kolom Pakar";
   const railExpertIds = new Set(railExpertColumns.map((a) => a.id));
-  const allShownExpertIds = new Set(
-    (dockExpertInIndexRail ? activeVerticalExpert?.items ?? [] : railExpertColumns).map(
-      (a) => a.id,
-    ),
-  );
 
-  // Terkini (latest wire): avoid Hero + same-rail Expert Columns; also avoid docked Expert Columns
-  // when enough other articles exist to fill all 5 slots.
-  const wireTarget = 5;
-  const wireStrict = publishedArticles.filter(
-    (a) => !heroIds.has(a.id) && !railExpertIds.has(a.id) && !allShownExpertIds.has(a.id),
-  );
-  const latestWire =
-    wireStrict.length >= wireTarget
-      ? wireStrict.slice(0, wireTarget)
-      : publishedArticles
-          .filter((a) => !heroIds.has(a.id) && !railExpertIds.has(a.id))
-          .slice(0, wireTarget);
-  const wireIds = new Set(latestWire.map((a) => a.id));
-
-  // Terpopuler: prefer non-duplicated articles, then top up to 5 from highest-view stories (excluding Lead).
+  // Terpopuler (top of broadsheet-rail): prefer stories not already in Hero or Kolom Pakar
+  // directly below it, then top up to 5 from highest-view stories (avoiding Lead).
   const byPopularity = [...publishedArticles].sort((a, b) => b.views - a.views);
-  const popularStrict = byPopularity.filter(
-    (a) =>
-      !heroIds.has(a.id) &&
-      !wireIds.has(a.id) &&
-      !railExpertIds.has(a.id) &&
-      !allShownExpertIds.has(a.id),
-  );
-
   const popularArticles: Article[] = [];
   const seenPopular = new Set<string>();
-  for (const a of popularStrict) {
-    if (popularArticles.length >= 5) break;
-    popularArticles.push(a);
-    seenPopular.add(a.id);
-  }
-  for (const a of byPopularity) {
-    if (popularArticles.length >= 5) break;
-    if (a.id !== leadId && !seenPopular.has(a.id)) {
-      popularArticles.push(a);
-      seenPopular.add(a.id);
+  const pushPopular = (list: Article[]) => {
+    for (const a of list) {
+      if (popularArticles.length >= 5) break;
+      if (!seenPopular.has(a.id)) {
+        popularArticles.push(a);
+        seenPopular.add(a.id);
+      }
     }
+  };
+
+  pushPopular(byPopularity.filter((a) => !heroIds.has(a.id) && !railExpertIds.has(a.id)));
+  pushPopular(byPopularity.filter((a) => a.id !== leadId && !railExpertIds.has(a.id)));
+  pushPopular(byPopularity.filter((a) => a.id !== leadId));
+  pushPopular(byPopularity);
+
+  // Terkini (latest chronological wire): docked in the lower right rail beside Indeks Berita
+  // (or falls back to broadsheet-rail if Indeks Berita is absent), preserving newest-first order.
+  const wireTarget = 5;
+  const wirePickedIds = new Set<string>();
+  const pickWire = (predicate: (a: Article) => boolean) => {
+    for (const a of publishedArticles) {
+      if (wirePickedIds.size >= wireTarget) break;
+      if (!wirePickedIds.has(a.id) && predicate(a)) {
+        wirePickedIds.add(a.id);
+      }
+    }
+  };
+
+  if (firstIndexZoneId) {
+    pickWire((a) => !firstIndexItemIds.has(a.id) && !heroIds.has(a.id) && !railExpertIds.has(a.id));
+    pickWire((a) => !firstIndexItemIds.has(a.id) && !heroIds.has(a.id));
+    pickWire((a) => !firstIndexItemIds.has(a.id));
+    pickWire(() => true);
+  } else {
+    pickWire((a) => !heroIds.has(a.id) && !railExpertIds.has(a.id) && !seenPopular.has(a.id));
+    pickWire((a) => !heroIds.has(a.id) && !railExpertIds.has(a.id));
+    pickWire((a) => !heroIds.has(a.id));
+    pickWire(() => true);
   }
+
+  const latestWire = publishedArticles.filter((a) => wirePickedIds.has(a.id));
+  const dockWireInIndexRail = Boolean(latestWire.length > 0 && firstIndexZoneId);
+  const broadsheetWire = dockWireInIndexRail ? [] : latestWire;
 
   return {
     renderedZones,
     activeVerticalExpert,
     firstIndexZoneId,
-    dockExpertInIndexRail,
+    dockWireInIndexRail,
+    broadsheetWire,
     railExpertColumns,
     railExpertTitle,
     leadId,

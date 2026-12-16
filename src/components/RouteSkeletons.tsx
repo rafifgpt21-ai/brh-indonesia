@@ -144,8 +144,7 @@ export function HomeContentSkeleton() {
           <aside className="broadsheet-rail">
             <div className="rail-section">
               <div className="rail-band">
-                <div className="portal-skel" style={{ width: 78, height: 14, borderRadius: 6 }} />
-                <div className="portal-skel" style={{ width: 58, height: 14, borderRadius: 6 }} />
+                <div className="portal-skel" style={{ width: 92, height: 14, borderRadius: 6 }} />
               </div>
               <div style={{ display: "grid", gap: 14 }}>
                 {[0, 1, 2, 3, 4].map((i) => (
@@ -153,16 +152,51 @@ export function HomeContentSkeleton() {
                     key={i}
                     style={{
                       display: "grid",
-                      gridTemplateColumns: "42px 1fr",
+                      gridTemplateColumns: "28px 1fr",
                       gap: 10,
                       paddingBottom: 12,
                       borderBottom: i < 4 ? "1px solid var(--seam)" : undefined,
                     }}
                   >
-                    <div className="portal-skel" style={{ width: 38, height: 14, borderRadius: 6 }} />
+                    <div className="portal-skel" style={{ width: 22, height: 20, borderRadius: 6 }} />
                     <div style={{ display: "grid", gap: 6 }}>
                       <div className="portal-skel" style={{ width: "94%", height: 16, borderRadius: 6 }} />
-                      <div className="portal-skel" style={{ width: "62%", height: 14, borderRadius: 6 }} />
+                      <div className="portal-skel" style={{ width: "54%", height: 13, borderRadius: 6 }} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="rail-section kolom-rail-section">
+              <div className="kolom-rail-head">
+                <div style={{ display: "grid", gap: 7 }}>
+                  <div className="portal-skel" style={{ width: 128, height: 22, borderRadius: 8 }} />
+                  <div className="portal-skel" style={{ width: 46, height: 4, borderRadius: 999 }} />
+                </div>
+                <div className="portal-skel" style={{ width: 58, height: 16, borderRadius: 6 }} />
+              </div>
+              <div style={{ display: "grid", gap: 0 }}>
+                {[0, 1, 2, 3].map((i) => (
+                  <div
+                    key={i}
+                    style={{
+                      display: "flex",
+                      alignItems: "flex-start",
+                      gap: 16,
+                      paddingBlock: i === 0 ? "4px 16px" : "16px",
+                      borderTop: i > 0 ? "1px solid var(--seam)" : undefined,
+                    }}
+                  >
+                    <div
+                      className="portal-skel"
+                      style={{ width: 76, height: 76, borderRadius: "50%", flexShrink: 0 }}
+                    />
+                    <div style={{ display: "grid", gap: 8, flex: 1, minWidth: 0 }}>
+                      <div className="portal-skel" style={{ width: "78%", height: 15, borderRadius: 6 }} />
+                      <div className="portal-skel" style={{ width: "96%", height: 20, borderRadius: 7 }} />
+                      <div className="portal-skel" style={{ width: "72%", height: 20, borderRadius: 7 }} />
+                      <div className="portal-skel" style={{ width: "60%", height: 13, borderRadius: 6 }} />
                     </div>
                   </div>
                 ))}

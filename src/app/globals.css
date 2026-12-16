@@ -105,6 +105,7 @@
   --gutter: clamp(14px, 2vw, 28px);
   --container-max: 100%;
   --portal-header-h: 68px;
+  --portal-rail-w: clamp(348px, 28vw, 448px);
   --transition-surface: 140ms ease-out;
   --spring: 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -1182,7 +1183,7 @@ button:disabled {
 .broadsheet-shell {
   width: 100%;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(300px, 24vw, 376px);
+  grid-template-columns: minmax(0, 1fr) var(--portal-rail-w);
   align-items: stretch;
 }
 
@@ -4336,6 +4337,10 @@ button:disabled {
 }
 
 @media (max-width: 1180px) {
+  :root {
+    --portal-rail-w: 320px;
+  }
+
   .lead-header-stack,
   .spotlight-feature,
   .spotlight-grid[data-single="true"] .spotlight-feature {
@@ -4344,7 +4349,7 @@ button:disabled {
   }
 
   .broadsheet-shell {
-    grid-template-columns: minmax(0, 1fr) 300px;
+    grid-template-columns: minmax(0, 1fr) var(--portal-rail-w);
   }
 
   .composer-workspace {
@@ -5813,12 +5818,16 @@ html[data-reader-theme="sepia"]:not(:has(.rdx-root)) {
    KOLOM PAKAR — RM.id-Inspired Circular Portrait Rail, Feed & Floated Reading
    Harmonized with BRH Matte Tactile UI × Open Editorial Canvas (Light/Dark/Sepia)
    ========================================================================== */
+.kolom-rail-section {
+  padding: 24px var(--gutter) 26px 24px;
+}
+
 .kolom-rail-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 14px;
+  gap: 12px;
+  margin-bottom: 20px;
 }
 
 .kolom-rail-title,
@@ -5827,12 +5836,12 @@ html[data-reader-theme="sepia"]:not(:has(.rdx-root)) {
   display: inline-flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 6px;
+  gap: 7px;
   font-family: var(--font-ui), system-ui, sans-serif;
-  font-size: 16px;
-  line-height: 20px;
+  font-size: clamp(20px, 1.5vw, 23px);
+  line-height: 1.2;
   font-weight: 700;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.024em;
   color: var(--text-primary);
 }
 
@@ -5846,8 +5855,8 @@ html[data-reader-theme="sepia"]:not(:has(.rdx-root)) {
 .kolom-rail-accent {
   position: relative;
   display: inline-block;
-  width: 34px;
-  height: 3px;
+  width: 46px;
+  height: 3.5px;
   border-radius: 999px;
   background: var(--accent-primary);
 }
@@ -5855,10 +5864,10 @@ html[data-reader-theme="sepia"]:not(:has(.rdx-root)) {
 .kolom-rail-accent::after {
   content: "";
   position: absolute;
-  right: -7px;
+  right: -8px;
   top: 0;
-  width: 3px;
-  height: 3px;
+  width: 3.5px;
+  height: 3.5px;
   border-radius: 50%;
   background: var(--accent-primary);
 }
@@ -5898,12 +5907,16 @@ html[data-reader-theme="sepia"]:not(:has(.rdx-root)) {
 .kolom-rail-link {
   display: flex;
   align-items: flex-start;
-  gap: 13px;
-  padding: 13px 0;
+  gap: 16px;
+  padding: 17px 0;
 }
 
 .kolom-rail-item:first-child .kolom-rail-link {
-  padding-top: 2px;
+  padding-top: 4px;
+}
+
+.kolom-rail-item:last-child .kolom-rail-link {
+  padding-bottom: 2px;
 }
 
 .kolom-avatar {
@@ -5934,9 +5947,9 @@ html[data-reader-theme="sepia"]:not(:has(.rdx-root)) {
 }
 
 .kolom-avatar-rail {
-  width: 58px;
-  height: 58px;
-  font-size: 16px;
+  width: clamp(72px, 5.4vw, 84px);
+  height: clamp(72px, 5.4vw, 84px);
+  font-size: 22px;
 }
 
 .kolom-avatar-band {
@@ -5981,7 +5994,7 @@ html[data-reader-theme="sepia"]:not(:has(.rdx-root)) {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 5px;
 }
 
 .kolom-expert-name {
@@ -5989,6 +6002,12 @@ html[data-reader-theme="sepia"]:not(:has(.rdx-root)) {
   line-height: 18px;
   font-weight: 700;
   color: var(--text-primary);
+}
+
+.kolom-rail-section .kolom-expert-name {
+  font-size: 14.5px;
+  line-height: 20px;
+  letter-spacing: -0.01em;
 }
 
 a.kolom-expert-name:hover {
@@ -6011,7 +6030,13 @@ a.kolom-expert-name:hover {
   color: var(--text-muted);
 }
 
-/* Vertical Right-Side Kolom Pakar Rail paired with Indeks Berita */
+.kolom-rail-section .kolom-article-date {
+  font-size: 12.5px;
+  line-height: 17px;
+  margin-top: 2px;
+}
+
+/* Vertical Right-Side Wire Rail (Terkini) paired with Indeks Berita */
 .zone-index-with-rail {
   padding-block: 0;
 }
@@ -6019,7 +6044,7 @@ a.kolom-expert-name:hover {
 .index-rail-shell {
   width: 100%;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(300px, 24vw, 376px);
+  grid-template-columns: minmax(0, 1fr) var(--portal-rail-w);
   align-items: stretch;
 }
 
@@ -6041,23 +6066,31 @@ a.kolom-expert-name:hover {
   width: 136px;
 }
 
-.index-kolom-rail {
+.index-side-rail {
   min-width: 0;
   border-left: 1px solid var(--seam);
-  padding: clamp(26px, 3vw, 44px) var(--gutter) clamp(26px, 3vw, 44px) 24px;
+  padding: clamp(28px, 3.4vw, 46px) var(--gutter) clamp(28px, 3.4vw, 46px) 24px;
 }
 
-.index-kolom-sticky {
+.index-side-sticky {
   position: sticky;
   top: calc(var(--portal-header-h) + 20px);
+}
+
+.index-side-head {
+  margin-bottom: 10px;
+}
+
+.index-side-rail .wire-entry:first-child .wire-entry-link {
+  padding-top: 6px;
 }
 
 .kolom-rail-more-link {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 13px;
-  line-height: 20px;
+  font-size: 14px;
+  line-height: 22px;
   font-weight: 600;
   color: var(--accent-text);
   white-space: nowrap;
@@ -6071,9 +6104,9 @@ a.kolom-expert-name:hover {
 .kolom-rail-headline {
   margin: 0;
   font-family: var(--font-editorial), Georgia, serif;
-  font-size: 15.5px;
-  line-height: 1.34;
-  letter-spacing: -0.01em;
+  font-size: clamp(18px, 1.32vw, 20px);
+  line-height: 1.28;
+  letter-spacing: -0.015em;
   font-weight: 500;
   color: var(--text-primary);
 }
@@ -6089,7 +6122,37 @@ a.kolom-expert-name:hover {
   }
 }
 
-@media (max-width: 1024px) {
+@media (max-width: 1180px) {
+  .kolom-avatar-rail {
+    width: 70px;
+    height: 70px;
+    font-size: 20px;
+  }
+
+  .kolom-rail-headline {
+    font-size: 17.5px;
+  }
+}
+
+@media (max-width: 1023px) {
+  .kolom-rail-section {
+    padding: 24px var(--gutter);
+  }
+
+  .kolom-rail-title {
+    font-size: 21px;
+  }
+
+  .kolom-avatar-rail {
+    width: 76px;
+    height: 76px;
+    font-size: 21px;
+  }
+
+  .kolom-rail-headline {
+    font-size: 19px;
+  }
+
   .index-rail-shell {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -6098,13 +6161,13 @@ a.kolom-expert-name:hover {
     padding: 26px var(--gutter);
   }
 
-  .index-kolom-rail {
+  .index-side-rail {
     border-left: 0;
     border-top: 1px solid var(--seam);
     padding: 26px var(--gutter);
   }
 
-  .index-kolom-sticky {
+  .index-side-sticky {
     position: static;
   }
 }
@@ -6119,10 +6182,25 @@ a.kolom-expert-name:hover {
     width: 108px;
   }
 
+  .kolom-rail-link {
+    gap: 14px;
+    padding: 15px 0;
+  }
+
   .kolom-avatar-rail {
-    width: 52px;
-    height: 52px;
-    font-size: 15px;
+    width: 66px;
+    height: 66px;
+    font-size: 18px;
+  }
+
+  .kolom-rail-section .kolom-expert-name {
+    font-size: 14px;
+    line-height: 19px;
+  }
+
+  .kolom-rail-headline {
+    font-size: 17.5px;
+    line-height: 1.3;
   }
 }
 
