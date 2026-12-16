@@ -11,7 +11,7 @@
     "dev": "next dev",
     "prebuild": "npm run db:generate",
     "build": "next build",
-    "start": "next start",
+    "start": "npm run build && next start",
     "lint": "eslint",
     "db:generate": "prisma generate",
     "db:bootstrap": "node scripts/bootstrap-turso.mjs",
