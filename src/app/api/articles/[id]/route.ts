@@ -476,7 +476,14 @@ export async function PATCH(
     [
       "/",
       `/berita/${updated.slug}`,
+      `/live/${updated.slug}`,
+      "/indeks",
       "/kolom",
+      "/tersimpan",
+      "/untuk-anda",
+      "/sitemap.xml",
+      "/rss.xml",
+      "/news-sitemap.xml",
       ...(target.expert?.slug ? [`/kolom/${target.expert.slug}`] : []),
     ],
   );
@@ -564,7 +571,14 @@ export async function DELETE(
       [
         "/",
         `/berita/${target.slug}`,
+        `/live/${target.slug}`,
+        "/indeks",
         "/kolom",
+        "/tersimpan",
+        "/untuk-anda",
+        "/sitemap.xml",
+        "/rss.xml",
+        "/news-sitemap.xml",
         ...(target.expert?.slug ? [`/kolom/${target.expert.slug}`] : []),
       ],
     );
@@ -586,7 +600,14 @@ export async function DELETE(
   if (mediaUrls.length > 0) {
     const [remainingArticles, damAssets] = await Promise.all([
       prisma.article.findMany({
+        where: {
+          OR: [
+            { coverImage: { in: mediaUrls } },
+            ...mediaUrls.slice(0, 10).map((u) => ({ blocksJson: { contains: u } })),
+          ],
+        },
         select: { coverImage: true, blocksJson: true },
+        take: 50,
       }),
       prisma.mediaAsset.findMany({
         where: { url: { in: mediaUrls } },
@@ -617,7 +638,17 @@ export async function DELETE(
 
   invalidateCacheTags(
     [CACHE_TAGS.ARTICLES, CACHE_TAGS.EXPERTS, CACHE_TAGS.HOMEPAGE],
-    ["/", "/kolom", ...(target.expert?.slug ? [`/kolom/${target.expert.slug}`] : [])],
+    [
+      "/",
+      "/indeks",
+      "/kolom",
+      "/tersimpan",
+      "/untuk-anda",
+      "/sitemap.xml",
+      "/rss.xml",
+      "/news-sitemap.xml",
+      ...(target.expert?.slug ? [`/kolom/${target.expert.slug}`] : []),
+    ],
   );
   return NextResponse.json({ ok: true, deleted: true });
 }

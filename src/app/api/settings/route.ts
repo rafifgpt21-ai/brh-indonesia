@@ -211,7 +211,16 @@ export async function PATCH(request: Request) {
 
   invalidateCacheTags(
     [CACHE_TAGS.SETTINGS, CACHE_TAGS.ARTICLES, CACHE_TAGS.HOMEPAGE, CACHE_TAGS.ADS],
-    ["/", "/(portal)/berita/[slug]", "/(portal)/live/[slug]", "/redaksi-kami", "/robots.txt", "/og/site"],
+    [
+      "/",
+      "/(portal)/berita/[slug]",
+      "/(portal)/live/[slug]",
+      "/redaksi-kami",
+      "/robots.txt",
+      "/manifest.webmanifest",
+      "/sitemap.xml",
+      "/og/site",
+    ],
   );
   const refreshed = await getSiteSettingsServer();
   const maskedInt = await getIntegrationSettingsServer(true);

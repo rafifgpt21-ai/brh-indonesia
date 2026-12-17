@@ -2,7 +2,7 @@ import type { MetadataRoute } from "next";
 import { getSiteSettingsServer } from "@/lib/site-config";
 import { resolveSiteBaseUrl } from "@/lib/site-url";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 86400;
 
 export default async function robots(): Promise<MetadataRoute.Robots> {
   const settings = await getSiteSettingsServer();

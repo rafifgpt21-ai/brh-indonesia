@@ -3,7 +3,7 @@ import { getCategoryBySlugServer, getPaginatedArticlesServer } from "@/lib/publi
 import { getSiteSettingsServer } from "@/lib/site-config";
 import { resolveSiteBaseUrl } from "@/lib/site-url";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 1800;
 
 function escapeXml(value: string): string {
   return value
@@ -60,7 +60,9 @@ ${items}
   return new NextResponse(xml, {
     headers: {
       "Content-Type": "application/rss+xml; charset=utf-8",
-      "Cache-Control": "public, s-maxage=120, stale-while-revalidate=300",
+      "Cache-Control": "public, max-age=300, s-maxage=1800, stale-while-revalidate=86400",
+      "CDN-Cache-Control": "public, s-maxage=1800, stale-while-revalidate=86400",
+      "Vercel-CDN-Cache-Control": "public, s-maxage=1800, stale-while-revalidate=86400",
     },
   });
 }

@@ -63,7 +63,7 @@ export function LiveBlogStudioView({
       const list = await fetchStudioCached<LiveBlogEntryItem[]>(
         cacheKey,
         async () => {
-          const res = await fetch(`/api/articles/${encodeURIComponent(id)}/live`);
+          const res = await fetch(`/api/articles/${encodeURIComponent(id)}/live?scope=studio`);
           const data = (await res.json()) as { ok?: boolean; entries?: LiveBlogEntryItem[] };
           return data.ok && Array.isArray(data.entries) ? data.entries : [];
         },

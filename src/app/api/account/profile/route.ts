@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentSession } from "@/lib/auth";
+import { CACHE_TAGS, invalidateCacheTags } from "@/lib/cache-tags";
 import { deleteUploadedMediaUrls } from "@/lib/media-storage";
 import { getPrisma } from "@/lib/prisma";
 import { serializeAccount } from "@/lib/serializers";
@@ -110,6 +111,17 @@ export async function PATCH(request: Request) {
   if (oldAvatar && oldAvatar !== data.avatarUrl) {
     void deleteUploadedMediaUrls([oldAvatar]);
   }
+
+  invalidateCacheTags(
+    [CACHE_TAGS.SETTINGS],
+    [
+      "/redaksi-kami",
+      `/penulis/${updated.username}`,
+      ...(session.account.username && session.account.username !== updated.username
+        ? [`/penulis/${session.account.username}`]
+        : []),
+    ],
+  );
 
   return NextResponse.json({
     ok: true,

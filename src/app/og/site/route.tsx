@@ -1,3 +1,4 @@
+import type { NextRequest } from "next/server";
 import {
   buildOgImageResponse,
   extractDomainLabel,
@@ -19,7 +20,7 @@ const DEFAULT_SLOGAN = "Membaca Peristiwa, Memahami Dunia.";
 const DEFAULT_KICKER = "Jejaring Media, Analisis & Perspektif";
 const DEFAULT_ACCENT = "#bf091c";
 
-async function handleSiteOg(method: "GET" | "HEAD"): Promise<Response> {
+async function handleSiteOg(method: "GET" | "HEAD", versioned: boolean): Promise<Response> {
   const [settings, categories] = await Promise.all([
     getSiteSettingsServer(),
     getCategoriesServer(true),
@@ -31,7 +32,7 @@ async function handleSiteOg(method: "GET" | "HEAD"): Promise<Response> {
     if (rawBytes) {
       const optimized = await optimizePhotoForOg(rawBytes);
       if (optimized) {
-        return buildOgImageResponse(optimized.buffer, optimized.contentType, method);
+        return buildOgImageResponse(optimized.buffer, optimized.contentType, method, versioned);
       }
     }
   }
@@ -48,7 +49,7 @@ async function handleSiteOg(method: "GET" | "HEAD"): Promise<Response> {
   if (isDefaultBrand) {
     const staticJpeg = await loadStaticDefaultSiteOg();
     if (staticJpeg) {
-      return buildOgImageResponse(staticJpeg, "image/jpeg", method);
+      return buildOgImageResponse(staticJpeg, "image/jpeg", method, versioned);
     }
   }
 
@@ -73,13 +74,15 @@ async function handleSiteOg(method: "GET" | "HEAD"): Promise<Response> {
     footerTags: footerTags.length > 0 ? footerTags : undefined,
   });
 
-  return buildOgImageResponse(rendered.buffer, rendered.contentType, method);
+  return buildOgImageResponse(rendered.buffer, rendered.contentType, method, versioned);
 }
 
-export async function GET() {
-  return handleSiteOg("GET");
+export async function GET(req: NextRequest) {
+  const versioned = Boolean(req.nextUrl.searchParams.get("v"));
+  return handleSiteOg("GET", versioned);
 }
 
-export async function HEAD() {
-  return handleSiteOg("HEAD");
+export async function HEAD(req: NextRequest) {
+  const versioned = Boolean(req.nextUrl.searchParams.get("v"));
+  return handleSiteOg("HEAD", versioned);
 }

@@ -12,8 +12,8 @@ interface CacheEntry<T> {
   fetchedAt: number;
 }
 
-const DEFAULT_FRESH_TTL_MS = 45_000;
-const MAX_STALE_TTL_MS = 5 * 60_000;
+const DEFAULT_FRESH_TTL_MS = 120_000;
+const MAX_STALE_TTL_MS = 10 * 60_000;
 
 const store = new Map<string, CacheEntry<unknown>>();
 const inflight = new Map<string, Promise<unknown>>();

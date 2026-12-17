@@ -11,6 +11,7 @@ import type {
   SpecialSeriesItem,
 } from "@/lib/news-types";
 import { formatEditionDateWib, formatLongDateTimeWib, formatTimeWib, getInitials } from "@/lib/format";
+import { resolvePublicMediaUrl } from "@/lib/media-url";
 import { allocateHomepageContent } from "@/lib/homepage-allocation";
 import { NewsImage } from "./NewsImage";
 import { AdSlotBanner, NewsletterInlineBox } from "./ReaderWidgets";
@@ -549,7 +550,12 @@ export function PortalView({
                                   <span className="kolom-avatar kolom-avatar-xs" aria-hidden="true">
                                     {zone.opinion.expert.avatarUrl ? (
                                       // eslint-disable-next-line @next/next/no-img-element
-                                      <img src={zone.opinion.expert.avatarUrl} alt={zone.opinion.expert.name} />
+                                      <img
+                                        src={resolvePublicMediaUrl(zone.opinion.expert.avatarUrl)}
+                                        alt={zone.opinion.expert.name}
+                                        loading="lazy"
+                                        decoding="async"
+                                      />
                                     ) : (
                                       <span>{getInitials(zone.opinion.expert.name)}</span>
                                     )}
@@ -582,7 +588,12 @@ export function PortalView({
                                   <span className="kolom-avatar kolom-avatar-xs" aria-hidden="true">
                                     {zone.opinion.expert.avatarUrl ? (
                                       // eslint-disable-next-line @next/next/no-img-element
-                                      <img src={zone.opinion.expert.avatarUrl} alt={zone.opinion.expert.name} />
+                                      <img
+                                        src={resolvePublicMediaUrl(zone.opinion.expert.avatarUrl)}
+                                        alt={zone.opinion.expert.name}
+                                        loading="lazy"
+                                        decoding="async"
+                                      />
                                     ) : (
                                       <span>{getInitials(zone.opinion.expert.name)}</span>
                                     )}
@@ -647,7 +658,12 @@ export function PortalView({
                               <span className="kolom-avatar kolom-avatar-index" aria-hidden="true">
                                 {article.expert.avatarUrl ? (
                                   // eslint-disable-next-line @next/next/no-img-element
-                                  <img src={article.expert.avatarUrl} alt={article.expert.name} loading="lazy" />
+                                  <img
+                                    src={resolvePublicMediaUrl(article.expert.avatarUrl)}
+                                    alt={article.expert.name}
+                                    loading="lazy"
+                                    decoding="async"
+                                  />
                                 ) : (
                                   <span>{getInitials(article.expert.name)}</span>
                                 )}

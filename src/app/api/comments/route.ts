@@ -1,6 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { unstable_cache } from "next/cache";
 import { z } from "zod";
 import { getCurrentSession } from "@/lib/auth";
+import { CACHE_TAGS, invalidateCacheTags } from "@/lib/cache-tags";
 import { getPermissions } from "@/lib/permissions";
 import { getPrisma, hasDatabaseConfig } from "@/lib/prisma";
 import { getCurrentReader } from "@/lib/reader-auth";
@@ -21,6 +23,20 @@ const patchCommentSchema = z.object({
   id: z.string().min(1),
   status: z.enum(["PENDING", "APPROVED", "HIDDEN", "SPAM"]),
 });
+
+const loadApprovedCommentsCached = unstable_cache(
+  async (articleId: string) => {
+    const prisma = getPrisma();
+    const rows = await prisma.articleComment.findMany({
+      where: { articleId, status: "APPROVED" },
+      orderBy: { createdAt: "desc" },
+      take: 100,
+    });
+    return rows.map(serializeComment);
+  },
+  ["public-approved-comments"],
+  { revalidate: 300, tags: [CACHE_TAGS.COMMENTS] },
+);
 
 export async function GET(request: NextRequest) {
   if (!hasDatabaseConfig()) return NextResponse.json({ ok: true, comments: [] });
@@ -45,16 +61,14 @@ export async function GET(request: NextRequest) {
   }
 
   if (!articleId) return NextResponse.json({ ok: true, comments: [] });
-  const rows = await prisma.articleComment.findMany({
-    where: { articleId, status: "APPROVED" },
-    orderBy: { createdAt: "desc" },
-    take: 100,
-  });
+  const comments = await loadApprovedCommentsCached(articleId);
   return NextResponse.json(
-    { ok: true, comments: rows.map(serializeComment) },
+    { ok: true, comments },
     {
       headers: {
-        "Cache-Control": "public, s-maxage=30, stale-while-revalidate=60",
+        "Cache-Control": "public, max-age=60, s-maxage=300, stale-while-revalidate=3600",
+        "CDN-Cache-Control": "public, s-maxage=300, stale-while-revalidate=3600",
+        "Vercel-CDN-Cache-Control": "public, s-maxage=300, stale-while-revalidate=3600",
       },
     },
   );
@@ -81,7 +95,7 @@ export async function POST(request: Request) {
   const prisma = getPrisma();
   const article = await prisma.article.findUnique({
     where: { id: parsed.data.articleId },
-    select: { id: true, allowComments: true, status: true },
+    select: { id: true, slug: true, allowComments: true, status: true },
   });
   if (!article || article.status !== "PUBLISHED" || !article.allowComments) {
     return NextResponse.json({ ok: false, error: "Komentar ditutup untuk berita ini." }, { status: 403 });
@@ -107,6 +121,13 @@ export async function POST(request: Request) {
       parentId: parsed.data.parentId || null,
     },
   });
+
+  if (initialStatus === "APPROVED") {
+    invalidateCacheTags(
+      [CACHE_TAGS.COMMENTS, CACHE_TAGS.ARTICLES],
+      [`/berita/${article.slug}`, `/live/${article.slug}`],
+    );
+  }
 
   return NextResponse.json(
     {
@@ -138,6 +159,10 @@ export async function PATCH(request: Request) {
     data: { status: parsed.data.status },
     include: { article: { select: { title: true, slug: true } } },
   });
+  invalidateCacheTags(
+    [CACHE_TAGS.COMMENTS, CACHE_TAGS.ARTICLES],
+    updated.article?.slug ? [`/berita/${updated.article.slug}`, `/live/${updated.article.slug}`] : [],
+  );
   return NextResponse.json({ ok: true, comment: serializeComment(updated) });
 }
 
@@ -149,6 +174,13 @@ export async function DELETE(request: NextRequest) {
   const id = request.nextUrl.searchParams.get("id");
   if (!id) return NextResponse.json({ ok: false, error: "ID wajib diisi." }, { status: 400 });
   const prisma = getPrisma();
+  const existing = await prisma.articleComment
+    .findUnique({ where: { id }, include: { article: { select: { slug: true } } } })
+    .catch(() => null);
   await prisma.articleComment.delete({ where: { id } }).catch(() => {});
+  invalidateCacheTags(
+    [CACHE_TAGS.COMMENTS, CACHE_TAGS.ARTICLES],
+    existing?.article?.slug ? [`/berita/${existing.article.slug}`, `/live/${existing.article.slug}`] : [],
+  );
   return NextResponse.json({ ok: true });
 }

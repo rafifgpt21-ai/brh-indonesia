@@ -1,7 +1,7 @@
 import type { MetadataRoute } from "next";
 import { getSiteSettingsServer } from "@/lib/site-config";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 86400;
 
 export default async function manifest(): Promise<MetadataRoute.Manifest> {
   const settings = await getSiteSettingsServer();

@@ -1,6 +1,7 @@
 import { SmartLink as Link } from "./SmartLink";
 import type { Article } from "@/lib/news-types";
 import { formatShortDateWib, formatTimeWib, getInitials } from "@/lib/format";
+import { resolvePublicMediaUrl } from "@/lib/media-url";
 import { NewsImage } from "./NewsImage";
 
 export function ArticleFeedGrid({
@@ -77,7 +78,12 @@ export function ArticleFeedGrid({
                 <span className="kolom-avatar kolom-avatar-index" aria-hidden="true">
                   {article.expert.avatarUrl ? (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={article.expert.avatarUrl} alt={article.expert.name} loading="lazy" />
+                    <img
+                      src={resolvePublicMediaUrl(article.expert.avatarUrl)}
+                      alt={article.expert.name}
+                      loading="lazy"
+                      decoding="async"
+                    />
                   ) : (
                     <span>{getInitials(article.expert.name)}</span>
                   )}
@@ -99,16 +105,23 @@ export function PaginationNav({
   page,
   totalPages,
   buildHref,
+  noInstantSkeleton = false,
 }: {
   page: number;
   totalPages: number;
   buildHref: (p: number) => string;
+  noInstantSkeleton?: boolean;
 }) {
   if (totalPages <= 1) return null;
+  const noSkel = noInstantSkeleton ? "true" : undefined;
   return (
     <nav className="pagination-bar" aria-label="Navigasi halaman">
       {page > 1 && (
-        <Link href={buildHref(page - 1)} className="btn-raised btn-compact">
+        <Link
+          href={buildHref(page - 1)}
+          className="btn-raised btn-compact"
+          data-no-instant-skeleton={noSkel}
+        >
           ← Sebelumnya
         </Link>
       )}
@@ -116,7 +129,11 @@ export function PaginationNav({
         Halaman {page} dari {totalPages}
       </span>
       {page < totalPages && (
-        <Link href={buildHref(page + 1)} className="btn-raised btn-compact">
+        <Link
+          href={buildHref(page + 1)}
+          className="btn-raised btn-compact"
+          data-no-instant-skeleton={noSkel}
+        >
           Berikutnya →
         </Link>
       )}

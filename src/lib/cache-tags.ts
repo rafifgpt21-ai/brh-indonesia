@@ -14,6 +14,8 @@ export const CACHE_TAGS = {
   SETTINGS: "brhid:settings",
   ADS: "brhid:ads",
   REDIRECTS: "brhid:redirects",
+  COMMENTS: "brhid:comments",
+  POLLS: "brhid:polls",
 } as const;
 
 export function invalidateCacheTags(tags: string[], paths: string[] = []): void {
@@ -24,7 +26,8 @@ export function invalidateCacheTags(tags: string[], paths: string[] = []): void 
       // Ignore outside request context
     }
   }
-  for (const p of paths) {
+  const uniquePaths = Array.from(new Set(paths.filter(Boolean)));
+  for (const p of uniquePaths) {
     try {
       if (p.includes("[")) {
         revalidatePath(p, "page");
@@ -38,5 +41,18 @@ export function invalidateCacheTags(tags: string[], paths: string[] = []): void 
 }
 
 export function invalidateAllPortalCache(): void {
-  invalidateCacheTags(Object.values(CACHE_TAGS), ["/", "/indeks", "/kolom", "/cari", "/redaksi-kami"]);
+  invalidateCacheTags(Object.values(CACHE_TAGS), [
+    "/",
+    "/indeks",
+    "/kolom",
+    "/cari",
+    "/redaksi-kami",
+    "/tersimpan",
+    "/untuk-anda",
+    "/sitemap.xml",
+    "/rss.xml",
+    "/news-sitemap.xml",
+    "/robots.txt",
+    "/manifest.webmanifest",
+  ]);
 }

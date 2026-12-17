@@ -29,7 +29,7 @@ Setiap klik navigasi internal di seluruh aplikasi (Portal ↔ Portal, Portal ↔
 2. **Mengapa:** Default `<Link>` Next.js memicu viewport prefetch otomatis pada 40–60 tautan saat pengguna menggulir halaman, membebani server & database untuk halaman yang 95% tidak pernah diklik.
 3. **Perilaku default `<SmartLink>`:**
    - `prefetch={false}` secara default (0 request spekulatif saat scroll).
-   - `prefetchStrategy="intent"` (default): hanya memanggil `router.prefetch()` **setelah niat nyata pengguna** — hover `65 ms` (mengabaikan sapuan kursor cepat), keyboard `focus`, atau `touchstart` — dengan deduplikasi `60 detik` (maks. 80 entri) dan otomatis nonaktif pada mode hemat data (`saveData`) atau jaringan `2G`.
+   - `prefetchStrategy="intent"` (default): hanya memanggil `router.prefetch()` **setelah niat nyata pengguna** — hover desktop `150 ms` (mengabaikan sapuan kursor cepat), `pointerdown` khusus mouse, atau keyboard `focus` (**tanpa** `touchstart` agar scroll sentuhan mobile tidak memicu prefetch palsu) — dengan deduplikasi `5 menit` (maks. 100 entri), melewati `/cari` dan `/indeks`, dan otomatis nonaktif pada mode hemat data (`saveData`) atau jaringan `2G`.
    - `prefetchStrategy="none"`: wajib dipakai pada tautan menuju rute terautentikasi/dinamis berat seperti `/redaksi`, `/redaksi/masuk`, `/redaksi?edit=...` dari Portal Publik agar tidak pernah memicu query DB saat hanya tersentuh kursor.
 
 ---
@@ -67,23 +67,30 @@ Setiap kali menambahkan **rute halaman baru** di `src/app/...`:
 
 ---
 
-## 5. Kontrak Efisiensi Server, Database & Cache
+## 5. Kontrak Efisiensi Server, Database & Cache (Target Hemat Usage ≥50x)
 
-1. **Proyeksi `select` ringan untuk daftar & analitik:**
+1. **Rute Publik Wajib Full Static ISR (Tanpa `await props.searchParams` di Server Component):**
+   - Seluruh halaman publik portal (`/`, `/berita/[slug]`, `/rubrik/[slug]`, `/kolom`, `/kolom/[slug]`, `/topik/[slug]`, `/penulis/[username]`, `/liputan-khusus/[slug]`, `/indeks`, `/cari`, `/tersimpan`, `/untuk-anda`, `/redaksi-kami`, `/[slug]`, plus `/robots.txt`, `/manifest.webmanifest`, `/sitemap.xml`, `/rss.xml`, `/news-sitemap.xml`) **wajib** berjalan sebagai Static/ISR penuh dengan TTL panjang (`3600s` untuk daftar/beranda, `86400s` untuk artikel & halaman statis, `300s` untuk live blog) + **on-demand revalidation** via `invalidateCacheTags(...)` pada setiap mutasi redaksi.
+   - Pagination arsip memakai sub-rute statis `/hal/[page]` (dan legacy `?page=N` dialihkan via `redirects()` di `next.config.ts` dengan **0 Proxy/Function invocation**). Filter interaktif di `/indeks` & `/cari` mengambil data dari `/api/public/feed` yang di-cache di Vercel Edge CDN (`s-maxage=900..1800`) + cache memori klien `5 menit`.
+   - `src/proxy.ts` hanya boleh mencocokkan `/redaksi` (kecuali `/redaksi/masuk`). Pengalihan publik/legacy wajib berada di `next.config.ts` `redirects()`.
+2. **Proyeksi `select` ringan & indeks komposit Turso:**
    - Dilarang memakai `prisma.article.findMany({ include: ... })` tanpa `select` pada query daftar, kartu, feed, atau analitik. Selalu gunakan `ARTICLE_CARD_SELECT`, `STUDIO_ARTICLE_LIST_SELECT`, atau `select` eksplisit yang menghilangkan `content` dan `blocksJson`.
-2. **Deduplikasi per-request + Cache ter-tag + On-demand invalidation:**
-   - Seluruh getter server publik di `src/lib/site-config.ts` dan `src/lib/public-data.ts` wajib dibungkus `React.cache()` di atas `unstable_cache(..., { revalidate, tags })`.
-   - Seluruh mutasi di API wajib memanggil `invalidateCacheTags(...)` sehingga TTL cache server (`300s`) dan ISR (`revalidate = 60..300`) aman tanpa data basi.
-3. **Next.js Client Router Cache (`next.config.ts`):**
-   - Pertahankan `experimental.staleTimes: { dynamic: 30, static: 300 }` agar navigasi bolak-balik antar laman (mis. Beranda ↔ Rubrik ↔ Berita ↔ Indeks) berjalan **0 ms dengan 0 request ulang ke server** selama 30 detik.
-4. **Minimalkan panggilan API dari halaman baca publik:**
-   - Pencatatan tayangan (`views`) + analitik harian digabung dalam **1 panggilan** `POST /api/analytics` (dilarang menambah fetch terpisah seperti `GET /api/articles/[id]?trackView=1`).
-   - Komponen di bawah lipatan seperti komentar (`ArticleCommentsSection`) wajib memakai `IntersectionObserver` (`rootMargin: "320px"`) + skeleton agar tidak menembak DB jika pembaca tidak menggulir ke bawah.
-   - Endpoint GET publik yang user-agnostic (mis. `/api/public/feed`, `/api/comments?articleId=...`) wajib mengirim header `Cache-Control: public, s-maxage=..., stale-while-revalidate=...`. Endpoint privat/terautentikasi (`scope=studio`, akun, dll.) **dilarang keras** memakai `public` cache (gunakan `private, no-store`).
-   - Endpoint `/api/auth/me` di sisi pembaca/editor Portal wajib di-cache di memori klien (`60 detik`) dan hanya melakukan query daftar sesi jika `?sessions=1`.
-5. **Optimisasi media:**
-   - Gambar di bawah lipatan pada `NewsImage` dan `StudioImage` wajib memakai `loading="lazy"` + `decoding="async"`; gambar hero LCP memakai `priority` (`loading="eager"` + `fetchPriority="high"`).
-   - `next.config.ts` mengaktifkan `images: { formats: ["image/avif", "image/webp"], minimumCacheTTL: 3600 }`.
+   - Gunakan `orderBy: { publishedAt: "desc" }` yang cocok dengan indeks komposit `(status, deletedAt, publishedAt)` dan hindari query `OR` tanpa indeks (seperti `promoteDueScheduledArticles` yang dipecah jadi 2 point-check terindeks). Jalankan `npm run db:ensure-indexes` setelah update skema indeks.
+3. **Deduplikasi per-request + Cache ter-tag + On-demand invalidation:**
+   - Seluruh getter server publik di `src/lib/site-config.ts` dan `src/lib/public-data.ts` (termasuk `lookupUrlRedirectServer`, pencarian `q`, `sitemap`, `news-sitemap`, komentar publik, polling publik, dan live blog publik) wajib dibungkus `React.cache()` / `unstable_cache(..., { revalidate, tags })`.
+   - Seluruh mutasi di API (termasuk profil/akun redaksi, komentar, polling, artikel, rubrik, topik, settings, cron) wajib memanggil `invalidateCacheTags(...)` beserta path terkait sehingga TTL panjang tetap **0 detik basi** saat redaksi mengubah konten.
+4. **Next.js Client Router Cache (`next.config.ts`):**
+   - Pertahankan `experimental.staleTimes: { dynamic: 120, static: 600 }` agar navigasi bolak-balik antar laman (mis. Beranda ↔ Rubrik ↔ Berita ↔ Indeks) berjalan **0 ms dengan 0 request ulang ke server**.
+5. **Minimalkan & Gabungkan Panggilan API dari Halaman Baca Publik:**
+   - **Coalesced Session Batch Analytics:** `ArticleAnalyticsBeacon` menyaring bot & bounce `<2 detik`, mendeduplikasi 30 menit/artikel, dan menggabungkan semua artikel yang dibaca dalam 1 sesi menjadi **1 batch `POST /api/analytics`** saat `visibilitychange: hidden` / `pagehide` (atau antrean ≥8), yang ditulis server dalam **1 single Turso `libsql.batch()`**.
+   - **Viewable Batched Ad Impressions:** `AdSlotBanner` hanya mencatat impresi jika ≥50% terlihat selama ≥1 detik (`IntersectionObserver`) dan mengirim batch ke `POST /api/ads`.
+   - **Zero-Fetch Comments & Cookie Hints:** Artikel dengan `initialCommentCount === 0` dari SSR melakukan **0 fetch** ke `/api/comments`; artikel berkomentar melazy-load via `IntersectionObserver` (`rootMargin: "320px"`). Klien hanya memanggil `/api/auth/me` jika ada cookie `brhid_editor=1`, dan hanya memanggil `/api/reader/auth` atau `/api/reader/library` jika ada cookie `brhid_reader=1`.
+   - **Live Blog Adaptive Polling:** Polling hanya aktif saat tab visible (`document.visibilityState === "visible"`), mundur adaptif `30s -> 45s -> 60s` saat sepi, otomatis berhenti bila status `ENDED`, dan endpoint publik `/api/articles/[id]/live` di-cache CDN (`s-maxage=30`, `ETag` `304`).
+   - Endpoint GET publik yang user-agnostic wajib mengirim `Cache-Control`, `CDN-Cache-Control`, dan `Vercel-CDN-Cache-Control`. Endpoint privat/terautentikasi wajib memakai `private, no-store`.
+6. **Optimisasi media (Zero Image Optimization & Edge/R2 Direct Delivery):**
+   - Gunakan `resolvePublicMediaUrl(...)` (`src/lib/media-url.ts`): 6 placeholder bawaan langsung dilayani statis dari `/images/news/*` (0 Function, 0 R2 ops), dan jika `NEXT_PUBLIC_R2_PUBLIC_URL` diatur, seluruh upload langsung dilayani Cloudflare R2 Public CDN (0% Vercel Function/Bandwidth usage).
+   - Route `/api/media/uploads/[...key]` menggunakan `Vercel-CDN-Cache-Control: public, s-maxage=31536000, immutable`, `HeadObjectCommand` untuk `HEAD`, `ETag` `304`, dan streaming tanpa full buffer. Service Worker (`public/sw.js`) menyimpan media immutable secara Cache-First (maks. 150 entri).
+   - Gambar yang sudah terkompresi/statis/SVG/R2 melewati `/_next/image` agar kuota Vercel Image Optimization mendekati 0; `next.config.ts` memasang `minimumCacheTTL: 2678400` (31 hari) + `deviceSizes`/`imageSizes` ramping. Logo navbar memakai aset WebP pre-sized `/brand/brh-mark-nav.webp` (~8 KB). Audio memakai `preload="none"`.
 
 ---
 

@@ -268,9 +268,14 @@ model Article {
   assignments      EditorialAssignment[]
 
   @@index([status, publishedAt])
+  @@index([status, deletedAt, publishedAt])
+  @@index([status, deletedAt, views])
   @@index([status, scheduledAt])
+  @@index([status, unpublishAt])
   @@index([category, status])
   @@index([categoryId, status])
+  @@index([status, deletedAt, category, publishedAt])
+  @@index([status, deletedAt, categoryId, publishedAt])
   @@index([authorId, updatedAt])
   @@index([expertId, status, publishedAt])
   @@index([deletedAt])
@@ -351,6 +356,7 @@ model LiveBlogEntry {
   author     EditorAccount @relation(fields: [authorId], references: [id], onDelete: Cascade)
 
   @@index([articleId, status, createdAt])
+  @@index([status, createdAt])
 }
 
 model EditorialNote {
@@ -596,6 +602,7 @@ model ArticleComment {
   replies     ArticleComment[] @relation("CommentReplies")
 
   @@index([articleId, status, createdAt])
+  @@index([status, createdAt])
 }
 
 model ArticleReaction {
@@ -772,6 +779,7 @@ model ArticleAnalyticsDaily {
 
   @@unique([articleId, dateKey])
   @@index([dateKey])
+  @@index([dateKey, articleId])
 }
 
 model HeadlineExperiment {

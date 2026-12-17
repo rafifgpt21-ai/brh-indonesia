@@ -1,11 +1,12 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
-import { ArticleFeedGrid, PaginationNav } from "@/components/ArticleListCard";
-import { SearchFilterForm } from "@/components/PortalFilterForm";
+import { SearchArchiveClient } from "@/components/PortalInteractiveArchive";
+import { FeedContentSkeleton } from "@/components/RouteSkeletons";
 import { buildPortalPageMetadata } from "@/lib/og-metadata";
 import { getPaginatedArticlesServer } from "@/lib/public-data";
 import { getCategoriesServer, getSiteSettingsServer } from "@/lib/site-config";
 
-export const revalidate = 60;
+export const revalidate = 3600;
 
 export async function generateMetadata(): Promise<Metadata> {
   const settings = await getSiteSettingsServer();
@@ -17,50 +18,15 @@ export async function generateMetadata(): Promise<Metadata> {
   });
 }
 
-export default async function SearchPage(props: PageProps<"/cari">) {
-  const sp = await props.searchParams;
-  const q = typeof sp.q === "string" ? sp.q.trim() : "";
-  const categorySlug = typeof sp.rubrik === "string" ? sp.rubrik : "";
-  const page = Number(sp.page ?? "1") || 1;
-
-  const [categories, pageData] = await Promise.all([
+export default async function SearchPage() {
+  const [categories, initialData] = await Promise.all([
     getCategoriesServer(true),
-    getPaginatedArticlesServer({
-      q: q || undefined,
-      categorySlug: categorySlug || undefined,
-      page,
-      pageSize: 12,
-    }),
+    getPaginatedArticlesServer({ page: 1, pageSize: 12 }),
   ]);
 
-  const buildHref = (p: number) => {
-    const params = new URLSearchParams();
-    if (q) params.set("q", q);
-    if (categorySlug) params.set("rubrik", categorySlug);
-    params.set("page", String(p));
-    return `/cari?${params.toString()}`;
-  };
-
   return (
-    <div className="page-wrap portal-page-wrap">
-      <div className="portal-page-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
-        <h1 className="headline-lead" style={{ margin: 0, fontSize: "clamp(24px, 3vw, 34px)" }}>
-          Pencarian Berita
-        </h1>
-        <span className="meta-line tabular">
-          <strong>{pageData.total}</strong> hasil{q ? ` untuk "${q}"` : ""}
-        </span>
-      </div>
-
-      <SearchFilterForm
-        key={`${q}|${categorySlug}`}
-        categories={categories}
-        initialQuery={q}
-        initialCategorySlug={categorySlug}
-      />
-
-      <ArticleFeedGrid articles={pageData.articles} layoutMode="LIST" />
-      <PaginationNav page={pageData.page} totalPages={pageData.totalPages} buildHref={buildHref} />
-    </div>
+    <Suspense fallback={<FeedContentSkeleton variant="search" />}>
+      <SearchArchiveClient categories={categories} initialData={initialData} />
+    </Suspense>
   );
 }

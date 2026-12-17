@@ -644,17 +644,18 @@ export async function POST(request: Request) {
     }
   }
 
-  // Save automatic Revision snapshot
+  // Save automatic Revision snapshot & cap retention at 25 latest versions per article
   const latestRev = await prisma.articleRevision.aggregate({
     where: { articleId: saved.id },
     _max: { versionNumber: true },
   });
+  const nextVersion = (latestRev._max.versionNumber ?? 0) + 1;
   await prisma.articleRevision
     .create({
       data: {
         articleId: saved.id,
         editorId: account.id,
-        versionNumber: (latestRev._max.versionNumber ?? 0) + 1,
+        versionNumber: nextVersion,
         title: saved.title,
         summary: saved.summary,
         blocksJson: saved.blocksJson,
@@ -664,6 +665,13 @@ export async function POST(request: Request) {
       },
     })
     .catch(() => {});
+  if (nextVersion > 25) {
+    void prisma.articleRevision
+      .deleteMany({
+        where: { articleId: saved.id, versionNumber: { lte: nextVersion - 25 } },
+      })
+      .catch(() => {});
+  }
 
   // Sync Headline A/B Experiment if variant B provided
   if (data.headlineVariantB && data.headlineVariantB.trim().length >= 8 && nextStatus === "PUBLISHED") {
@@ -708,6 +716,7 @@ export async function POST(request: Request) {
     ipAddress,
   });
 
+  const categorySlug = slugify(saved.category);
   const pathsToRevalidate = [
     "/",
     `/berita/${saved.slug}`,
@@ -716,7 +725,23 @@ export async function POST(request: Request) {
     "/indeks",
     "/cari",
     "/kolom",
+    "/tersimpan",
+    "/untuk-anda",
+    "/sitemap.xml",
+    "/rss.xml",
+    "/news-sitemap.xml",
   ];
+  if (categorySlug) {
+    pathsToRevalidate.push(`/rubrik/${categorySlug}`, `/rubrik/${categorySlug}/rss.xml`);
+  }
+  if (existing?.category && existing.category !== saved.category) {
+    const oldCatSlug = slugify(existing.category);
+    if (oldCatSlug) pathsToRevalidate.push(`/rubrik/${oldCatSlug}`);
+  }
+  for (const tagName of data.tags.slice(0, 6)) {
+    const tSlug = slugify(tagName);
+    if (tSlug) pathsToRevalidate.push(`/topik/${tSlug}`);
+  }
   if (resolvedExpertSlug) pathsToRevalidate.push(`/kolom/${resolvedExpertSlug}`);
   if (existing?.expert?.slug && existing.expert.slug !== resolvedExpertSlug) {
     pathsToRevalidate.push(`/kolom/${existing.expert.slug}`);

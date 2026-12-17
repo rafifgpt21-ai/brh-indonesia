@@ -63,7 +63,7 @@ export function resolveRouteSkeletonKind(pathname: string): RouteSkeletonKind {
   if (clean.startsWith("/live/")) return "live";
   if (clean === "/indeks") return "indeks";
   if (clean === "/cari") return "search";
-  if (clean === "/kolom") return "kolom";
+  if (clean === "/kolom" || clean.startsWith("/kolom/hal/")) return "kolom";
   if (clean.startsWith("/kolom/") || clean.startsWith("/penulis/")) return "profile";
   if (clean.startsWith("/liputan-khusus/")) return "series";
   if (clean === "/tersimpan" || clean === "/untuk-anda") return "reader-hub";

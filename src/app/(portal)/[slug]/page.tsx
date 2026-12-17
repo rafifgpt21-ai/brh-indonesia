@@ -11,10 +11,20 @@ import {
   lookupUrlRedirectServer,
 } from "@/lib/site-config";
 
-export const revalidate = 300;
+export const revalidate = 86400;
 export const dynamicParams = true;
 
 const ABOUT_PAGE_ALIASES = new Set(["about", "about-us", "tentang-kami"]);
+
+// Fast zero-DB rejection for common vulnerability/bot probes hitting root /[slug]
+const BOT_PROBE_RE =
+  /^(wp-admin|wp-login|wp-content|wp-includes|xmlrpc|phpmyadmin|pma|adminer|cgi-bin|vendor|\.env|\.git|\.well-known|ads\.txt|app-ads\.txt)/i;
+const NON_PAGE_EXT_RE = /\.(php|asp|aspx|jsp|cgi|env|sql|bak|zip|tar|gz|rar|ini|log|yml|yaml|sh|txt|ico|map|json|xml|js|css|png|jpe?g|gif|webp|svg|woff2?)$/i;
+
+function isBotOrAssetProbe(slug: string): boolean {
+  const lower = slug.toLowerCase();
+  return BOT_PROBE_RE.test(lower) || NON_PAGE_EXT_RE.test(lower);
+}
 
 export async function generateStaticParams() {
   return [];
@@ -22,6 +32,7 @@ export async function generateStaticParams() {
 
 export async function generateMetadata(props: PageProps<"/[slug]">): Promise<Metadata> {
   const { slug } = await props.params;
+  if (isBotOrAssetProbe(slug)) return { title: "Halaman Tidak Ditemukan" };
   const resolvedSlug = ABOUT_PAGE_ALIASES.has(slug.toLowerCase()) ? "tentang" : slug;
   const [page, settings] = await Promise.all([
     getStaticPageBySlugServer(resolvedSlug),
@@ -43,6 +54,7 @@ export async function generateMetadata(props: PageProps<"/[slug]">): Promise<Met
 
 export default async function DynamicStaticPage(props: PageProps<"/[slug]">) {
   const { slug } = await props.params;
+  if (isBotOrAssetProbe(slug)) notFound();
   const page = await getStaticPageBySlugServer(slug);
 
   if (!page) {

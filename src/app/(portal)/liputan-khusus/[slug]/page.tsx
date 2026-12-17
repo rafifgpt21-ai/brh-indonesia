@@ -7,7 +7,7 @@ import { buildOgVersionTag, buildPortalPageMetadata } from "@/lib/og-metadata";
 import { getSpecialSeriesBySlugServer } from "@/lib/public-data";
 import { getSiteSettingsServer } from "@/lib/site-config";
 
-export const revalidate = 60;
+export const revalidate = 3600;
 export const dynamicParams = true;
 
 export async function generateStaticParams() {

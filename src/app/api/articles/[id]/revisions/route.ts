@@ -96,11 +96,12 @@ export async function POST(
     where: { articleId: article.id },
     _max: { versionNumber: true },
   });
+  const nextVersion = (latest._max.versionNumber ?? 0) + 1;
   await prisma.articleRevision.create({
     data: {
       articleId: article.id,
       editorId: session.account.id,
-      versionNumber: (latest._max.versionNumber ?? 0) + 1,
+      versionNumber: nextVersion,
       title: updated.title,
       summary: updated.summary,
       blocksJson: updated.blocksJson,
@@ -109,6 +110,13 @@ export async function POST(
       changeNote: `Dipulihkan dari Versi #${rev.versionNumber}`,
     },
   });
+  if (nextVersion > 25) {
+    void prisma.articleRevision
+      .deleteMany({
+        where: { articleId: article.id, versionNumber: { lte: nextVersion - 25 } },
+      })
+      .catch(() => {});
+  }
 
   const { ipAddress } = await getClientMetadata();
   await recordAuditLog({

@@ -14,7 +14,7 @@ import {
 } from "@/lib/site-config";
 import { resolveSiteBaseUrl, toAbsoluteSiteUrl } from "@/lib/site-url";
 
-export const revalidate = 300;
+export const revalidate = 86400;
 export const dynamicParams = true;
 
 export async function generateStaticParams() {
@@ -94,7 +94,7 @@ export async function generateMetadata(
 
 export default async function ArticlePage(props: PageProps<"/berita/[slug]">) {
   const { slug } = await props.params;
-  const [settings, { article, related, liveEntries, reactions }] = await Promise.all([
+  const [settings, { article, related, liveEntries, reactions, commentCount }] = await Promise.all([
     getSiteSettingsServer(),
     getArticleBySlugServer(slug, false),
   ]);
@@ -189,6 +189,7 @@ export default async function ArticlePage(props: PageProps<"/berita/[slug]">) {
         relatedArticles={related}
         liveEntries={liveEntries}
         reactions={reactions}
+        initialCommentCount={commentCount}
         ads={ads}
         settings={settings}
       />

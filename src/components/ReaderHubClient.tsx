@@ -45,19 +45,25 @@ export function ReaderHubClient({
       } catch {}
     });
 
-    void fetch("/api/reader/auth")
-      .then((r) => r.json())
-      .then((d: { ok?: boolean; reader?: ReaderAccountItem | null; follows?: Array<{ targetType: string; targetKey: string }> }) => {
-        if (!active) return;
-        if (d.ok && d.reader) {
-          setReader(d.reader);
-          if (Array.isArray(d.follows)) {
-            const catKeys = d.follows.filter((f) => f.targetType === "CATEGORY").map((f) => f.targetKey);
-            if (catKeys.length > 0) setFollowedCats(catKeys);
+    const hasReaderHint =
+      typeof document !== "undefined" &&
+      document.cookie.split(";").some((c) => c.trim().startsWith("brhid_reader=1"));
+
+    if (hasReaderHint) {
+      void fetch("/api/reader/auth")
+        .then((r) => r.json())
+        .then((d: { ok?: boolean; reader?: ReaderAccountItem | null; follows?: Array<{ targetType: string; targetKey: string }> }) => {
+          if (!active) return;
+          if (d.ok && d.reader) {
+            setReader(d.reader);
+            if (Array.isArray(d.follows)) {
+              const catKeys = d.follows.filter((f) => f.targetType === "CATEGORY").map((f) => f.targetKey);
+              if (catKeys.length > 0) setFollowedCats(catKeys);
+            }
           }
-        }
-      })
-      .catch(() => {});
+        })
+        .catch(() => {});
+    }
 
     return () => {
       active = false;

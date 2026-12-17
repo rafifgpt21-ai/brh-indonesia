@@ -1,12 +1,13 @@
 import type { Metadata } from "next";
 import { SmartLink as Link } from "@/components/SmartLink";
 import { getInitials } from "@/lib/format";
+import { resolvePublicMediaUrl } from "@/lib/media-url";
 import { ROLE_LABELS, type EditorRole } from "@/lib/news-types";
 import { buildPortalPageMetadata } from "@/lib/og-metadata";
 import { getMastheadTeamServer } from "@/lib/public-data";
 import { getSiteSettingsServer } from "@/lib/site-config";
 
-export const revalidate = 300;
+export const revalidate = 86400;
 
 export async function generateMetadata(): Promise<Metadata> {
   const settings = await getSiteSettingsServer();
@@ -83,8 +84,10 @@ export default async function MastheadPage() {
             {member.avatarUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
-                src={member.avatarUrl}
+                src={resolvePublicMediaUrl(member.avatarUrl)}
                 alt={member.name}
+                loading="lazy"
+                decoding="async"
                 style={{ width: 44, height: 44, borderRadius: "50%", objectFit: "cover", flexShrink: 0 }}
               />
             ) : (

@@ -1,4 +1,8 @@
 import Image from "next/image";
+import {
+  resolvePublicMediaUrl,
+  shouldBypassNextImageOptimizer,
+} from "@/lib/media-url";
 
 interface NewsImageProps {
   src: string;
@@ -17,18 +21,14 @@ export function NewsImage({
   className = "media-img",
   objectPosition,
 }: NewsImageProps) {
-  const safeSrc = src?.trim() || "/api/media/placeholders/jakarta-transit.jpg";
-  const isInline =
-    safeSrc.startsWith("data:") ||
-    safeSrc.startsWith("blob:") ||
-    safeSrc.startsWith("/api/media/");
+  const resolvedSrc = resolvePublicMediaUrl(src);
   const imgStyle = objectPosition ? { objectPosition } : undefined;
 
-  if (isInline) {
+  if (shouldBypassNextImageOptimizer(resolvedSrc)) {
     return (
       // eslint-disable-next-line @next/next/no-img-element
       <img
-        src={safeSrc}
+        src={resolvedSrc}
         alt={alt}
         className={className}
         style={imgStyle}
@@ -41,7 +41,7 @@ export function NewsImage({
 
   return (
     <Image
-      src={safeSrc}
+      src={resolvedSrc}
       alt={alt}
       fill
       preload={priority}

@@ -243,7 +243,7 @@ const loadSiteSettingsCached = unstable_cache(
     }
   },
   ["site-settings-public"],
-  { revalidate: 300, tags: [CACHE_TAGS.SETTINGS] },
+  { revalidate: 86400, tags: [CACHE_TAGS.SETTINGS] },
 );
 
 export const getSiteSettingsServer = cache(async (): Promise<SiteSettingsBundle> => {
@@ -330,7 +330,7 @@ const loadCategoriesCached = unstable_cache(
     }
   },
   ["categories-all"],
-  { revalidate: 300, tags: [CACHE_TAGS.CATEGORIES] },
+  { revalidate: 86400, tags: [CACHE_TAGS.CATEGORIES] },
 );
 
 export const getCategoriesServer = cache(async (activeOnly = true): Promise<CategoryItem[]> => {
@@ -353,7 +353,7 @@ const loadNavigationCached = unstable_cache(
     }
   },
   ["navigation-active"],
-  { revalidate: 300, tags: [CACHE_TAGS.NAVIGATION] },
+  { revalidate: 86400, tags: [CACHE_TAGS.NAVIGATION] },
 );
 
 export const getNavigationServer = cache(async (): Promise<NavigationItemData[]> => {
@@ -387,7 +387,7 @@ const loadHomepageLayoutCached = unstable_cache(
     }
   },
   ["homepage-layout-published"],
-  { revalidate: 300, tags: [CACHE_TAGS.HOMEPAGE] },
+  { revalidate: 86400, tags: [CACHE_TAGS.HOMEPAGE] },
 );
 
 export const getPublishedHomepageLayoutServer = cache(async (): Promise<HomepageLayoutData> => {
@@ -411,7 +411,7 @@ const loadTrendingTagsCached = unstable_cache(
     }
   },
   ["tags-trending"],
-  { revalidate: 300, tags: [CACHE_TAGS.TAGS] },
+  { revalidate: 86400, tags: [CACHE_TAGS.TAGS] },
 );
 
 export const getTrendingTagsServer = cache(async (): Promise<TagItem[]> => {
@@ -435,7 +435,7 @@ const loadActiveSeriesCached = unstable_cache(
     }
   },
   ["series-home"],
-  { revalidate: 300, tags: [CACHE_TAGS.SERIES] },
+  { revalidate: 3600, tags: [CACHE_TAGS.SERIES] },
 );
 
 export const getHomeSpecialSeriesServer = cache(async (): Promise<SpecialSeriesItem[]> => {
@@ -447,18 +447,11 @@ const loadActiveAdsCached = unstable_cache(
     if (!hasDatabaseConfig()) return [];
     try {
       const prisma = getPrisma();
-      const now = new Date();
       const slots = await prisma.adSlot.findMany({
         where: { active: true },
         include: {
           campaigns: {
-            where: {
-              active: true,
-              AND: [
-                { OR: [{ startAt: null }, { startAt: { lte: now } }] },
-                { OR: [{ endAt: null }, { endAt: { gte: now } }] },
-              ],
-            },
+            where: { active: true },
             orderBy: { createdAt: "desc" },
           },
         },
@@ -469,7 +462,7 @@ const loadActiveAdsCached = unstable_cache(
     }
   },
   ["ads-active"],
-  { revalidate: 60, tags: [CACHE_TAGS.ADS] },
+  { revalidate: 3600, tags: [CACHE_TAGS.ADS] },
 );
 
 export const getActiveAdSlotsServer = cache(
@@ -477,9 +470,12 @@ export const getActiveAdSlotsServer = cache(
     const settings = await getSiteSettingsServer();
     if (!settings.features.adsEnabled) return {};
     const slots = await loadActiveAdsCached();
+    const nowMs = Date.now();
     const out: Record<string, AdCampaignItem | null> = {};
     for (const slot of slots) {
       const match = (slot.campaigns ?? []).find((c) => {
+        if (c.startAt && Date.parse(c.startAt) > nowMs) return false;
+        if (c.endAt && Date.parse(c.endAt) < nowMs) return false;
         if (c.targetCategories.length === 0) return true;
         if (!categoryName) return true;
         return c.targetCategories.includes(categoryName);
@@ -505,28 +501,46 @@ const loadStaticPageBySlugCached = unstable_cache(
     }
   },
   ["static-page-by-slug"],
-  { revalidate: 300, tags: [CACHE_TAGS.PAGES] },
+  { revalidate: 86400, tags: [CACHE_TAGS.PAGES] },
 );
 
 export const getStaticPageBySlugServer = cache(async (slug: string): Promise<StaticPageItem | null> => {
   return loadStaticPageBySlugCached(slug);
 });
 
-export async function lookupUrlRedirectServer(pathname: string): Promise<{
-  toPath: string;
-  statusCode: number;
-} | null> {
-  if (!hasDatabaseConfig()) return null;
-  try {
-    const prisma = getPrisma();
+const loadUrlRedirectsMapCached = unstable_cache(
+  async (): Promise<Record<string, { toPath: string; statusCode: number }>> => {
+    if (!hasDatabaseConfig()) return {};
+    try {
+      const prisma = getPrisma();
+      const rows = await prisma.urlRedirect.findMany({
+        select: { fromPath: true, toPath: true, statusCode: true },
+        take: 1000,
+      });
+      const map: Record<string, { toPath: string; statusCode: number }> = {};
+      for (const r of rows) {
+        map[r.fromPath] = { toPath: r.toPath, statusCode: r.statusCode };
+      }
+      return map;
+    } catch {
+      return {};
+    }
+  },
+  ["url-redirects-map"],
+  { revalidate: 86400, tags: [CACHE_TAGS.REDIRECTS] },
+);
+
+/** Zero-DB-query redirect lookup backed by 24h tagged cache (prevents 404 bot scans from hitting Turso). */
+export const lookupUrlRedirectServer = cache(
+  async (
+    pathname: string,
+  ): Promise<{
+    toPath: string;
+    statusCode: number;
+  } | null> => {
+    if (!hasDatabaseConfig()) return null;
     const clean = pathname.endsWith("/") && pathname.length > 1 ? pathname.slice(0, -1) : pathname;
-    const row = await prisma.urlRedirect.findUnique({ where: { fromPath: clean } });
-    if (!row) return null;
-    void prisma.urlRedirect
-      .update({ where: { id: row.id }, data: { hitCount: { increment: 1 } } })
-      .catch(() => {});
-    return { toPath: row.toPath, statusCode: row.statusCode };
-  } catch {
-    return null;
-  }
-}
+    const map = await loadUrlRedirectsMapCached();
+    return map[clean] ?? null;
+  },
+);

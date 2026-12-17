@@ -12,6 +12,7 @@ import {
 } from "@/lib/news-types";
 import { canEditArticle } from "@/lib/permissions";
 import { formatShortDateWib, formatTimeWib, getInitials, slugify } from "@/lib/format";
+import { resolvePublicMediaUrl } from "@/lib/media-url";
 import { READER_THEME_EVENT } from "./PortalChrome";
 import { NewsImage } from "./NewsImage";
 import { ArticleContent, extractHeadingsFromBlocks } from "./ArticleContent";
@@ -21,6 +22,7 @@ import {
   ArticleAudioPlayer,
   ArticleCommentsSection,
   ArticleReactionsBar,
+  hasReaderSessionHint,
   NewsletterInlineBox,
 } from "./ReaderWidgets";
 import {
@@ -40,6 +42,7 @@ interface ArticleDetailViewProps {
   relatedArticles: Article[];
   liveEntries?: LiveBlogEntryItem[];
   reactions?: Record<string, number>;
+  initialCommentCount?: number;
   ads?: Record<string, AdCampaignItem | null>;
   settings?: SiteSettingsBundle;
   editable?: boolean;
@@ -59,7 +62,7 @@ const COAUTHOR_LABELS: Record<string, string> = {
   FACT_CHECKER: "Pemeriksa Fakta",
 };
 
-const EDITOR_ME_CACHE_TTL_MS = 60_000;
+const EDITOR_ME_CACHE_TTL_MS = 600_000;
 let cachedEditorMe: {
   at: number;
   authenticated: boolean;
@@ -101,6 +104,7 @@ export function ArticleDetailView({
   relatedArticles,
   liveEntries = [],
   reactions = {},
+  initialCommentCount,
   ads = {},
   settings,
   editable = false,
@@ -175,19 +179,83 @@ export function ArticleDetailView({
   // View tracking is consolidated into <ArticleAnalyticsBeacon /> (POST /api/analytics)
   // to eliminate duplicate heavy GET /api/articles/[id]?trackView=1 requests on every read.
 
-  // Auto-refresh live blog every 20 seconds when LIVE
+  // Visibility-aware adaptive Live Blog polling (pauses in hidden tabs, backs off 30s -> 45s -> 60s when idle)
   useEffect(() => {
     if (!article?.isLiveBlog || article.liveBlogStatus !== "LIVE") return;
-    const timer = window.setInterval(() => {
-      void fetch(`/api/articles/${encodeURIComponent(article.id)}/live`)
-        .then((r) => r.json())
-        .then((d: { ok?: boolean; entries?: LiveBlogEntryItem[] }) => {
-          if (d.ok && Array.isArray(d.entries)) setLiveItems(d.entries);
-        })
-        .catch(() => {});
-    }, 20000);
-    return () => window.clearInterval(timer);
-  }, [article]);
+    let active = true;
+    let stopped = false;
+    let timerId: number | null = null;
+    let idleStreak = 0;
+    let lastSignature = `${liveEntries.length}:${liveEntries[0]?.id ?? ""}`;
+    let lastCheckedAt = Date.now();
+
+    const nextDelayMs = () => {
+      if (idleStreak <= 1) return 30_000;
+      if (idleStreak === 2) return 45_000;
+      return 60_000;
+    };
+
+    const scheduleNext = () => {
+      if (!active || stopped) return;
+      if (timerId !== null) window.clearTimeout(timerId);
+      if (document.visibilityState !== "visible") return;
+      timerId = window.setTimeout(() => {
+        void pollNow();
+      }, nextDelayMs());
+    };
+
+    const pollNow = async () => {
+      if (!active || stopped || document.visibilityState !== "visible") return;
+      lastCheckedAt = Date.now();
+      try {
+        const res = await fetch(`/api/articles/${encodeURIComponent(article.id)}/live`);
+        if (res.ok) {
+          const d = (await res.json()) as {
+            ok?: boolean;
+            article?: { liveBlogStatus?: string };
+            entries?: LiveBlogEntryItem[];
+          };
+          if (!active) return;
+          if (d.ok && Array.isArray(d.entries)) {
+            const sig = `${d.entries.length}:${d.entries[0]?.id ?? ""}`;
+            if (sig !== lastSignature) {
+              lastSignature = sig;
+              idleStreak = 0;
+              setLiveItems(d.entries);
+            } else {
+              idleStreak = Math.min(4, idleStreak + 1);
+            }
+          }
+          if (d.article?.liveBlogStatus && d.article.liveBlogStatus !== "LIVE") {
+            stopped = true;
+            return;
+          }
+        }
+      } catch {}
+      scheduleNext();
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === "visible" && !stopped) {
+        if (Date.now() - lastCheckedAt >= 30_000) {
+          void pollNow();
+        } else {
+          scheduleNext();
+        }
+      } else if (timerId !== null) {
+        window.clearTimeout(timerId);
+        timerId = null;
+      }
+    };
+
+    scheduleNext();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      active = false;
+      if (timerId !== null) window.clearTimeout(timerId);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [article?.id, article?.isLiveBlog, article?.liveBlogStatus, liveEntries]);
 
   useEffect(() => {
     const onScroll = () => {
@@ -258,11 +326,13 @@ export function ArticleDetailView({
         : list.filter((i) => i.id !== article.id);
       window.localStorage.setItem("brhid_bookmarks", JSON.stringify(updated.slice(0, 100)));
     } catch {}
-    void fetch("/api/reader/library", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ kind: "bookmark", articleId: article.id }),
-    }).catch(() => {});
+    if (hasReaderSessionHint()) {
+      void fetch("/api/reader/library", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "bookmark", articleId: article.id }),
+      }).catch(() => {});
+    }
   };
 
   const handleNativeShare = async () => {
@@ -415,7 +485,7 @@ export function ArticleDetailView({
                   <>
                     {expert.avatarUrl ? (
                       // eslint-disable-next-line @next/next/no-img-element
-                      <img src={expert.avatarUrl} alt={expert.name} className="avatar-img-xs" />
+                      <img src={resolvePublicMediaUrl(expert.avatarUrl)} alt={expert.name} className="avatar-img-xs" loading="lazy" decoding="async" />
                     ) : (
                       <span className="avatar-badge" aria-hidden="true">
                         {getInitials(expert.name)}
@@ -444,7 +514,7 @@ export function ArticleDetailView({
                   <>
                     {article.author?.avatarUrl ? (
                       // eslint-disable-next-line @next/next/no-img-element
-                      <img src={article.author.avatarUrl} alt={article.author.name} className="avatar-img-xs" />
+                      <img src={resolvePublicMediaUrl(article.author.avatarUrl)} alt={article.author.name} className="avatar-img-xs" loading="lazy" decoding="async" />
                     ) : (
                       <span className="avatar-badge" aria-hidden="true">
                         {getInitials(article.author?.name ?? "BRH")}
@@ -633,7 +703,7 @@ export function ArticleDetailView({
                       <span className="expert-lead-avatar">
                         {expert.avatarUrl ? (
                           // eslint-disable-next-line @next/next/no-img-element
-                          <img src={expert.avatarUrl} alt={expert.name} />
+                          <img src={resolvePublicMediaUrl(expert.avatarUrl)} alt={expert.name} decoding="async" />
                         ) : (
                           <span className="expert-lead-initials">{getInitials(expert.name)}</span>
                         )}
@@ -688,9 +758,11 @@ export function ArticleDetailView({
                 {expert.avatarUrl ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
-                    src={expert.avatarUrl}
+                    src={resolvePublicMediaUrl(expert.avatarUrl)}
                     alt={expert.name}
                     className="avatar-img-sm"
+                    loading="lazy"
+                    decoding="async"
                     style={{ width: 52, height: 52 }}
                   />
                 ) : (
@@ -727,7 +799,7 @@ export function ArticleDetailView({
             <div className="author-bio-card">
               {article.author.avatarUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={article.author.avatarUrl} alt={article.author.name} className="avatar-img-sm" />
+                <img src={resolvePublicMediaUrl(article.author.avatarUrl)} alt={article.author.name} className="avatar-img-sm" loading="lazy" decoding="async" />
               ) : (
                 <span className="avatar-badge" style={{ width: 38, height: 38, fontSize: 13 }}>
                   {getInitials(article.author.name)}
@@ -801,6 +873,7 @@ export function ArticleDetailView({
             <ArticleCommentsSection
               articleId={article.id}
               allowComments={article.allowComments !== false}
+              initialCommentCount={initialCommentCount}
             />
           )}
           </article>

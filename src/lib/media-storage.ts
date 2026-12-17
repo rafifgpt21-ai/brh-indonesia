@@ -1,11 +1,12 @@
 import "server-only";
 
 import crypto from "node:crypto";
-import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   DeleteObjectCommand,
   GetObjectCommand,
+  HeadObjectCommand,
   PutObjectCommand,
 } from "@aws-sdk/client-s3";
 import { getR2, hasR2Config } from "./r2";
@@ -13,6 +14,11 @@ import { getR2, hasR2Config } from "./r2";
 const LOCAL_UPLOAD_DIR = path.resolve(process.cwd(), ".next/brhid-uploads");
 const UPLOAD_URL_PREFIX = "/api/media/uploads/";
 const SAFE_KEY_SEGMENT_RE = /^[a-zA-Z0-9._-]+$/;
+
+export function getServerR2PublicBase(): string {
+  const raw = process.env.R2_PUBLIC_URL || process.env.NEXT_PUBLIC_R2_PUBLIC_URL || "";
+  return raw.trim().replace(/\/+$/, "");
+}
 
 const MIME_TO_EXT: Record<string, string> = {
   "image/jpeg": ".jpg",
@@ -52,9 +58,17 @@ export function isValidUploadKey(key: string): boolean {
 }
 
 export function extractUploadKeyFromUrl(url: string | null | undefined): string | null {
-  if (!url || !url.startsWith(UPLOAD_URL_PREFIX)) return null;
-  const key = decodeURIComponent(url.slice(UPLOAD_URL_PREFIX.length));
-  return isValidUploadKey(key) ? key : null;
+  if (!url) return null;
+  if (url.startsWith(UPLOAD_URL_PREFIX)) {
+    const key = decodeURIComponent(url.slice(UPLOAD_URL_PREFIX.length).split(/[?#]/)[0] ?? "");
+    return isValidUploadKey(key) ? key : null;
+  }
+  const r2Base = getServerR2PublicBase();
+  if (r2Base && url.startsWith(`${r2Base}/`)) {
+    const key = decodeURIComponent(url.slice(r2Base.length + 1).split(/[?#]/)[0] ?? "");
+    return isValidUploadKey(key) ? key : null;
+  }
+  return null;
 }
 
 export function getMimeFromKey(key: string): string {
@@ -109,6 +123,93 @@ export async function storeUploadedMedia(params: {
     size: params.buffer.byteLength,
     contentType: params.contentType,
   };
+}
+
+export async function headUploadedMedia(
+  key: string,
+): Promise<{ contentType: string; contentLength?: number; etag?: string } | null> {
+  if (!isValidUploadKey(key)) return null;
+
+  if (hasR2Config()) {
+    try {
+      const { client, bucket } = getR2();
+      const head = await client.send(
+        new HeadObjectCommand({
+          Bucket: bucket,
+          Key: key,
+        }),
+      );
+      return {
+        contentType: head.ContentType || getMimeFromKey(key),
+        contentLength: head.ContentLength,
+        etag: head.ETag,
+      };
+    } catch {
+      // Fall through to local fallback
+    }
+  }
+
+  try {
+    const localPath = path.join(LOCAL_UPLOAD_DIR, key);
+    const info = await stat(localPath);
+    return {
+      contentType: getMimeFromKey(key),
+      contentLength: info.size,
+      etag: `"local-${info.size}-${Math.floor(info.mtimeMs)}"`,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function readUploadedMediaStream(
+  key: string,
+): Promise<{
+  body: ReadableStream<Uint8Array> | Uint8Array;
+  contentType: string;
+  contentLength?: number;
+  etag?: string;
+} | null> {
+  if (!isValidUploadKey(key)) return null;
+
+  if (hasR2Config()) {
+    try {
+      const { client, bucket } = getR2();
+      const obj = await client.send(
+        new GetObjectCommand({
+          Bucket: bucket,
+          Key: key,
+        }),
+      );
+      if (obj.Body) {
+        const webStream =
+          typeof obj.Body.transformToWebStream === "function"
+            ? (obj.Body.transformToWebStream() as ReadableStream<Uint8Array>)
+            : await obj.Body.transformToByteArray();
+        return {
+          body: webStream,
+          contentType: obj.ContentType || getMimeFromKey(key),
+          contentLength: obj.ContentLength,
+          etag: obj.ETag,
+        };
+      }
+    } catch {
+      // Fall through to local fallback
+    }
+  }
+
+  try {
+    const localPath = path.join(LOCAL_UPLOAD_DIR, key);
+    const [info, bytes] = await Promise.all([stat(localPath), readFile(localPath)]);
+    return {
+      body: bytes,
+      contentType: getMimeFromKey(key),
+      contentLength: info.size,
+      etag: `"local-${info.size}-${Math.floor(info.mtimeMs)}"`,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export async function readUploadedMedia(

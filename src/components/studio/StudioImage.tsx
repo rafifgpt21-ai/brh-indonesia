@@ -2,6 +2,7 @@
 
 import { useState, type CSSProperties } from "react";
 import { IconImage } from "@/components/Icons";
+import { resolvePublicMediaUrl } from "@/lib/media-url";
 
 interface StudioImageProps {
   src?: string | null;
@@ -25,7 +26,8 @@ export function StudioImage({
   style,
 }: StudioImageProps) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const cleanSrc = src?.trim() || "";
+  const rawClean = src?.trim() || "";
+  const cleanSrc = rawClean ? resolvePublicMediaUrl(rawClean) : "";
   const isBroken = !cleanSrc || failedSrc === cleanSrc;
 
   if (isBroken) {

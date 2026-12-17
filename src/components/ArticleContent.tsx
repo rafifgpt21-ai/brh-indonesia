@@ -8,6 +8,7 @@ import {
   sanitizeRichHtml,
 } from "@/lib/article-blocks";
 import { slugify } from "@/lib/format";
+import { resolvePublicMediaUrl } from "@/lib/media-url";
 import type { AdCampaignItem, ArticleBlock } from "@/lib/news-types";
 import {
   IconArrowUpRight,
@@ -72,7 +73,12 @@ function GalleryBlockView({ block }: { block: ArticleBlock }) {
     <figure className="gallery-block">
       <div className="gallery-stage">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={current.url} alt={current.caption || block.title || "Galeri foto"} loading="lazy" />
+        <img
+          src={resolvePublicMediaUrl(current.url)}
+          alt={current.caption || block.title || "Galeri foto"}
+          loading="lazy"
+          decoding="async"
+        />
       </div>
       <figcaption className="gallery-controls">
         <div style={{ minWidth: 0 }}>
@@ -119,13 +125,19 @@ function ComparisonBlockView({ block }: { block: ArticleBlock }) {
       {block.title && <h3 className="article-inline-media-title">{block.title}</h3>}
       <div className="comparison-frame">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={block.secondaryUrl} alt={block.secondaryCaption || "Sesudah"} loading="lazy" />
+        <img
+          src={resolvePublicMediaUrl(block.secondaryUrl)}
+          alt={block.secondaryCaption || "Sesudah"}
+          loading="lazy"
+          decoding="async"
+        />
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
-          src={block.url}
+          src={resolvePublicMediaUrl(block.url)}
           alt={block.caption || "Sebelum"}
           style={{ clipPath: `inset(0 ${100 - pos}% 0 0)` }}
           loading="lazy"
+          decoding="async"
         />
         <div className="comparison-divider" style={{ left: `${pos}%` }} aria-hidden="true" />
       </div>
@@ -302,7 +314,7 @@ export function ArticleContent({
                     <div className="article-inline-img-frame">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
-                        src={src}
+                        src={resolvePublicMediaUrl(src)}
                         alt={block.caption || block.title || "Foto berita"}
                         className="article-inline-img"
                         style={
@@ -311,6 +323,7 @@ export function ArticleContent({
                             : undefined
                         }
                         loading="lazy"
+                        decoding="async"
                       />
                     </div>
                     {(block.caption || block.credit) && (
@@ -405,7 +418,12 @@ export function ArticleContent({
                       <strong style={{ display: "block", fontSize: 13 }}>{block.title || "Rekaman Audio"}</strong>
                       {block.caption && <span style={{ fontSize: 12, color: "var(--text-muted)" }}>{block.caption}</span>}
                     </div>
-                    <audio controls src={audioUrl} style={{ width: "100%", height: 34 }} />
+                    <audio
+                      controls
+                      preload="none"
+                      src={resolvePublicMediaUrl(audioUrl)}
+                      style={{ width: "100%", height: 34 }}
+                    />
                   </div>
                 );
               }

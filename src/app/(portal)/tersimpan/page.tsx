@@ -4,7 +4,7 @@ import { buildPortalPageMetadata } from "@/lib/og-metadata";
 import { getPublishedArticlesServer } from "@/lib/public-data";
 import { getCategoriesServer, getSiteSettingsServer } from "@/lib/site-config";
 
-export const revalidate = 60;
+export const revalidate = 3600;
 
 export async function generateMetadata(): Promise<Metadata> {
   const settings = await getSiteSettingsServer();

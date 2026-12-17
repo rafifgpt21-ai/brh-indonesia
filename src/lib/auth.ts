@@ -183,8 +183,8 @@ export async function getCurrentSession(): Promise<AuthenticatedSession | null> 
     return null;
   }
 
-  // Lazily refresh lastUsedAt every 5 minutes to avoid DB write churn
-  if (now.getTime() - session.lastUsedAt.getTime() > 5 * 60 * 1000) {
+  // Lazily refresh lastUsedAt every 30 minutes to minimize Turso write usage
+  if (now.getTime() - session.lastUsedAt.getTime() > 30 * 60 * 1000) {
     void prisma.editorSession
       .update({
         where: { id: session.id },

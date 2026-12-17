@@ -7,6 +7,7 @@ import { isSecureRequest } from "./auth";
 import type { ReaderAccountItem } from "./news-types";
 
 export const READER_SESSION_COOKIE = "brhid_reader_session";
+export const READER_HINT_COOKIE = "brhid_reader";
 const READER_SESSION_DAYS = 30;
 
 export async function createReaderSession(readerId: string): Promise<void> {
@@ -23,6 +24,13 @@ export async function createReaderSession(readerId: string): Promise<void> {
   const cookieStore = await cookies();
   cookieStore.set(READER_SESSION_COOKIE, token, {
     httpOnly: true,
+    secure,
+    sameSite: "lax",
+    path: "/",
+    expires: expiresAt,
+  });
+  cookieStore.set(READER_HINT_COOKIE, "1", {
+    httpOnly: false,
     secure,
     sameSite: "lax",
     path: "/",
@@ -83,6 +91,13 @@ export async function destroyReaderSession(): Promise<void> {
   const secure = await isSecureRequest();
   cookieStore.set(READER_SESSION_COOKIE, "", {
     httpOnly: true,
+    secure,
+    sameSite: "lax",
+    path: "/",
+    expires: new Date(0),
+  });
+  cookieStore.set(READER_HINT_COOKIE, "", {
+    httpOnly: false,
     secure,
     sameSite: "lax",
     path: "/",

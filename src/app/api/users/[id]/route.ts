@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { getCurrentSession, revokeAllUserSessions } from "@/lib/auth";
+import { CACHE_TAGS, invalidateCacheTags } from "@/lib/cache-tags";
 import { deleteUploadedMediaUrls } from "@/lib/media-storage";
 import {
   EDITOR_ROLES,
@@ -288,6 +289,16 @@ export async function PATCH(
     updated._count.sessions = 0;
   }
 
+  invalidateCacheTags(
+    [CACHE_TAGS.SETTINGS],
+    [
+      "/redaksi-kami",
+      `/penulis/${updated.username}`,
+      ...(target.username !== updated.username ? [`/penulis/${target.username}`] : []),
+      "/sitemap.xml",
+    ],
+  );
+
   return NextResponse.json({
     ok: true,
     user: serializeAccount(updated),
@@ -362,6 +373,11 @@ export async function DELETE(
   if (target.avatarUrl) {
     void deleteUploadedMediaUrls([target.avatarUrl]);
   }
+
+  invalidateCacheTags(
+    [CACHE_TAGS.SETTINGS],
+    ["/redaksi-kami", `/penulis/${target.username}`, "/sitemap.xml"],
+  );
 
   return NextResponse.json({ ok: true });
 }

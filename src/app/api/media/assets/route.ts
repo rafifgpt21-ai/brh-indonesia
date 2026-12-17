@@ -46,7 +46,13 @@ export async function GET(request: NextRequest) {
       take: 200,
     }),
     prisma.article.findMany({
-      where: { deletedAt: null },
+      where: {
+        deletedAt: null,
+        OR: [
+          { coverImage: { startsWith: "/api/media/" } },
+          { blocksJson: { contains: "/api/media/uploads/" } },
+        ],
+      },
       select: {
         id: true,
         slug: true,
@@ -58,13 +64,16 @@ export async function GET(request: NextRequest) {
         blocksJson: true,
       },
       orderBy: { updatedAt: "desc" },
+      take: 400,
     }),
   ]);
 
   const perms = getPermissions(session.account);
   const canViewAllDrafts = perms.canEditAnyArticle || perms.canPublish;
+  const assetUrlSet = new Set(rows.map((r) => r.url));
+  const UPLOAD_URL_SCAN_RE = /\/api\/media\/uploads\/[^\s"'\\),]+/g;
 
-  // Compute usage count + clickable linked articles per asset URL
+  // Compute usage count + clickable linked articles in O(articles) single pass instead of O(articles * assets)
   const usageArticlesMap = new Map<
     string,
     Array<{ id: string; slug: string; title: string; status: string; category: string }>
@@ -73,22 +82,39 @@ export async function GET(request: NextRequest) {
   for (const art of articles) {
     const visibleToActor =
       art.status === "PUBLISHED" || canViewAllDrafts || art.authorId === session.account.id;
-    const summary = {
-      id: art.id,
-      slug: art.slug,
-      title: art.title,
-      status: art.status,
-      category: art.category,
-    };
+    const summary = visibleToActor
+      ? {
+          id: art.id,
+          slug: art.slug,
+          title: art.title,
+          status: art.status,
+          category: art.category,
+        }
+      : {
+          id: art.id,
+          slug: "",
+          title: "Naskah internal",
+          status: art.status,
+          category: art.category,
+        };
 
-    for (const asset of rows) {
-      const matched = art.coverImage === asset.url || art.blocksJson.includes(asset.url);
-      if (!matched) continue;
-      const list = usageArticlesMap.get(asset.url) ?? [];
-      if (!list.some((item) => item.id === art.id)) {
-        list.push(visibleToActor ? summary : { ...summary, title: "Naskah internal", slug: "" });
-        usageArticlesMap.set(asset.url, list);
+    const matchedUrls = new Set<string>();
+    if (art.coverImage && assetUrlSet.has(art.coverImage)) {
+      matchedUrls.add(art.coverImage);
+    }
+    if (art.blocksJson && art.blocksJson.includes("/api/media/uploads/")) {
+      const matches = art.blocksJson.match(UPLOAD_URL_SCAN_RE);
+      if (matches) {
+        for (const m of matches) {
+          if (assetUrlSet.has(m)) matchedUrls.add(m);
+        }
       }
+    }
+
+    for (const url of matchedUrls) {
+      const list = usageArticlesMap.get(url) ?? [];
+      list.push(summary);
+      usageArticlesMap.set(url, list);
     }
   }
 

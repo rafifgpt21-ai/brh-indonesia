@@ -39,6 +39,19 @@ const trackSchema = z.object({
   campaignId: z.string().min(1),
 });
 
+const batchImpressionsSchema = z.object({
+  action: z.literal("batch_impressions"),
+  items: z
+    .array(
+      z.object({
+        campaignId: z.string().min(1).max(64),
+        count: z.number().int().min(1).max(50).optional().default(1),
+      }),
+    )
+    .min(1)
+    .max(25),
+});
+
 export async function GET() {
   const session = await getCurrentSession();
   if (!session || !getPermissions(session.account).canManageAds) {
@@ -73,12 +86,33 @@ export async function POST(request: Request) {
 
   const prisma = getPrisma();
 
-  // Public tracking for impressions/clicks
+  // Public batched impressions (1 invocation for all visible ad slots in a session!)
+  if (body.action === "batch_impressions") {
+    const parsed = batchImpressionsSchema.safeParse(body);
+    if (!parsed.success) return NextResponse.json({ ok: false }, { status: 400 });
+    const counts = new Map<string, number>();
+    for (const item of parsed.data.items) {
+      counts.set(item.campaignId, (counts.get(item.campaignId) ?? 0) + item.count);
+    }
+    await Promise.all(
+      Array.from(counts.entries()).map(([campaignId, inc]) =>
+        prisma.adCampaign
+          .updateMany({
+            where: { id: campaignId },
+            data: { impressions: { increment: inc } },
+          })
+          .catch(() => {}),
+      ),
+    );
+    return NextResponse.json({ ok: true });
+  }
+
+  // Public tracking for single impression/click
   if (body.action === "impression" || body.action === "click") {
     const parsed = trackSchema.safeParse(body);
     if (!parsed.success) return NextResponse.json({ ok: false }, { status: 400 });
     await prisma.adCampaign
-      .update({
+      .updateMany({
         where: { id: parsed.data.campaignId },
         data:
           parsed.data.action === "impression"

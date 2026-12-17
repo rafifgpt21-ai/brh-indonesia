@@ -4,9 +4,9 @@ import { useCallback, useEffect, useRef } from "react";
 import Link, { type LinkProps } from "next/link";
 import { useRouter } from "next/navigation";
 
-const PREFETCH_TTL_MS = 60_000;
-const MAX_PREFETCH_ENTRIES = 80;
-const HOVER_INTENT_MS = 65;
+const PREFETCH_TTL_MS = 300_000; // 5 minutes (aligned with router staleTimes)
+const MAX_PREFETCH_ENTRIES = 100;
+const HOVER_INTENT_MS = 150; // Avoid wasted prefetches on casual pointer sweeps
 
 const prefetchedUrls = new Map<string, number>();
 
@@ -28,8 +28,9 @@ function canAutoPrefetchNetwork(): boolean {
 
 function shouldPrefetchHref(href: string): boolean {
   if (!href || !href.startsWith("/") || href.startsWith("//")) return false;
-  if (href.startsWith("/api/")) return false;
+  if (href.startsWith("/api/") || href.startsWith("/redaksi")) return false;
   const pathOnly = href.split(/[?#]/)[0] ?? "";
+  if (pathOnly === "/cari" || pathOnly === "/indeks") return false;
   if (SKIP_PREFETCH_EXT_RE.test(pathOnly)) return false;
   return true;
 }
@@ -68,9 +69,10 @@ export type SmartLinkProps = Omit<React.AnchorHTMLAttributes<HTMLAnchorElement>,
   React.RefAttributes<HTMLAnchorElement> &
   LinkProps & {
     /**
-     * Server-light prefetching strategy (default: "intent").
+     * Ultra-low-usage intent prefetching strategy (default: "intent").
      * - "intent": disables Next.js eager viewport prefetch storm (`prefetch={false}`),
-     *   and warms RSC payload ONLY on real user intent (65ms hover, keyboard focus, or touchstart).
+     *   avoids touch-scroll false triggers on mobile, and warms RSC payload ONLY on
+     *   deliberate desktop hover (150ms), mouse pointerdown, or keyboard focus (5m dedup).
      * - "none": never prefetches (use for auth/heavy/external/RSS routes).
      */
     prefetchStrategy?: "intent" | "none";
@@ -82,8 +84,8 @@ export function SmartLink({
   prefetchStrategy = "intent",
   onMouseEnter,
   onMouseLeave,
+  onPointerDown,
   onFocus,
-  onTouchStart,
   target,
   ...rest
 }: SmartLinkProps) {
@@ -134,20 +136,24 @@ export function SmartLink({
     [clearHoverTimer, onMouseLeave],
   );
 
+  const handlePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLAnchorElement>) => {
+      onPointerDown?.(e);
+      // Only warm immediately on mouse press — never on touch scroll gestures!
+      if (e.pointerType === "mouse") {
+        clearHoverTimer();
+        triggerPrefetch();
+      }
+    },
+    [clearHoverTimer, onPointerDown, triggerPrefetch],
+  );
+
   const handleFocus = useCallback(
     (e: React.FocusEvent<HTMLAnchorElement>) => {
       onFocus?.(e);
       triggerPrefetch();
     },
     [onFocus, triggerPrefetch],
-  );
-
-  const handleTouchStart = useCallback(
-    (e: React.TouchEvent<HTMLAnchorElement>) => {
-      onTouchStart?.(e);
-      triggerPrefetch();
-    },
-    [onTouchStart, triggerPrefetch],
   );
 
   return (
@@ -157,8 +163,8 @@ export function SmartLink({
       target={target}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
+      onPointerDown={handlePointerDown}
       onFocus={handleFocus}
-      onTouchStart={handleTouchStart}
       {...rest}
     />
   );

@@ -40,6 +40,7 @@ function pickArticleRasterSource(article: Article): string | null {
 async function handleArticleOg(
   slug: string,
   method: "GET" | "HEAD",
+  versioned: boolean,
 ): Promise<Response> {
   const [{ article }, settings] = await Promise.all([
     getArticleBySlugServer(slug, false),
@@ -59,7 +60,7 @@ async function handleArticleOg(
         focalY: article.coverFocalY,
       });
       if (optimized) {
-        return buildOgImageResponse(optimized.buffer, optimized.contentType, method);
+        return buildOgImageResponse(optimized.buffer, optimized.contentType, method, versioned);
       }
     }
   }
@@ -93,21 +94,23 @@ async function handleArticleOg(
     footerTags,
   });
 
-  return buildOgImageResponse(rendered.buffer, rendered.contentType, method);
+  return buildOgImageResponse(rendered.buffer, rendered.contentType, method, versioned);
 }
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   ctx: RouteContext<"/og/article/[slug]">,
 ) {
   const { slug } = await ctx.params;
-  return handleArticleOg(slug, "GET");
+  const versioned = Boolean(req.nextUrl.searchParams.get("v"));
+  return handleArticleOg(slug, "GET", versioned);
 }
 
 export async function HEAD(
-  _req: NextRequest,
+  req: NextRequest,
   ctx: RouteContext<"/og/article/[slug]">,
 ) {
   const { slug } = await ctx.params;
-  return handleArticleOg(slug, "HEAD");
+  const versioned = Boolean(req.nextUrl.searchParams.get("v"));
+  return handleArticleOg(slug, "HEAD", versioned);
 }

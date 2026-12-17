@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
+import { unstable_cache } from "next/cache";
+import { CACHE_TAGS } from "@/lib/cache-tags";
 import { getPrisma, hasDatabaseConfig } from "@/lib/prisma";
 import { getSiteSettingsServer } from "@/lib/site-config";
 import { resolveSiteBaseUrl } from "@/lib/site-url";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 1800;
 
 function escapeXml(value: string): string {
   return value
@@ -14,14 +16,9 @@ function escapeXml(value: string): string {
     .replace(/'/g, "&apos;");
 }
 
-/** Google News Sitemap — strictly articles published within the last 48 hours */
-export async function GET() {
-  const settings = await getSiteSettingsServer();
-  const baseUrl = resolveSiteBaseUrl(settings.seo.siteUrl);
-  const pubName = settings.brand.siteName || "BRH Indonesia";
-
-  let itemsXml = "";
-  if (hasDatabaseConfig()) {
+const loadRecentNewsForSitemapCached = unstable_cache(
+  async (): Promise<Array<{ slug: string; title: string; publishedAtIso: string; isLiveBlog: boolean }>> => {
+    if (!hasDatabaseConfig()) return [];
     try {
       const prisma = getPrisma();
       const cutoff = new Date(Date.now() - 48 * 60 * 60 * 1000);
@@ -37,28 +34,45 @@ export async function GET() {
         take: 200,
         select: { slug: true, title: true, publishedAt: true, isLiveBlog: true },
       });
+      return recent.map((a) => ({
+        slug: a.slug,
+        title: a.title,
+        publishedAtIso: (a.publishedAt ?? new Date()).toISOString(),
+        isLiveBlog: a.isLiveBlog,
+      }));
+    } catch {
+      return [];
+    }
+  },
+  ["news-sitemap-48h"],
+  { revalidate: 1800, tags: [CACHE_TAGS.ARTICLES] },
+);
 
-      itemsXml = recent
-        .map((a) => {
-          const loc = `${baseUrl}${a.isLiveBlog ? "/live/" : "/berita/"}${a.slug}`;
-          const pubDate = (a.publishedAt ?? new Date()).toISOString();
-          return `  <url>
+/** Google News Sitemap — strictly articles published within the last 48 hours */
+export async function GET() {
+  const [settings, recent] = await Promise.all([
+    getSiteSettingsServer(),
+    loadRecentNewsForSitemapCached(),
+  ]);
+  const baseUrl = resolveSiteBaseUrl(settings.seo.siteUrl);
+  const pubName = settings.brand.siteName || "BRH Indonesia";
+
+  const itemsXml = recent
+    .map((a) => {
+      const loc = `${baseUrl}${a.isLiveBlog ? "/live/" : "/berita/"}${a.slug}`;
+      return `  <url>
     <loc>${escapeXml(loc)}</loc>
     <news:news>
       <news:publication>
         <news:name>${escapeXml(pubName)}</news:name>
         <news:language>id</news:language>
       </news:publication>
-      <news:publication_date>${escapeXml(pubDate)}</news:publication_date>
+      <news:publication_date>${escapeXml(a.publishedAtIso)}</news:publication_date>
       <news:title>${escapeXml(a.title)}</news:title>
     </news:news>
   </url>`;
-        })
-        .join("\n");
-    } catch {
-      itemsXml = "";
-    }
-  }
+    })
+    .join("\n");
 
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
@@ -69,7 +83,9 @@ ${itemsXml}
   return new NextResponse(xml, {
     headers: {
       "Content-Type": "application/xml; charset=utf-8",
-      "Cache-Control": "public, s-maxage=120, stale-while-revalidate=300",
+      "Cache-Control": "public, max-age=300, s-maxage=1800, stale-while-revalidate=86400",
+      "CDN-Cache-Control": "public, s-maxage=1800, stale-while-revalidate=86400",
+      "Vercel-CDN-Cache-Control": "public, s-maxage=1800, stale-while-revalidate=86400",
     },
   });
 }

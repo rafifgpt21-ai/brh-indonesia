@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { unstable_cache } from "next/cache";
 import { z } from "zod";
 import { getCurrentSession } from "@/lib/auth";
 import { CACHE_TAGS, invalidateCacheTags } from "@/lib/cache-tags";
@@ -23,32 +24,98 @@ const patchEntrySchema = z.object({
   content: z.string().trim().min(4).max(3000).optional(),
 });
 
+const loadPublicLiveBlogCached = unstable_cache(
+  async (idOrSlug: string) => {
+    const prisma = getPrisma();
+    const article = await prisma.article.findFirst({
+      where: { OR: [{ id: idOrSlug }, { slug: idOrSlug }] },
+      select: { id: true, title: true, slug: true, liveBlogStatus: true, isLiveBlog: true, updatedAt: true },
+    });
+    if (!article) return null;
+
+    const rows = await prisma.liveBlogEntry.findMany({
+      where: { articleId: article.id, status: "PUBLISHED" },
+      include: { author: { select: AUTHOR_SELECT } },
+      orderBy: [{ isPinned: "desc" }, { createdAt: "desc" }],
+      take: 100,
+    });
+    const entries = rows.map(serializeLiveEntry);
+    const version = `${article.liveBlogStatus}:${article.updatedAt.getTime()}:${entries.length}:${entries[0]?.id ?? ""}`;
+    return {
+      article: {
+        id: article.id,
+        title: article.title,
+        slug: article.slug,
+        liveBlogStatus: article.liveBlogStatus,
+        isLiveBlog: article.isLiveBlog,
+      },
+      entries,
+      etag: `"live-${version}"`,
+    };
+  },
+  ["public-live-blog-entries"],
+  { revalidate: 30, tags: [CACHE_TAGS.ARTICLES] },
+);
+
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   ctx: RouteContext<"/api/articles/[id]/live">,
 ) {
   const { id } = await ctx.params;
-  const session = await getCurrentSession();
-  const prisma = getPrisma();
+  const scope = request.nextUrl.searchParams.get("scope");
 
-  const article = await prisma.article.findFirst({
-    where: { OR: [{ id }, { slug: id }] },
-    select: { id: true, title: true, slug: true, liveBlogStatus: true, isLiveBlog: true },
-  });
-  if (!article) return NextResponse.json({ ok: false, error: "Liputan langsung tidak ditemukan." }, { status: 404 });
+  // Studio scope requires auth and returns unpublished PENDING entries too
+  if (scope === "studio") {
+    const session = await getCurrentSession();
+    if (!session) {
+      return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
+    }
+    const prisma = getPrisma();
+    const article = await prisma.article.findFirst({
+      where: { OR: [{ id }, { slug: id }] },
+      select: { id: true, title: true, slug: true, liveBlogStatus: true, isLiveBlog: true },
+    });
+    if (!article) return NextResponse.json({ ok: false, error: "Liputan langsung tidak ditemukan." }, { status: 404 });
 
-  const rows = await prisma.liveBlogEntry.findMany({
-    where: session ? { articleId: article.id } : { articleId: article.id, status: "PUBLISHED" },
-    include: { author: { select: AUTHOR_SELECT } },
-    orderBy: [{ isPinned: "desc" }, { createdAt: "desc" }],
-    take: 100,
-  });
+    const rows = await prisma.liveBlogEntry.findMany({
+      where: { articleId: article.id },
+      include: { author: { select: AUTHOR_SELECT } },
+      orderBy: [{ isPinned: "desc" }, { createdAt: "desc" }],
+      take: 100,
+    });
 
-  return NextResponse.json({
-    ok: true,
-    article,
-    entries: rows.map(serializeLiveEntry),
-  });
+    return NextResponse.json(
+      { ok: true, article, entries: rows.map(serializeLiveEntry) },
+      { headers: { "Cache-Control": "private, no-store" } },
+    );
+  }
+
+  // Public readers share a single Edge CDN + unstable_cache snapshot (eliminates N-reader fan-out DB load!)
+  const data = await loadPublicLiveBlogCached(id);
+  if (!data) {
+    return NextResponse.json({ ok: false, error: "Liputan langsung tidak ditemukan." }, { status: 404 });
+  }
+
+  const cacheHeaders = {
+    ETag: data.etag,
+    "Cache-Control": "public, max-age=15, s-maxage=30, stale-while-revalidate=120",
+    "CDN-Cache-Control": "public, s-maxage=30, stale-while-revalidate=120",
+    "Vercel-CDN-Cache-Control": "public, s-maxage=30, stale-while-revalidate=120",
+  };
+
+  const ifNoneMatch = request.headers.get("if-none-match");
+  if (ifNoneMatch && ifNoneMatch.includes(data.etag)) {
+    return new NextResponse(null, { status: 304, headers: cacheHeaders });
+  }
+
+  return NextResponse.json(
+    {
+      ok: true,
+      article: data.article,
+      entries: data.entries,
+    },
+    { headers: cacheHeaders },
+  );
 }
 
 export async function POST(
@@ -137,6 +204,7 @@ export async function PATCH(
   const prisma = getPrisma();
   const existing = await prisma.liveBlogEntry.findFirst({
     where: { id: parsed.data.entryId, articleId: id },
+    include: { article: { select: { slug: true } } },
   });
   if (!existing) return NextResponse.json({ ok: false, error: "Entri tidak ditemukan." }, { status: 404 });
 
@@ -151,7 +219,10 @@ export async function PATCH(
     include: { author: { select: AUTHOR_SELECT } },
   });
 
-  invalidateCacheTags([CACHE_TAGS.ARTICLES]);
+  invalidateCacheTags(
+    [CACHE_TAGS.ARTICLES],
+    existing.article?.slug ? [`/live/${existing.article.slug}`, `/berita/${existing.article.slug}`] : [],
+  );
   return NextResponse.json({ ok: true, entry: serializeLiveEntry(updated) });
 }
 
@@ -166,7 +237,10 @@ export async function DELETE(
   if (!entryId) return NextResponse.json({ ok: false, error: "ID entri wajib diisi." }, { status: 400 });
 
   const prisma = getPrisma();
-  const entry = await prisma.liveBlogEntry.findFirst({ where: { id: entryId, articleId: id } });
+  const entry = await prisma.liveBlogEntry.findFirst({
+    where: { id: entryId, articleId: id },
+    include: { article: { select: { slug: true } } },
+  });
   if (!entry) return NextResponse.json({ ok: false, error: "Entri tidak ditemukan." }, { status: 404 });
 
   if (entry.authorId !== session.account.id && !getPermissions(session.account).canEditAnyArticle) {
@@ -174,6 +248,9 @@ export async function DELETE(
   }
 
   await prisma.liveBlogEntry.delete({ where: { id: entry.id } });
-  invalidateCacheTags([CACHE_TAGS.ARTICLES]);
+  invalidateCacheTags(
+    [CACHE_TAGS.ARTICLES],
+    entry.article?.slug ? [`/live/${entry.article.slug}`, `/berita/${entry.article.slug}`] : [],
+  );
   return NextResponse.json({ ok: true });
 }

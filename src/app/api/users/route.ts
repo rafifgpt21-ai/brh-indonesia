@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { getCurrentSession } from "@/lib/auth";
+import { CACHE_TAGS, invalidateCacheTags } from "@/lib/cache-tags";
 import {
   EDITOR_ROLES,
   type EditorRole,
@@ -282,6 +283,8 @@ export async function POST(request: Request) {
       },
     },
   });
+
+  invalidateCacheTags([CACHE_TAGS.SETTINGS], ["/redaksi-kami", `/penulis/${created.username}`, "/sitemap.xml"]);
 
   return NextResponse.json(
     {

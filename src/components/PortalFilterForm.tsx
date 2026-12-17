@@ -13,12 +13,14 @@ export function IndeksFilterForm({
   initialFormat,
   initialDateFrom,
   initialDateTo,
+  onNavigate,
 }: {
   categories: CategoryItem[];
   initialCategorySlug: string;
   initialFormat: string;
   initialDateFrom: string;
   initialDateTo: string;
+  onNavigate?: (href: string) => void;
 }) {
   const { navigateInstant } = useInstantNavigation();
   const [categorySlug, setCategorySlug] = useState(initialCategorySlug);
@@ -34,7 +36,9 @@ export function IndeksFilterForm({
     if (dateFrom) params.set("dari", dateFrom);
     if (dateTo) params.set("sampai", dateTo);
     const qs = params.toString();
-    navigateInstant(qs ? `/indeks?${qs}` : "/indeks");
+    const target = qs ? `/indeks?${qs}` : "/indeks";
+    if (onNavigate) onNavigate(target);
+    else navigateInstant(target);
   };
 
   const hasFilters = Boolean(
@@ -98,7 +102,11 @@ export function IndeksFilterForm({
           Terapkan
         </button>
         {hasFilters && (
-          <SmartLink href="/indeks" className="btn-ghost">
+          <SmartLink
+            href="/indeks"
+            className="btn-ghost"
+            data-no-instant-skeleton={onNavigate ? "true" : undefined}
+          >
             Reset
           </SmartLink>
         )}
@@ -111,10 +119,12 @@ export function SearchFilterForm({
   categories,
   initialQuery,
   initialCategorySlug,
+  onNavigate,
 }: {
   categories: CategoryItem[];
   initialQuery: string;
   initialCategorySlug: string;
+  onNavigate?: (href: string) => void;
 }) {
   const { navigateInstant } = useInstantNavigation();
   const [query, setQuery] = useState(initialQuery);
@@ -127,7 +137,9 @@ export function SearchFilterForm({
     if (trimmed) params.set("q", trimmed);
     if (categorySlug) params.set("rubrik", categorySlug);
     const qs = params.toString();
-    navigateInstant(qs ? `/cari?${qs}` : "/cari");
+    const target = qs ? `/cari?${qs}` : "/cari";
+    if (onNavigate) onNavigate(target);
+    else navigateInstant(target);
   };
 
   return (

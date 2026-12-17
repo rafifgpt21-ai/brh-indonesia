@@ -13,6 +13,9 @@ const SAFE_PLACEHOLDER_RE = /^[a-z0-9][a-z0-9-]*\.(jpg|jpeg|png|webp|avif)$/i;
 const MAX_OG_BYTES = 260 * 1024; // Comfortably below WhatsApp's ~300 KB link-preview limit
 const MAX_EXTERNAL_FETCH_BYTES = 8 * 1024 * 1024;
 const OG_CACHE_CONTROL = "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800";
+const OG_CDN_CACHE_CONTROL = "public, s-maxage=86400, stale-while-revalidate=604800";
+const OG_VERSIONED_CACHE_CONTROL = "public, max-age=604800, s-maxage=31536000, immutable";
+const OG_VERSIONED_CDN_CACHE_CONTROL = "public, s-maxage=31536000, immutable";
 
 let cachedBrandMarkDataUri: string | null | undefined;
 
@@ -87,12 +90,19 @@ export async function loadRasterImageBytes(
     return Buffer.from(found.bytes);
   }
 
-  // 2. Placeholder media (/api/media/placeholders/<filename>)
+  // 2. Placeholder media (/api/media/placeholders/<filename>) — prefer bundled local static file first (0 R2 ops!)
   if (trimmed.startsWith(PLACEHOLDER_URL_PREFIX)) {
     const filename = decodeURIComponent(
       trimmed.slice(PLACEHOLDER_URL_PREFIX.length).split("?")[0] ?? "",
     );
     if (!SAFE_PLACEHOLDER_RE.test(filename)) return null;
+
+    try {
+      const localPath = path.resolve(process.cwd(), "public/images/news", filename);
+      return await readFile(localPath);
+    } catch {
+      // Fall through to R2 for custom non-bundled placeholders
+    }
 
     if (hasR2Config()) {
       try {
@@ -108,16 +118,11 @@ export async function loadRasterImageBytes(
           return Buffer.from(bytes);
         }
       } catch {
-        // Fall through to local public fallback
+        return null;
       }
     }
 
-    try {
-      const localPath = path.resolve(process.cwd(), "public/images/news", filename);
-      return await readFile(localPath);
-    } catch {
-      return null;
-    }
+    return null;
   }
 
   // 3. Static local asset inside `public/`
@@ -630,11 +635,14 @@ export function buildOgImageResponse(
   buffer: Buffer,
   contentType = "image/jpeg",
   method: "GET" | "HEAD" = "GET",
+  versioned = false,
 ): Response {
   const headers: Record<string, string> = {
     "Content-Type": contentType,
     "Content-Length": String(buffer.byteLength),
-    "Cache-Control": OG_CACHE_CONTROL,
+    "Cache-Control": versioned ? OG_VERSIONED_CACHE_CONTROL : OG_CACHE_CONTROL,
+    "CDN-Cache-Control": versioned ? OG_VERSIONED_CDN_CACHE_CONTROL : OG_CDN_CACHE_CONTROL,
+    "Vercel-CDN-Cache-Control": versioned ? OG_VERSIONED_CDN_CACHE_CONTROL : OG_CDN_CACHE_CONTROL,
     "X-Content-Type-Options": "nosniff",
   };
   return new Response(method === "HEAD" ? null : new Uint8Array(buffer), {

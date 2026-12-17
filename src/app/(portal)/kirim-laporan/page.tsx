@@ -3,7 +3,7 @@ import { PublicSubmissionForm } from "@/components/PublicSubmissionForm";
 import { buildPortalPageMetadata } from "@/lib/og-metadata";
 import { getSiteSettingsServer } from "@/lib/site-config";
 
-export const revalidate = 300;
+export const revalidate = 86400;
 
 export async function generateMetadata(): Promise<Metadata> {
   const settings = await getSiteSettingsServer();

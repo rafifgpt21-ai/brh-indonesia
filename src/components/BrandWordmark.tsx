@@ -1,4 +1,3 @@
-import Image from "next/image";
 import { SmartLink } from "./SmartLink";
 
 interface BrandWordmarkProps {
@@ -17,14 +16,17 @@ export function BrandWordmark({
   const markHeight = compact ? 24 : 30;
   const markWidth = Math.round(markHeight * (988 / 332));
 
+  // Uses pre-sized 7.9 KB Retina 3x WebP static asset -> 0 Vercel Image Optimization transforms
   const content = (
     <span className="brand-wordmark" data-compact={compact ? "true" : undefined}>
-      <Image
-        src="/brand/brh-mark.png"
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src="/brand/brh-mark-nav.webp"
         alt="BRH"
         width={markWidth}
         height={markHeight}
-        preload
+        decoding="async"
+        fetchPriority="high"
         className="brand-mark-img"
       />
       {!compact && <span className="brand-wordmark-text">{suffix}</span>}
