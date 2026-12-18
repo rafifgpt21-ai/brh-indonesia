@@ -3,7 +3,7 @@ import { z } from "zod";
 import { recordAuditLog } from "@/lib/audit";
 import { getClientMetadata, getCurrentSession } from "@/lib/auth";
 import { CACHE_TAGS, invalidateCacheTags } from "@/lib/cache-tags";
-import { getPermissions } from "@/lib/permissions";
+import { getPermissions, hasAnyTokenScope, hasTokenScope } from "@/lib/permissions";
 import { getPrisma, hasDatabaseConfig } from "@/lib/prisma";
 import { serializeHomepageLayout } from "@/lib/serializers";
 import { DEFAULT_HOMEPAGE_SECTIONS } from "@/lib/site-config";
@@ -62,6 +62,9 @@ const saveLayoutSchema = z.object({
 export async function GET() {
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
+  if (!hasTokenScope(session.account, "studio:read")) {
+    return NextResponse.json({ ok: false, error: "Token tidak memiliki izin membaca beranda (studio:read)." }, { status: 403 });
+  }
   if (!hasDatabaseConfig()) {
     return NextResponse.json({ ok: true, published: null, draft: null, history: [] });
   }
@@ -114,6 +117,14 @@ export async function POST(request: Request) {
   }
 
   const data = parsed.data;
+  if (session.authType === "api_token") {
+    if (data.action === "save_draft" && !hasAnyTokenScope(session.account, ["homepage:draft", "homepage:publish"])) {
+      return NextResponse.json({ ok: false, error: "Token tidak memiliki izin menyimpan draf beranda (homepage:draft)." }, { status: 403 });
+    }
+    if ((data.action === "publish" || data.action === "restore") && !hasTokenScope(session.account, "homepage:publish")) {
+      return NextResponse.json({ ok: false, error: "Token tidak memiliki izin menerbitkan/memulihkan beranda (homepage:publish)." }, { status: 403 });
+    }
+  }
   const prisma = getPrisma();
   const { ipAddress } = await getClientMetadata();
 

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { createEmptyBlock } from "@/lib/article-blocks";
 import { getCurrentSession } from "@/lib/auth";
 import { slugify } from "@/lib/format";
-import { getPermissions } from "@/lib/permissions";
+import { getPermissions, hasAnyTokenScope, hasTokenScope } from "@/lib/permissions";
 import { getPrisma, hasDatabaseConfig } from "@/lib/prisma";
 import { ARTICLE_PUBLIC_INCLUDE } from "@/lib/public-data";
 import { serializeArticle, serializeAssignment } from "@/lib/serializers";
@@ -34,6 +34,9 @@ const patchSchema = z.object({
 export async function GET() {
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
+  if (!hasTokenScope(session.account, "studio:read")) {
+    return NextResponse.json({ ok: false, error: "Token tidak memiliki izin membaca agenda liputan (studio:read)." }, { status: 403 });
+  }
   if (!hasDatabaseConfig()) return NextResponse.json({ ok: true, assignments: [] });
 
   const prisma = getPrisma();
@@ -52,6 +55,9 @@ export async function GET() {
 export async function POST(request: Request) {
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
+  if (session.authType === "api_token" && !hasAnyTokenScope(session.account, ["articles:write_draft", "articles:publish", "community:moderate"])) {
+    return NextResponse.json({ ok: false, error: "Token tidak memiliki izin membuat agenda liputan." }, { status: 403 });
+  }
 
   let body: unknown;
   try {
@@ -150,6 +156,9 @@ export async function POST(request: Request) {
 export async function PATCH(request: Request) {
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
+  if (session.authType === "api_token" && !hasAnyTokenScope(session.account, ["articles:write_draft", "articles:publish", "community:moderate"])) {
+    return NextResponse.json({ ok: false, error: "Token tidak memiliki izin mengubah agenda liputan." }, { status: 403 });
+  }
   let body: unknown;
   try {
     body = await request.json();
@@ -166,6 +175,9 @@ export async function PATCH(request: Request) {
 
   // 1-click "Mulai Tulis Naskah" atomically creates & returns full linked DRAFT article (never copies internal markers!)
   if (d.action === "start_draft") {
+    if (session.authType === "api_token" && !hasTokenScope(session.account, "articles:write_draft")) {
+      return NextResponse.json({ ok: false, error: "Token tidak memiliki izin membuat draf artikel (articles:write_draft)." }, { status: 403 });
+    }
     if (existing.linkedArticleId) {
       const existingArticle = await prisma.article.findUnique({
         where: { id: existing.linkedArticleId },
@@ -266,6 +278,9 @@ export async function PATCH(request: Request) {
 export async function DELETE(request: NextRequest) {
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
+  if (session.authType === "api_token" && !hasAnyTokenScope(session.account, ["articles:write_draft", "articles:publish"])) {
+    return NextResponse.json({ ok: false, error: "Token tidak memiliki izin menghapus agenda liputan." }, { status: 403 });
+  }
   const id = request.nextUrl.searchParams.get("id");
   if (!id) return NextResponse.json({ ok: false, error: "ID wajib diisi." }, { status: 400 });
   const prisma = getPrisma();

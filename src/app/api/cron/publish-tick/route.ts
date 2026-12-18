@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getCurrentSession } from "@/lib/auth";
+import { hasTokenScope } from "@/lib/permissions";
 import { CACHE_TAGS, invalidateCacheTags } from "@/lib/cache-tags";
 import { INTERNAL_CRON_HEADER, isValidInternalCronToken } from "@/lib/internal-cron";
 import { getPrisma, hasDatabaseConfig } from "@/lib/prisma";
@@ -124,6 +125,9 @@ export async function POST(request: NextRequest) {
 
     if (!session && (!envSecret || authHeader !== envSecret)) {
       return NextResponse.json({ ok: false, error: "Tidak diizinkan." }, { status: 401 });
+    }
+    if (session?.authType === "api_token" && !hasTokenScope(session.account, "cron:trigger") && (!envSecret || authHeader !== envSecret)) {
+      return NextResponse.json({ ok: false, error: "Token tidak memiliki izin menjalankan cron tick (cron:trigger)." }, { status: 403 });
     }
   }
 

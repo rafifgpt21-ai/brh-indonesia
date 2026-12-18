@@ -18,6 +18,9 @@ const verifySchema = z.object({
 export async function POST() {
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
+  if (session.authType === "api_token") {
+    return NextResponse.json({ ok: false, error: "Pengaturan 2FA hanya dapat dilakukan melalui sesi login web." }, { status: 403 });
+  }
 
   const secret = generateTotpSecret();
   const prisma = getPrisma();
@@ -45,6 +48,9 @@ export async function POST() {
 export async function PATCH(request: Request) {
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
+  if (session.authType === "api_token") {
+    return NextResponse.json({ ok: false, error: "Pengaturan 2FA hanya dapat dilakukan melalui sesi login web." }, { status: 403 });
+  }
 
   let body: unknown;
   try {
@@ -90,6 +96,9 @@ export async function PATCH(request: Request) {
 export async function DELETE() {
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
+  if (session.authType === "api_token") {
+    return NextResponse.json({ ok: false, error: "Pengaturan 2FA hanya dapat dilakukan melalui sesi login web." }, { status: 403 });
+  }
 
   const prisma = getPrisma();
   await prisma.editorAccount.update({

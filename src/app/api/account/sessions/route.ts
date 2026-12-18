@@ -7,6 +7,9 @@ export async function GET() {
   if (!session) {
     return NextResponse.json({ ok: false, error: "Tidak terautentikasi." }, { status: 401 });
   }
+  if (session.authType === "api_token") {
+    return NextResponse.json({ ok: false, error: "Manajemen sesi perangkat hanya tersedia melalui login web." }, { status: 403 });
+  }
 
   const sessions = await getAccountSessions(session.account.id, session.sessionId);
   return NextResponse.json({ ok: true, sessions });
@@ -16,6 +19,9 @@ export async function DELETE(request: NextRequest) {
   const session = await getCurrentSession();
   if (!session) {
     return NextResponse.json({ ok: false, error: "Tidak terautentikasi." }, { status: 401 });
+  }
+  if (session.authType === "api_token") {
+    return NextResponse.json({ ok: false, error: "Manajemen sesi perangkat hanya tersedia melalui login web." }, { status: 403 });
   }
 
   const allOthers = request.nextUrl.searchParams.get("allOthers") === "true";

@@ -10,7 +10,9 @@ import {
   canDeleteSpecificArticle,
   canEditArticle,
   getPermissions,
+  hasAnyTokenScope,
   hasExpertClearance,
+  hasTokenScope,
 } from "@/lib/permissions";
 import { getPrisma } from "@/lib/prisma";
 import { ARTICLE_PUBLIC_INCLUDE, AUTHOR_SELECT, syncArticleSearchIndex } from "@/lib/public-data";
@@ -23,11 +25,13 @@ const patchSchema = z.object({
     .enum(["DRAFT", "IN_REVIEW", "SCHEDULED", "PUBLISHED", "ARCHIVED", "RETRACTED"])
     .optional(),
   retractionReason: z.string().trim().max(500).optional().nullable(),
+  scheduledAt: z.string().trim().optional().nullable(),
   isLead: z.boolean().optional(),
   isBreaking: z.boolean().optional(),
   liveBlogStatus: z.enum(["LIVE", "ENDED"]).optional(),
   restoreFromTrash: z.boolean().optional(),
   lockAction: z.enum(["lock", "unlock", "force_lock"]).optional(),
+  expectedUpdatedAt: z.string().trim().optional().nullable(),
 });
 
 export async function GET(
@@ -43,20 +47,23 @@ export async function GET(
     include: {
       ...ARTICLE_PUBLIC_INCLUDE,
       lockedBy: { select: { name: true } },
-      notes: session
-        ? {
-            include: { author: { select: AUTHOR_SELECT } },
-            orderBy: { createdAt: "desc" },
-          }
-        : false,
+      notes:
+        session && hasTokenScope(session.account, "studio:read")
+          ? {
+              include: { author: { select: AUTHOR_SELECT } },
+              orderBy: { createdAt: "desc" },
+            }
+          : false,
     },
   });
 
-  if (!row || (row.deletedAt && !session)) {
+  const canReadStudio = Boolean(session && hasTokenScope(session.account, "studio:read"));
+
+  if (!row || (row.deletedAt && !canReadStudio)) {
     return NextResponse.json({ ok: false, error: "Artikel tidak ditemukan." }, { status: 404 });
   }
 
-  if (row.status !== "PUBLISHED" && row.status !== "RETRACTED" && !session) {
+  if (row.status !== "PUBLISHED" && row.status !== "RETRACTED" && !canReadStudio) {
     return NextResponse.json({ ok: false, error: "Artikel tidak ditemukan." }, { status: 404 });
   }
 
@@ -121,6 +128,23 @@ export async function PATCH(
   const account = session.account;
   const perms = getPermissions(account);
 
+  // Optimistic concurrency guard
+  if (data.expectedUpdatedAt) {
+    const expectedMs = new Date(data.expectedUpdatedAt).getTime();
+    if (!Number.isNaN(expectedMs) && Math.abs(target.updatedAt.getTime() - expectedMs) > 5) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: "CONFLICT",
+          currentUpdatedAt: target.updatedAt.toISOString(),
+          error:
+            "Naskah telah diubah oleh pihak lain. Tarik versi terbaru terlebih dahulu sebelum menerapkan perubahan.",
+        },
+        { status: 409 },
+      );
+    }
+  }
+
   const targetExpertInfo = target.expert
     ? {
         id: target.expert.id,
@@ -156,6 +180,9 @@ export async function PATCH(
       Boolean(target.lockedAt && target.lockedAt > tenMinAgo);
 
     if (data.lockAction === "lock") {
+      if (session.authType === "api_token" && !hasAnyTokenScope(account, ["articles:write_draft", "articles:publish"])) {
+        return NextResponse.json({ ok: false, error: "Token tidak memiliki izin mengunci sunting naskah." }, { status: 403 });
+      }
       if (isActivelyLockedByOther) {
         return NextResponse.json(
           {
@@ -240,8 +267,32 @@ export async function PATCH(
         { status: 403 },
       );
     }
+    if (session.authType === "api_token" && !hasTokenScope(account, "articles:delete_trash")) {
+      return NextResponse.json(
+        { ok: false, error: "Token tidak memiliki izin memulihkan naskah (articles:delete_trash)." },
+        { status: 403 },
+      );
+    }
     updateData.deletedAt = null;
     updateData.status = "DRAFT";
+  }
+
+  if (data.scheduledAt !== undefined) {
+    if (!perms.canPublish) {
+      return NextResponse.json(
+        { ok: false, error: "Anda tidak memiliki izin menjadwalkan tayang berita." },
+        { status: 403 },
+      );
+    }
+    if (data.scheduledAt === null || data.scheduledAt === "") {
+      updateData.scheduledAt = null;
+    } else {
+      const candidate = new Date(data.scheduledAt);
+      if (Number.isNaN(candidate.getTime())) {
+        return NextResponse.json({ ok: false, error: "Format tanggal jadwal tayang tidak valid." }, { status: 400 });
+      }
+      updateData.scheduledAt = candidate;
+    }
   }
 
   if (data.status !== undefined) {
@@ -252,6 +303,20 @@ export async function PATCH(
       );
     }
     const nextStatus = data.status;
+    if (session.authType === "api_token") {
+      if (nextStatus === "IN_REVIEW" && !hasAnyTokenScope(account, ["articles:submit_review", "articles:publish"])) {
+        return NextResponse.json(
+          { ok: false, error: "Token tidak memiliki izin mengajukan ke review (articles:submit_review)." },
+          { status: 403 },
+        );
+      }
+      if (nextStatus === "DRAFT" && !hasAnyTokenScope(account, ["articles:write_draft", "articles:publish"])) {
+        return NextResponse.json(
+          { ok: false, error: "Token tidak memiliki izin mengubah status ke draf (articles:write_draft)." },
+          { status: 403 },
+        );
+      }
+    }
     if ((nextStatus === "PUBLISHED" || nextStatus === "SCHEDULED") && !perms.canPublish) {
       return NextResponse.json(
         { ok: false, error: "Anda tidak memiliki izin menerbitkan berita." },
@@ -269,7 +334,7 @@ export async function PATCH(
         );
       }
     }
-    if (nextStatus === "SCHEDULED" && !target.scheduledAt) {
+    if (nextStatus === "SCHEDULED" && !target.scheduledAt && !updateData.scheduledAt) {
       return NextResponse.json(
         { ok: false, error: "Atur tanggal & jam jadwal tayang di editor terlebih dahulu." },
         { status: 400 },
@@ -313,6 +378,12 @@ export async function PATCH(
   }
 
   if (data.liveBlogStatus !== undefined) {
+    if (session.authType === "api_token" && !hasAnyTokenScope(account, ["live:write", "live:moderate"])) {
+      return NextResponse.json(
+        { ok: false, error: "Token tidak memiliki izin mengubah status liputan langsung." },
+        { status: 403 },
+      );
+    }
     if (
       !canEditArticle(account, {
         authorId: target.authorId,
@@ -513,6 +584,16 @@ export async function DELETE(
 
   if (!target) {
     return NextResponse.json({ ok: false, error: "Artikel tidak ditemukan." }, { status: 404 });
+  }
+
+  if (session.authType === "api_token") {
+    const needed = permanent ? "articles:delete_permanent" : "articles:delete_trash";
+    if (!hasTokenScope(session.account, needed)) {
+      return NextResponse.json(
+        { ok: false, error: `Token tidak memiliki izin ${permanent ? "hapus permanen" : "memindahkan ke sampah"} (${needed}).` },
+        { status: 403 },
+      );
+    }
   }
 
   if (

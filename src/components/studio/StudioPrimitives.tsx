@@ -28,6 +28,7 @@ import {
   IconRotateCcw,
   IconSearch,
   IconSettings,
+  IconSparkles,
   IconTrash,
   IconUser,
   IconUsers,
@@ -844,6 +845,21 @@ export function CommandPalette({
               run: () => {
                 onClose();
                 onNavigate({ tab: "portal", view: "pages", page: "tentang" });
+              },
+            },
+          ]
+        : []),
+      ...(perms.canManageAccounts
+        ? [
+            {
+              id: "act-ai-cli",
+              group: "Aksi" as const,
+              title: "Asisten AI & CLI (Kunci Akses)",
+              meta: "Pengaturan · Lanjutan · Token",
+              icon: <IconSparkles size={15} />,
+              run: () => {
+                onClose();
+                onNavigate({ tab: "preferences", view: "advanced", panel: "tokens" });
               },
             },
           ]

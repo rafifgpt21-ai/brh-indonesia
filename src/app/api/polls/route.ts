@@ -5,7 +5,7 @@ import { getClientMetadata, getCurrentSession } from "@/lib/auth";
 import { CACHE_TAGS, invalidateCacheTags } from "@/lib/cache-tags";
 import type { PollItem } from "@/lib/news-types";
 import { sha256Hex } from "@/lib/password";
-import { getPermissions } from "@/lib/permissions";
+import { getPermissions, hasTokenScope } from "@/lib/permissions";
 import { getPrisma, hasDatabaseConfig } from "@/lib/prisma";
 
 const createPollSchema = z.object({
@@ -169,6 +169,9 @@ export async function POST(request: Request) {
 
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
+  if (!hasTokenScope(session.account, "community:moderate")) {
+    return NextResponse.json({ ok: false, error: "Token tidak memiliki izin membuat jajak pendapat (community:moderate)." }, { status: 403 });
+  }
   const parsed = createPollSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ ok: false, error: parsed.error.issues[0]?.message ?? "Data jajak pendapat tidak valid." }, { status: 400 });
@@ -199,7 +202,7 @@ export async function PATCH(request: Request) {
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
   const perms = getPermissions(session.account);
-  if (!perms.canModerateCommunity && !perms.canEditAnyArticle) {
+  if ((!perms.canModerateCommunity && !perms.canEditAnyArticle) || !hasTokenScope(session.account, "community:moderate")) {
     return NextResponse.json({ ok: false, error: "Tidak memiliki izin." }, { status: 403 });
   }
   const body = (await request.json().catch(() => ({}))) as { id?: string; active?: boolean };
@@ -217,6 +220,9 @@ export async function PATCH(request: Request) {
 export async function DELETE(request: NextRequest) {
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
+  if (!hasTokenScope(session.account, "community:moderate")) {
+    return NextResponse.json({ ok: false, error: "Token tidak memiliki izin menghapus jajak pendapat (community:moderate)." }, { status: 403 });
+  }
   const id = request.nextUrl.searchParams.get("id");
   if (!id) return NextResponse.json({ ok: false, error: "ID wajib diisi." }, { status: 400 });
   const prisma = getPrisma();

@@ -20,6 +20,7 @@ export type AdvancedPanelId =
   | "seo"
   | "features"
   | "integrations"
+  | "tokens"
   | "feeds"
   | "system"
   | "audit";
@@ -63,8 +64,10 @@ export function getAllowedAdvancedPanels(perms: EditorPermissions): AdvancedPane
   const panels: AdvancedPanelId[] = [];
   if (perms.canManagePages) panels.push("menus");
   if (perms.canManageRubrics) panels.push("locations");
-  if (perms.canManageSettings) panels.push("seo", "features", "integrations", "system");
+  if (perms.canManageSettings) panels.push("seo", "features", "integrations");
+  if (perms.canManageAccounts) panels.push("tokens");
   if (perms.canDistribute || perms.canManageSettings) panels.push("feeds");
+  if (perms.canManageSettings) panels.push("system");
   if (perms.canViewAuditLog) panels.push("audit");
   return panels;
 }
@@ -102,6 +105,8 @@ const LEGACY_TAB_MAP: Record<string, Partial<StudioRoute>> = {
   settings: { tab: "preferences", view: "site" },
   pages: { tab: "preferences", view: "advanced", panel: "menus" },
   audit: { tab: "preferences", view: "advanced", panel: "audit" },
+  tokens: { tab: "preferences", view: "advanced", panel: "tokens" },
+  cli: { tab: "preferences", view: "advanced", panel: "tokens" },
 };
 
 const VALID_TABS = new Set<StudioTab>([
@@ -128,6 +133,7 @@ const VALID_PANELS = new Set<AdvancedPanelId>([
   "seo",
   "features",
   "integrations",
+  "tokens",
   "feeds",
   "system",
   "audit",

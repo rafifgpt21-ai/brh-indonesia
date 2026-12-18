@@ -3,7 +3,7 @@ import { z } from "zod";
 import { recordAuditLog } from "@/lib/audit";
 import { getClientMetadata, getCurrentSession } from "@/lib/auth";
 import { CACHE_TAGS, invalidateCacheTags } from "@/lib/cache-tags";
-import { getPermissions } from "@/lib/permissions";
+import { getPermissions, hasTokenScope } from "@/lib/permissions";
 import { getPrisma, hasDatabaseConfig } from "@/lib/prisma";
 import { serializeRedirect } from "@/lib/serializers";
 
@@ -28,6 +28,9 @@ function normalizePath(p: string): string {
 export async function GET() {
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
+  if (!hasTokenScope(session.account, "studio:read")) {
+    return NextResponse.json({ ok: false, error: "Token tidak memiliki izin membaca pengalihan (studio:read)." }, { status: 403 });
+  }
   if (!hasDatabaseConfig()) return NextResponse.json({ ok: true, redirects: [] });
   const prisma = getPrisma();
   const rows = await prisma.urlRedirect.findMany({ orderBy: { createdAt: "desc" } });
@@ -37,7 +40,7 @@ export async function GET() {
 export async function POST(request: Request) {
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
-  if (!getPermissions(session.account).canManageSettings) {
+  if (!getPermissions(session.account).canManageSettings || !hasTokenScope(session.account, "redirects:write")) {
     return NextResponse.json({ ok: false, error: "Anda tidak memiliki izin mengatur pengalihan tautan." }, { status: 403 });
   }
   let body: unknown;
@@ -97,7 +100,7 @@ export async function POST(request: Request) {
 export async function DELETE(request: NextRequest) {
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
-  if (!getPermissions(session.account).canManageSettings) {
+  if (!getPermissions(session.account).canManageSettings || !hasTokenScope(session.account, "redirects:write")) {
     return NextResponse.json({ ok: false, error: "Tidak memiliki izin." }, { status: 403 });
   }
   const id = request.nextUrl.searchParams.get("id");

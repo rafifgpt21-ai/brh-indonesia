@@ -4,10 +4,12 @@ import { cookies, headers } from "next/headers";
 import { getPrisma, hasDatabaseConfig } from "./prisma";
 import { generateSessionToken, sha256Hex } from "./password";
 import { serializeAccount } from "./serializers";
+import { parseTokenScopes } from "./token-scopes";
 import type { EditorAccount, SessionInfo } from "./news-types";
 
 export const SESSION_COOKIE_NAME = "brhid_session";
 export const EDITOR_HINT_COOKIE_NAME = "brhid_editor";
+export const API_TOKEN_PREFIX = "brhid_sk_";
 const DEFAULT_SESSION_DAYS = 14;
 const REMEMBER_SESSION_DAYS = 30;
 const RATE_LIMIT_MAX_ATTEMPTS = 8;
@@ -15,7 +17,21 @@ const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 
 export interface AuthenticatedSession {
   sessionId: string;
+  authType: "session" | "api_token";
   account: EditorAccount;
+  tokenId?: string;
+  tokenName?: string;
+  tokenPrefix?: string;
+  tokenPreset?: string | null;
+  tokenScopes?: string[];
+  agentName?: string;
+}
+
+export function generateApiToken(): { rawToken: string; prefix: string; tokenHash: string } {
+  const rawToken = `${API_TOKEN_PREFIX}${generateSessionToken()}`;
+  const prefix = rawToken.slice(0, 14);
+  const tokenHash = sha256Hex(rawToken);
+  return { rawToken, prefix, tokenHash };
 }
 
 export async function getClientMetadata(): Promise<{
@@ -157,12 +173,72 @@ export async function createSessionForAccount(
 export async function getCurrentSession(): Promise<AuthenticatedSession | null> {
   if (!hasDatabaseConfig()) return null;
 
+  const prisma = getPrisma();
+  const hdrs = await headers();
+  const authHeader = hdrs.get("authorization") ?? "";
+
+  if (authHeader.toLowerCase().startsWith("bearer ")) {
+    const rawBearer = authHeader.slice(7).trim();
+    if (!rawBearer.startsWith(API_TOKEN_PREFIX) || rawBearer.length < 24) {
+      return null;
+    }
+
+    const tokenHash = sha256Hex(rawBearer);
+    let tokenRow;
+    try {
+      tokenRow = await prisma.apiToken.findUnique({
+        where: { tokenHash },
+        include: {
+          account: {
+            include: {
+              expertClearances: { select: { expertId: true } },
+            },
+          },
+        },
+      });
+    } catch {
+      return null;
+    }
+
+    if (!tokenRow) return null;
+    const now = new Date();
+    if (tokenRow.revokedAt || (tokenRow.expiresAt && tokenRow.expiresAt <= now) || !tokenRow.account.active) {
+      return null;
+    }
+
+    // Lazily refresh lastUsedAt every 5 minutes to minimize Turso write usage
+    if (!tokenRow.lastUsedAt || now.getTime() - tokenRow.lastUsedAt.getTime() > 5 * 60 * 1000) {
+      void prisma.apiToken
+        .update({
+          where: { id: tokenRow.id },
+          data: { lastUsedAt: now },
+        })
+        .catch(() => {});
+    }
+
+    const scopes = parseTokenScopes(tokenRow.scopesJson);
+    const headerAgent = hdrs.get("x-brhid-agent")?.trim().slice(0, 80);
+    const account = serializeAccount(tokenRow.account);
+    account.tokenScopes = scopes;
+
+    return {
+      sessionId: `token:${tokenRow.id}`,
+      authType: "api_token",
+      account,
+      tokenId: tokenRow.id,
+      tokenName: tokenRow.name,
+      tokenPrefix: tokenRow.prefix,
+      tokenPreset: tokenRow.preset,
+      tokenScopes: scopes,
+      agentName: headerAgent || tokenRow.agentName || tokenRow.name,
+    };
+  }
+
   const cookieStore = await cookies();
   const rawToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   if (!rawToken || rawToken.length < 16) return null;
 
   const tokenHash = sha256Hex(rawToken);
-  const prisma = getPrisma();
 
   const session = await prisma.editorSession.findUnique({
     where: { tokenHash },
@@ -195,6 +271,7 @@ export async function getCurrentSession(): Promise<AuthenticatedSession | null> 
 
   return {
     sessionId: session.id,
+    authType: "session",
     account: serializeAccount(session.account),
   };
 }

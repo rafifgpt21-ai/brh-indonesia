@@ -3,7 +3,7 @@ import { z } from "zod";
 import { recordAuditLog } from "@/lib/audit";
 import { getClientMetadata, getCurrentSession } from "@/lib/auth";
 import { deleteUploadedMediaUrls } from "@/lib/media-storage";
-import { getPermissions } from "@/lib/permissions";
+import { getPermissions, hasTokenScope } from "@/lib/permissions";
 import { getPrisma, hasDatabaseConfig } from "@/lib/prisma";
 import { serializeMediaAsset } from "@/lib/serializers";
 
@@ -23,6 +23,9 @@ const patchAssetSchema = z.object({
 export async function GET(request: NextRequest) {
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
+  if (!hasTokenScope(session.account, "studio:read")) {
+    return NextResponse.json({ ok: false, error: "Token tidak memiliki izin membaca pustaka media (studio:read)." }, { status: 403 });
+  }
   if (!hasDatabaseConfig()) return NextResponse.json({ ok: true, assets: [] });
 
   const q = request.nextUrl.searchParams.get("q")?.trim().toLowerCase() ?? "";
@@ -144,7 +147,7 @@ export async function GET(request: NextRequest) {
 export async function PATCH(request: Request) {
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
-  if (!getPermissions(session.account).canUploadMedia) {
+  if (!getPermissions(session.account).canUploadMedia || !hasTokenScope(session.account, "media:manage")) {
     return NextResponse.json({ ok: false, error: "Tidak memiliki izin mengelola media." }, { status: 403 });
   }
 
@@ -197,7 +200,7 @@ export async function DELETE(request: NextRequest) {
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
   const perms = getPermissions(session.account);
-  if (!perms.canUploadMedia) {
+  if (!perms.canUploadMedia || !hasTokenScope(session.account, "media:delete")) {
     return NextResponse.json({ ok: false, error: "Tidak memiliki izin menghapus media." }, { status: 403 });
   }
 

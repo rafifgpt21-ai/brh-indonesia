@@ -868,6 +868,22 @@ async function main() {
       "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       CONSTRAINT "EditorSession_accountId_fkey" FOREIGN KEY ("accountId") REFERENCES "EditorAccount" ("id") ON DELETE CASCADE ON UPDATE CASCADE
     )`,
+    `CREATE TABLE IF NOT EXISTS "ApiToken" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "name" TEXT NOT NULL,
+      "prefix" TEXT NOT NULL,
+      "tokenHash" TEXT NOT NULL,
+      "accountId" TEXT NOT NULL,
+      "preset" TEXT,
+      "scopesJson" TEXT NOT NULL DEFAULT '[]',
+      "isAgent" BOOLEAN NOT NULL DEFAULT true,
+      "agentName" TEXT,
+      "expiresAt" DATETIME,
+      "lastUsedAt" DATETIME,
+      "revokedAt" DATETIME,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "ApiToken_accountId_fkey" FOREIGN KEY ("accountId") REFERENCES "EditorAccount" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+    )`,
     `CREATE TABLE IF NOT EXISTS "LoginRateLimit" (
       "id" TEXT NOT NULL PRIMARY KEY,
       "identifier" TEXT NOT NULL,
@@ -1429,6 +1445,9 @@ async function main() {
     `CREATE UNIQUE INDEX IF NOT EXISTS "EditorSession_tokenHash_key" ON "EditorSession"("tokenHash")`,
     `CREATE INDEX IF NOT EXISTS "EditorSession_accountId_expiresAt_idx" ON "EditorSession"("accountId", "expiresAt")`,
     `CREATE INDEX IF NOT EXISTS "EditorSession_expiresAt_idx" ON "EditorSession"("expiresAt")`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "ApiToken_tokenHash_key" ON "ApiToken"("tokenHash")`,
+    `CREATE INDEX IF NOT EXISTS "ApiToken_accountId_revokedAt_idx" ON "ApiToken"("accountId", "revokedAt")`,
+    `CREATE INDEX IF NOT EXISTS "ApiToken_expiresAt_idx" ON "ApiToken"("expiresAt")`,
     `CREATE UNIQUE INDEX IF NOT EXISTS "LoginRateLimit_identifier_key" ON "LoginRateLimit"("identifier")`,
     `CREATE INDEX IF NOT EXISTS "LoginRateLimit_expiresAt_idx" ON "LoginRateLimit"("expiresAt")`,
     `CREATE UNIQUE INDEX IF NOT EXISTS "Category_slug_key" ON "Category"("slug")`,

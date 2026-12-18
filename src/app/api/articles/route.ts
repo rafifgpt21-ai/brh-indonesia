@@ -19,7 +19,9 @@ import {
   canEditArticle,
   canUseCategory,
   getPermissions,
+  hasAnyTokenScope,
   hasExpertClearance,
+  hasTokenScope,
 } from "@/lib/permissions";
 import { getPrisma, hasDatabaseConfig } from "@/lib/prisma";
 import {
@@ -139,6 +141,7 @@ const saveArticleSchema = z.object({
   allowComments: z.boolean().optional().default(true),
   retractionReason: z.string().trim().max(500).optional().nullable(),
   changeNote: z.string().trim().max(200).optional(),
+  expectedUpdatedAt: z.string().trim().optional().nullable(),
 });
 
 function sanitizeBlocks(blocks: ArticleBlock[]): ArticleBlock[] {
@@ -225,13 +228,29 @@ export async function GET(request: NextRequest) {
     if (!session) {
       return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
     }
+    if (!hasTokenScope(session.account, "studio:read")) {
+      return NextResponse.json(
+        { ok: false, error: "Token tidak memiliki izin membaca daftar naskah studio (studio:read)." },
+        { status: 403 },
+      );
+    }
 
     const includeAll = sp.get("includeAll") === "1";
-    const requestedLimit = Number(sp.get("limit") ?? "250");
+    const rawPage = sp.get("page");
+    const rawPageSize = sp.get("pageSize");
+    const rawLimit = sp.get("limit");
+    const isPaginated = rawPage !== null || rawPageSize !== null;
+    const page = Math.max(1, Math.floor(Number(rawPage ?? "1") || 1));
+    const requestedLimit = Number(rawPageSize ?? rawLimit ?? (isPaginated ? "20" : "250"));
+    const maxTake = isPaginated ? 100 : 250;
     const take =
       Number.isFinite(requestedLimit) && requestedLimit > 0
-        ? Math.min(250, Math.floor(requestedLimit))
-        : 250;
+        ? Math.min(maxTake, Math.floor(requestedLimit))
+        : isPaginated
+          ? 20
+          : 250;
+    const skip = isPaginated ? (page - 1) * take : 0;
+
     const where: Record<string, unknown> = includeAll
       ? {}
       : { deletedAt: trash ? { not: null } : null };
@@ -243,6 +262,14 @@ export async function GET(request: NextRequest) {
     }
     if (category) {
       where.category = category;
+    }
+    const authorId = sp.get("authorId")?.trim();
+    if (authorId) {
+      where.authorId = authorId;
+    }
+    const expertId = sp.get("expertId")?.trim();
+    if (expertId) {
+      where.expertId = expertId;
     }
     if (q) {
       const tokens = q
@@ -266,14 +293,54 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    const rows = await prisma.article.findMany({
-      where,
-      select: STUDIO_ARTICLE_LIST_SELECT,
-      orderBy: q ? [{ publishedAt: "desc" }, { updatedAt: "desc" }] : { updatedAt: "desc" },
-      take,
-    });
+    const sort = sp.get("sort")?.trim();
+    const orderBy =
+      sort === "updated_asc"
+        ? { updatedAt: "asc" as const }
+        : sort === "published_desc"
+          ? [{ publishedAt: "desc" as const }, { updatedAt: "desc" as const }]
+          : sort === "published_asc"
+            ? [{ publishedAt: "asc" as const }, { updatedAt: "asc" as const }]
+            : sort === "views_desc"
+              ? { views: "desc" as const }
+              : sort === "title_asc"
+                ? { title: "asc" as const }
+                : q
+                  ? [{ publishedAt: "desc" as const }, { updatedAt: "desc" as const }]
+                  : { updatedAt: "desc" as const };
+
+    const [rows, total] = isPaginated
+      ? await Promise.all([
+          prisma.article.findMany({
+            where,
+            select: STUDIO_ARTICLE_LIST_SELECT,
+            orderBy,
+            skip,
+            take,
+          }),
+          prisma.article.count({ where }),
+        ])
+      : [
+          await prisma.article.findMany({
+            where,
+            select: STUDIO_ARTICLE_LIST_SELECT,
+            orderBy,
+            take,
+          }),
+          null,
+        ];
 
     const articles = rows.map(serializeArticle);
+    if (total !== null) {
+      return NextResponse.json({
+        ok: true,
+        articles,
+        total,
+        page,
+        pageSize: take,
+        totalPages: Math.max(1, Math.ceil(total / take)),
+      });
+    }
 
     return NextResponse.json({ ok: true, articles });
   }
@@ -323,6 +390,35 @@ export async function POST(request: Request) {
   const data = parsed.data;
   const account = session.account;
   const perms = getPermissions(account);
+
+  // Enforce granular token scopes for API token callers
+  if (session.authType === "api_token") {
+    if (!hasTokenScope(account, "articles:write_draft")) {
+      return NextResponse.json(
+        { ok: false, error: "Token tidak memiliki izin menulis atau mengubah naskah (articles:write_draft)." },
+        { status: 403 },
+      );
+    }
+    if (data.status === "IN_REVIEW" && !hasAnyTokenScope(account, ["articles:submit_review", "articles:publish"])) {
+      return NextResponse.json(
+        { ok: false, error: "Token tidak memiliki izin mengajukan naskah ke review (articles:submit_review)." },
+        { status: 403 },
+      );
+    }
+    if ((data.status === "PUBLISHED" || data.status === "SCHEDULED") && !hasTokenScope(account, "articles:publish")) {
+      return NextResponse.json(
+        { ok: false, error: "Token tidak memiliki izin menerbitkan/menjadwalkan naskah (articles:publish)." },
+        { status: 403 },
+      );
+    }
+    if ((data.status === "ARCHIVED" || data.status === "RETRACTED") && !hasTokenScope(account, "articles:archive")) {
+      return NextResponse.json(
+        { ok: false, error: "Token tidak memiliki izin mengarsipkan/mencabut naskah (articles:archive)." },
+        { status: 403 },
+      );
+    }
+  }
+
   const prisma = getPrisma();
 
   // Resolve dynamic category from DB
@@ -363,6 +459,23 @@ export async function POST(request: Request) {
 
   if (data.id && !existing) {
     return NextResponse.json({ ok: false, error: "Artikel tidak ditemukan." }, { status: 404 });
+  }
+
+  // Optimistic concurrency guard for CLI / multi-editor safety
+  if (existing && data.expectedUpdatedAt) {
+    const expectedMs = new Date(data.expectedUpdatedAt).getTime();
+    if (!Number.isNaN(expectedMs) && Math.abs(existing.updatedAt.getTime() - expectedMs) > 5) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: "CONFLICT",
+          currentUpdatedAt: existing.updatedAt.toISOString(),
+          error:
+            "Naskah telah diubah oleh pihak lain sejak terakhir kali Anda mengambilnya. Tarik versi terbaru terlebih dahulu.",
+        },
+        { status: 409 },
+      );
+    }
   }
 
   if (

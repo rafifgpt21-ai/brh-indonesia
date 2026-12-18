@@ -397,6 +397,27 @@ export interface EditorAccount {
   createdAt: string;
   articleCount?: number;
   activeSessionCount?: number;
+  /** Populated strictly server-side when authenticated via a scoped Bearer ApiToken */
+  tokenScopes?: string[];
+}
+
+export interface ApiTokenItem {
+  id: string;
+  name: string;
+  prefix: string;
+  accountId: string;
+  accountName: string;
+  accountUsername: string;
+  accountRole: EditorRole;
+  preset: string | null;
+  scopes: string[];
+  isAgent: boolean;
+  agentName: string | null;
+  expiresAt: string | null;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+  createdAt: string;
+  status: "ACTIVE" | "REVOKED" | "EXPIRED";
 }
 
 export interface SessionInfo {
@@ -892,6 +913,7 @@ export interface AuditLogItem {
   entityType: string;
   entityId: string | null;
   summary: string;
+  detail?: Record<string, unknown>;
   ipAddress: string | null;
   createdAt: string;
 }

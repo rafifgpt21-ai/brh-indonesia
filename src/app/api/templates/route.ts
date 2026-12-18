@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { parseBlocksJson } from "@/lib/article-blocks";
 import { getCurrentSession } from "@/lib/auth";
-import { getPermissions } from "@/lib/permissions";
+import { getPermissions, hasAnyTokenScope, hasTokenScope } from "@/lib/permissions";
 import { getPrisma, hasDatabaseConfig } from "@/lib/prisma";
 import type { ArticleFormat } from "@/lib/news-types";
 
@@ -16,6 +16,9 @@ const createTemplateSchema = z.object({
 export async function GET() {
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
+  if (!hasTokenScope(session.account, "studio:read")) {
+    return NextResponse.json({ ok: false, error: "Token tidak memiliki izin membaca templat (studio:read)." }, { status: 403 });
+  }
   if (!hasDatabaseConfig()) return NextResponse.json({ ok: true, templates: [] });
 
   const prisma = getPrisma();
@@ -36,6 +39,9 @@ export async function GET() {
 export async function POST(request: Request) {
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
+  if (!hasAnyTokenScope(session.account, ["taxonomy:write", "articles:write_draft"])) {
+    return NextResponse.json({ ok: false, error: "Token tidak memiliki izin membuat templat." }, { status: 403 });
+  }
   let body: unknown;
   try {
     body = await request.json();
@@ -75,7 +81,7 @@ export async function POST(request: Request) {
 export async function DELETE(request: NextRequest) {
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
-  if (!getPermissions(session.account).canEditAnyArticle) {
+  if (!getPermissions(session.account).canEditAnyArticle || !hasTokenScope(session.account, "taxonomy:write")) {
     return NextResponse.json({ ok: false, error: "Hanya editor yang dapat menghapus templat." }, { status: 403 });
   }
   const id = request.nextUrl.searchParams.get("id");

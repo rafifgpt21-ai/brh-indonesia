@@ -7,8 +7,30 @@ import {
   type ExpertColumnistItem,
   type ExpertSummary,
 } from "./news-types";
+import {
+  intersectPermissionsWithScopes,
+  type TokenScope,
+} from "./token-scopes";
 
 export type { EditorPermissions };
+export { intersectPermissionsWithScopes };
+
+export function hasTokenScope(
+  account: Pick<EditorAccount, "tokenScopes"> | undefined | null,
+  scope: TokenScope,
+): boolean {
+  if (!account?.tokenScopes) return true;
+  return account.tokenScopes.includes(scope);
+}
+
+export function hasAnyTokenScope(
+  account: Pick<EditorAccount, "tokenScopes"> | undefined | null,
+  scopes: readonly TokenScope[],
+): boolean {
+  if (!account?.tokenScopes) return true;
+  const set = new Set(account.tokenScopes);
+  return scopes.some((s) => set.has(s));
+}
 
 export const ROLE_RANK: Record<EditorRole, number> = {
   SUPER_ADMIN: 8,
@@ -128,25 +150,35 @@ export function getRoleDefaultPermissions(role: EditorRole): EditorPermissions {
 }
 
 export function getPermissions(
-  account: Pick<EditorAccount, "role" | "active" | "customPermissions"> | undefined | null,
+  account:
+    | Pick<EditorAccount, "role" | "active" | "customPermissions" | "tokenScopes">
+    | undefined
+    | null,
 ): EditorPermissions {
   if (!account || !account.active) {
     return { ...ALL_FALSE };
   }
 
+  let result: EditorPermissions;
   if (account.role === "SUPER_ADMIN") {
-    return { ...ALL_TRUE };
+    result = { ...ALL_TRUE };
+  } else {
+    const defaults = getRoleDefaultPermissions(account.role);
+    const overrides = account.customPermissions;
+    if (!overrides) {
+      result = defaults;
+    } else {
+      result = { ...defaults };
+      for (const key of Object.keys(ALL_FALSE) as Array<keyof EditorPermissions>) {
+        if (typeof overrides[key] === "boolean") {
+          result[key] = overrides[key]!;
+        }
+      }
+    }
   }
 
-  const defaults = getRoleDefaultPermissions(account.role);
-  const overrides = account.customPermissions;
-  if (!overrides) return defaults;
-
-  const result = { ...defaults };
-  for (const key of Object.keys(ALL_FALSE) as Array<keyof EditorPermissions>) {
-    if (typeof overrides[key] === "boolean") {
-      result[key] = overrides[key]!;
-    }
+  if (account.tokenScopes) {
+    return intersectPermissionsWithScopes(result, account.tokenScopes);
   }
   return result;
 }
@@ -181,7 +213,10 @@ export function canUseCategory(
 }
 
 export function hasExpertClearance(
-  account: Pick<EditorAccount, "id" | "role" | "active" | "customPermissions" | "clearedExpertIds"> | undefined | null,
+  account:
+    | Pick<EditorAccount, "id" | "role" | "active" | "customPermissions" | "clearedExpertIds" | "tokenScopes">
+    | undefined
+    | null,
   expert: {
     id: string;
     clearanceMode?: string | null;
@@ -221,13 +256,29 @@ export function getClearedExperts<
 }
 
 export function canEditArticle(
-  account: Pick<EditorAccount, "id" | "role" | "active" | "customPermissions" | "clearedExpertIds"> | undefined | null,
+  account:
+    | Pick<EditorAccount, "id" | "role" | "active" | "customPermissions" | "clearedExpertIds" | "tokenScopes">
+    | undefined
+    | null,
   article: Pick<Article, "authorId" | "status"> & {
     expertId?: string | null;
     expert?: Pick<ExpertSummary, "id" | "clearanceMode"> | null;
   },
 ): boolean {
   if (!account || !account.active) return false;
+  if (
+    account.tokenScopes &&
+    !hasAnyTokenScope(account, [
+      "articles:write_draft",
+      "articles:submit_review",
+      "articles:publish",
+      "articles:archive",
+      "articles:corrections",
+      "articles:revisions",
+    ])
+  ) {
+    return false;
+  }
   if (article.expertId) {
     const cleared = hasExpertClearance(account, {
       id: article.expertId,
@@ -246,13 +297,22 @@ export function canEditArticle(
 }
 
 export function canDeleteSpecificArticle(
-  account: Pick<EditorAccount, "id" | "role" | "active" | "customPermissions" | "clearedExpertIds"> | undefined | null,
+  account:
+    | Pick<EditorAccount, "id" | "role" | "active" | "customPermissions" | "clearedExpertIds" | "tokenScopes">
+    | undefined
+    | null,
   article: Pick<Article, "authorId" | "status"> & {
     expertId?: string | null;
     expert?: Pick<ExpertSummary, "id" | "clearanceMode"> | null;
   },
 ): boolean {
   if (!account || !account.active) return false;
+  if (
+    account.tokenScopes &&
+    !hasAnyTokenScope(account, ["articles:delete_trash", "articles:delete_permanent"])
+  ) {
+    return false;
+  }
   if (article.expertId) {
     const cleared = hasExpertClearance(account, {
       id: article.expertId,

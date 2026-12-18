@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentSession } from "@/lib/auth";
+import { hasTokenScope } from "@/lib/permissions";
 import { getIntegrationSettingsServer, getSiteSettingsServer } from "@/lib/site-config";
 
 const copilotSchema = z.object({
@@ -188,6 +189,9 @@ async function runExternalAi(
 export async function POST(request: Request) {
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
+  if (!hasTokenScope(session.account, "copilot:use")) {
+    return NextResponse.json({ ok: false, error: "Token tidak memiliki izin menggunakan Asisten AI (copilot:use)." }, { status: 403 });
+  }
 
   const settings = await getSiteSettingsServer();
   if (!settings.features.aiCopilotEnabled) {

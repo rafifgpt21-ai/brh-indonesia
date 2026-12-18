@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { getCurrentSession } from "@/lib/auth";
+import { hasTokenScope } from "@/lib/permissions";
 import { getPrisma } from "@/lib/prisma";
 import { serializeNote } from "@/lib/serializers";
 
@@ -15,6 +16,9 @@ export async function POST(
   const session = await getCurrentSession();
   if (!session) {
     return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
+  }
+  if (!hasTokenScope(session.account, "articles:notes")) {
+    return NextResponse.json({ ok: false, error: "Token tidak memiliki izin menambah catatan redaksi (articles:notes)." }, { status: 403 });
   }
 
   const { id } = await ctx.params;

@@ -16,10 +16,12 @@ import {
   IconRefresh,
   IconSettings,
   IconSliders,
+  IconSparkles,
   IconTag,
   IconUser,
   IconUsers,
 } from "@/components/Icons";
+import { AgentTokensView } from "./AgentTokensView";
 import { AuditLogView } from "./AuditLogView";
 import { DistributionView } from "./DistributionView";
 import { MyAccountView } from "./MyAccountView";
@@ -63,6 +65,7 @@ const ADVANCED_LABELS: Record<
   seo: { label: "Indeks Google & 301", icon: <IconGlobe size={14} /> },
   features: { label: "Sakelar Fitur", icon: <IconSliders size={14} /> },
   integrations: { label: "Integrasi & API", icon: <IconKey size={14} /> },
+  tokens: { label: "Asisten AI & CLI", icon: <IconSparkles size={14} /> },
   feeds: { label: "Umpan & API Publik", icon: <IconGlobe size={14} /> },
   system: { label: "Cadangan & Sistem", icon: <IconRefresh size={14} /> },
   audit: { label: "Jejak Audit", icon: <IconHistory size={14} /> },
@@ -192,6 +195,9 @@ export function SettingsHubView({
               )}
               {effectivePanel === "integrations" && perms.canManageSettings && (
                 <SiteSettingsView lockedSubTab="integrations" />
+              )}
+              {effectivePanel === "tokens" && perms.canManageAccounts && (
+                <AgentTokensView currentUser={currentUser} users={users} />
               )}
               {effectivePanel === "feeds" &&
                 (perms.canDistribute || perms.canManageSettings) && (

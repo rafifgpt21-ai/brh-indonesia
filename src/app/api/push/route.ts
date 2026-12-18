@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { recordAuditLog } from "@/lib/audit";
 import { getClientMetadata, getCurrentSession } from "@/lib/auth";
-import { getPermissions } from "@/lib/permissions";
+import { getPermissions, hasTokenScope } from "@/lib/permissions";
 import { getPrisma, hasDatabaseConfig } from "@/lib/prisma";
 
 const subscribeSchema = z.object({
@@ -23,7 +23,7 @@ const broadcastSchema = z.object({
 
 export async function GET() {
   const session = await getCurrentSession();
-  if (!session || !getPermissions(session.account).canDistribute) {
+  if (!session || !getPermissions(session.account).canDistribute || !hasTokenScope(session.account, "push:send")) {
     return NextResponse.json({ ok: false, error: "Tidak memiliki izin." }, { status: 403 });
   }
   if (!hasDatabaseConfig()) return NextResponse.json({ ok: true, subscriberCount: 0, broadcasts: [], sentToday: 0 });
@@ -90,7 +90,7 @@ export async function POST(request: Request) {
   }
 
   const session = await getCurrentSession();
-  if (!session || !getPermissions(session.account).canDistribute) {
+  if (!session || !getPermissions(session.account).canDistribute || !hasTokenScope(session.account, "push:send")) {
     return NextResponse.json({ ok: false, error: "Anda tidak memiliki izin mengirim notifikasi kilas." }, { status: 403 });
   }
   const parsed = broadcastSchema.safeParse(body);

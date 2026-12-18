@@ -4,7 +4,7 @@ import { blocksToPlainText, parseBlocksJson } from "@/lib/article-blocks";
 import { recordAuditLog } from "@/lib/audit";
 import { getClientMetadata, getCurrentSession } from "@/lib/auth";
 import { CACHE_TAGS, invalidateCacheTags } from "@/lib/cache-tags";
-import { canEditArticle } from "@/lib/permissions";
+import { canEditArticle, hasAnyTokenScope, hasTokenScope } from "@/lib/permissions";
 import { getPrisma } from "@/lib/prisma";
 import { ARTICLE_PUBLIC_INCLUDE } from "@/lib/public-data";
 import { serializeArticle, serializeRevision } from "@/lib/serializers";
@@ -20,6 +20,9 @@ export async function GET(
 ) {
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
+  if (!hasAnyTokenScope(session.account, ["articles:revisions", "studio:read"])) {
+    return NextResponse.json({ ok: false, error: "Token tidak memiliki izin membaca revisi naskah." }, { status: 403 });
+  }
   const { id } = await ctx.params;
   const prisma = getPrisma();
   const rows = await prisma.articleRevision.findMany({
@@ -37,6 +40,9 @@ export async function POST(
 ) {
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
+  if (!hasTokenScope(session.account, "articles:revisions")) {
+    return NextResponse.json({ ok: false, error: "Token tidak memiliki izin memulihkan revisi (articles:revisions)." }, { status: 403 });
+  }
   const { id } = await ctx.params;
   const prisma = getPrisma();
 

@@ -3,7 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createClient, type InStatement } from "@libsql/client";
 import { z } from "zod";
 import { getCurrentSession } from "@/lib/auth";
-import { getPermissions } from "@/lib/permissions";
+import { getPermissions, hasTokenScope } from "@/lib/permissions";
 import { getPrisma, hasDatabaseConfig } from "@/lib/prisma";
 import { serializeExperiment } from "@/lib/serializers";
 
@@ -423,7 +423,7 @@ export async function GET(request: NextRequest) {
 
 export async function PATCH(request: Request) {
   const session = await getCurrentSession();
-  if (!session || !getPermissions(session.account).canPublish) {
+  if (!session || !getPermissions(session.account).canPublish || !hasTokenScope(session.account, "analytics:experiments")) {
     return NextResponse.json({ ok: false, error: "Tidak memiliki izin menyelesaikan uji judul." }, { status: 403 });
   }
   const body = (await request.json().catch(() => ({}))) as { experimentId?: string; winner?: "A" | "B" };

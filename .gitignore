@@ -53,3 +53,7 @@ next-env.d.ts
 
 # local demo news photos (excluded from git to keep repo lean)
 /public/images/news/
+
+# CLI standalone package build artifacts & dependencies
+/cli/node_modules/
+/cli/dist/

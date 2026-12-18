@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentSession } from "@/lib/auth";
+import { hasTokenScope } from "@/lib/permissions";
 import { CACHE_TAGS, invalidateCacheTags } from "@/lib/cache-tags";
 import { deleteUploadedMediaUrls } from "@/lib/media-storage";
 import { getPrisma } from "@/lib/prisma";
@@ -48,6 +49,9 @@ export async function PATCH(request: Request) {
   const session = await getCurrentSession();
   if (!session) {
     return NextResponse.json({ ok: false, error: "Sesi berakhir. Silakan masuk kembali." }, { status: 401 });
+  }
+  if (!hasTokenScope(session.account, "users:manage")) {
+    return NextResponse.json({ ok: false, error: "Token tidak memiliki izin mengubah profil akun (users:manage)." }, { status: 403 });
   }
 
   let body: unknown;

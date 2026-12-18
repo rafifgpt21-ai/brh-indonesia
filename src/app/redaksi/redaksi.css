@@ -5989,3 +5989,137 @@ body:has(.rdx-root)::-webkit-scrollbar-thumb:active,
     background: var(--st-panel);
   }
 }
+
+/* ==========================================================================
+   Asisten AI & CLI — Token Presets, 3-Step Onboarding Strip, Code Copy Well
+   ========================================================================== */
+.rdx-step-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 720px) {
+  .rdx-step-strip {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.rdx-step-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--st-r-md);
+  background: var(--st-panel);
+  border: 1px solid var(--st-seam);
+  min-width: 0;
+}
+
+.rdx-step-num {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--st-r-pill);
+  background: var(--st-selection-soft);
+  border: 1px solid var(--st-selection-border);
+  color: var(--st-selection);
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.rdx-step-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--st-text);
+  margin-bottom: 2px;
+}
+
+.rdx-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 560px) {
+  .rdx-preset-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.rdx-preset-card {
+  text-align: left;
+  padding: 11px 12px;
+  border-radius: var(--st-r-md);
+  border: 0;
+  background: var(--st-raised);
+  box-shadow: var(--st-shadow-raised);
+  color: var(--st-text);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition:
+    background-color var(--st-ease),
+    box-shadow var(--st-ease);
+}
+
+.rdx-preset-card:hover {
+  box-shadow: var(--st-shadow-raised-hover);
+}
+
+.rdx-preset-card[data-selected="true"] {
+  background: var(--st-selection-soft);
+  box-shadow: var(--st-shadow-selected);
+}
+
+.rdx-preset-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.rdx-preset-desc {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--st-text-secondary);
+}
+
+.rdx-preset-limit {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--st-text-muted);
+}
+
+.rdx-code-well {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--st-r-md);
+  background: var(--st-well);
+  box-shadow: var(--st-shadow-well);
+  min-width: 0;
+}
+
+.rdx-code-pre {
+  margin: 0;
+  padding: 2px 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--st-text);
+  white-space: pre-wrap;
+  word-break: break-all;
+  flex: 1;
+  min-width: 0;
+  max-height: 280px;
+  overflow: auto;
+}

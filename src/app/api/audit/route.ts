@@ -12,11 +12,13 @@ export async function GET(request: NextRequest) {
   if (!hasDatabaseConfig()) return NextResponse.json({ ok: true, logs: [] });
 
   const entityType = request.nextUrl.searchParams.get("entityType");
+  const rawLimit = Number(request.nextUrl.searchParams.get("limit") ?? "150");
+  const take = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(250, Math.floor(rawLimit)) : 150;
   const prisma = getPrisma();
   const rows = await prisma.auditLog.findMany({
     where: entityType && entityType !== "ALL" ? { entityType } : {},
     orderBy: { createdAt: "desc" },
-    take: 150,
+    take,
   });
 
   return NextResponse.json({ ok: true, logs: rows.map(serializeAuditLog) });

@@ -5,7 +5,7 @@ import { recordAuditLog } from "@/lib/audit";
 import { getClientMetadata, getCurrentSession } from "@/lib/auth";
 import { CACHE_TAGS, invalidateCacheTags } from "@/lib/cache-tags";
 import { slugify } from "@/lib/format";
-import { getPermissions } from "@/lib/permissions";
+import { getPermissions, hasTokenScope } from "@/lib/permissions";
 import { getPrisma, hasDatabaseConfig } from "@/lib/prisma";
 import { serializeStaticPage } from "@/lib/serializers";
 
@@ -41,7 +41,7 @@ export async function GET() {
 export async function POST(request: Request) {
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
-  if (!getPermissions(session.account).canManagePages) {
+  if (!getPermissions(session.account).canManagePages || !hasTokenScope(session.account, "pages:write")) {
     return NextResponse.json({ ok: false, error: "Anda tidak memiliki izin mengelola halaman statis." }, { status: 403 });
   }
 
@@ -126,7 +126,7 @@ export async function POST(request: Request) {
 export async function DELETE(request: NextRequest) {
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
-  if (!getPermissions(session.account).canManagePages) {
+  if (!getPermissions(session.account).canManagePages || !hasTokenScope(session.account, "pages:write")) {
     return NextResponse.json({ ok: false, error: "Tidak memiliki izin." }, { status: 403 });
   }
   const id = request.nextUrl.searchParams.get("id");

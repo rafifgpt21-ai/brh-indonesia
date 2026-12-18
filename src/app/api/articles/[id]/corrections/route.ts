@@ -3,7 +3,7 @@ import { z } from "zod";
 import { recordAuditLog } from "@/lib/audit";
 import { getClientMetadata, getCurrentSession } from "@/lib/auth";
 import { CACHE_TAGS, invalidateCacheTags } from "@/lib/cache-tags";
-import { getPermissions, hasExpertClearance } from "@/lib/permissions";
+import { getPermissions, hasExpertClearance, hasTokenScope } from "@/lib/permissions";
 import { getPrisma } from "@/lib/prisma";
 
 const createCorrectionSchema = z.object({
@@ -49,7 +49,7 @@ export async function POST(
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
   const perms = getPermissions(session.account);
-  if (!perms.canEditAnyArticle && !perms.canPublish) {
+  if ((!perms.canEditAnyArticle && !perms.canPublish) || !hasTokenScope(session.account, "articles:corrections")) {
     return NextResponse.json({ ok: false, error: "Hanya editor yang dapat menambahkan catatan ralat atau hak jawab." }, { status: 403 });
   }
 
@@ -137,7 +137,7 @@ export async function DELETE(
 ) {
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
-  if (!getPermissions(session.account).canEditAnyArticle) {
+  if (!getPermissions(session.account).canEditAnyArticle || !hasTokenScope(session.account, "articles:corrections")) {
     return NextResponse.json({ ok: false, error: "Tidak memiliki izin." }, { status: 403 });
   }
   const { id } = await ctx.params;

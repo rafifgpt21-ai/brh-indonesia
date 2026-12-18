@@ -2,7 +2,7 @@
 
 **Nama CLI (usulan):** `brhid` (`@brhid/cli`)  
 **Target aplikasi:** BRH Indonesia Newsroom OS (`brhid-web`)  
-**Status:** Rencana arsitektur & implementasi  
+**Status:** Diimplementasikan (Fase 0–4)  
 
 ---
 
@@ -131,7 +131,19 @@ EffectivePermission = AccountRolePermissions(account) ∩ TokenScopes(token)
 - Token yang ditautkan ke `CHIEF_EDITOR` namun hanya diberi scope `["articles:read", "articles:write_draft", "media:upload"]` **tetap ditolak (`403`)** jika mencoba menerbitkan artikel, menghapus permanen, atau mengubah pengaturan situs.
 - Batasan `allowedCategories` dan `ExpertEditorClearance` milik `EditorAccount` **tetap berlaku penuh** sehingga agen desk Ekonomi tidak dapat menulis di rubrik Investigasi atau mengatasnamakan Pakar tanpa *clearance*.
 
-#### Daftar Scope Token yang Disarankan
+#### Preset Scope Siap Pakai (*Zero-Guessing*)
+
+Agar operator tidak perlu memilih puluhan scope secara manual setiap kali membuat token, backend dan CLI menyediakan **5 preset bawaan** (tetap bisa dikustomisasi bila perlu):
+
+| Preset (`--preset`) | Cocok Untuk | Safety Mode Default | Scope yang Diaktifkan Otomatis |
+| --- | --- | :---: | --- |
+| **`reporter`** | Agen penulis draf, riset, & unggah foto | `safe` | `studio:read`, `articles:write_draft`, `articles:submit_review`, `articles:notes`, `media:upload`, `copilot:use` |
+| **`editor`** | Agen redaktur meja (review, jadwal, terbit) | `editorial` | Semua `reporter` + `articles:publish`, `articles:placement`, `articles:archive`, `articles:revisions`, `articles:corrections`, `live:write`, `live:moderate`, `media:manage`, `homepage:draft` |
+| **`moderator`** | Agen moderasi komentar, aduan, & polling | `editorial` | `studio:read`, `community:moderate` |
+| **`analyst`** | Agen pemantau metrik & laporan berkala (read-only) | `safe` | `studio:read`, `analytics:read`, `audit:read` |
+| **`admin`** | Otomasi operasional senior / DevOps | `full` | Seluruh scope sesuai izin akun induk (tetap wajib `--confirm` untuk aksi destruktif/publik) |
+
+#### Daftar Scope Token Granular (untuk Mode Kustom)
 
 | Kelompok Scope | Nilai Scope | Cakupan |
 | --- | --- | --- |
@@ -166,9 +178,94 @@ Selain pembatasan server-side, CLI menerapkan lapisan *client-side guardrail* ya
 
 ---
 
-## 5. Kontrak *Agent-First* (Dirancang Khusus untuk AI Agent)
+## 5. Setup & Onboarding Super Mudah (< 60 Detik)
 
-### 5.1 Output Terstruktur & Pemisahan Stream
+Target pengalaman instalasi: **manusia atau AI agent harus bisa terhubung, terverifikasi, dan siap menjalankan perintah pertama dalam waktu kurang dari 1 menit** tanpa mengedit file JSON secara manual atau menghafal daftar scope.
+
+### 5.1 Jalur 1 — Setup 1-Klik via Ruang Redaksi (Paling Mudah untuk Manusia)
+
+Di Ruang Redaksi (**Pengaturan / Akun → Token API & Agen**), Master Admin cukup:
+1. Klik **"Buat Token Agen"**.
+2. Pilih akun redaksi/bot, isi nama agen, dan pilih **Preset** (`Reporter AI`, `Redaktur AI`, `Moderator AI`, `Analis Read-Only`, atau `Admin`).
+3. Klik **"Terbitkan"** — sistem langsung menampilkan **3 tab siap salin-tempel** (token hanya tampil sekali):
+   - **Tab Terminal (1 baris):**
+     ```bash
+     brhid init --url https://brh.id --token brhid_sk_xxxx --profile prod
+     ```
+   - **Tab Environment (`.env` / CI / Sandbox Agent):**
+     ```bash
+     BRHID_BASE_URL=https://brh.id
+     BRHID_API_TOKEN=brhid_sk_xxxx
+     BRHID_SAFETY_MODE=safe
+     ```
+   - **Tab MCP (Claude Code / Cursor / T3 Code):** blok JSON konfigurasi `mcpServers` siap tempel.
+
+### 5.2 Jalur 2 — Instalasi & Wizard Interaktif di Terminal
+
+Dari dalam repositori `brhid-web-2`, cukup jalankan **1 perintah setup**:
+
+```bash
+# 1. Build CLI dan daftarkan perintah global `brhid` sekaligus (1 kali saja)
+npm run cli:setup
+
+# 2. Jalankan wizard setup interaktif (atau tempel 1 baris dari Ruang Redaksi)
+brhid init
+```
+
+Apa yang otomatis dilakukan `brhid init`:
+1. Menanyakan (atau membaca dari flag): **URL server** (default `http://localhost:3000` untuk lokal atau `https://brh.id`), **metode autentikasi** (tempel `BRHID_API_TOKEN` *atau* login akun redaksi untuk langsung menerbitkan token agen otomatis), **nama profil** (`local`/`prod`), dan **safety mode** (`safe`/`editorial`/`full`).
+2. Menyimpan profil secara aman ke `~/.config/brhid/config.json` dengan izin `0600` (di Windows: ACL khusus user aktif).
+3. **Otomatis menjalankan pengecekan koneksi (`doctor`) + kapabilitas (`capabilities`)** di akhir wizard, lalu mencetak ringkasan siap pakai:
+   ```text
+   ✓ Terhubung ke https://brh.id (DB: OK · R2: OK)
+   ✓ Masuk sebagai: Bot Reporter Nasional (REPORTER · preset: reporter)
+   ✓ Safety Mode: safe · Rubrik: Nasional, Ekonomi
+   → Coba perintah pertama: brhid article list --limit 5
+   ```
+
+> **Untuk pengembangan lokal (`localhost:3000`):** tersedia pintasan `brhid init --local` yang langsung menargetkan `http://localhost:3000`, meminta login redaksi lokal, dan otomatis menerbitkan token dev ber-preset tanpa harus membuka browser.
+
+### 5.3 Jalur 3 — Mode *Zero-Config* untuk AI Agent, CI, & Container
+
+AI agent di sandbox/CI **tidak perlu menjalankan `brhid init` maupun membuat file konfigurasi**. Cukup sediakan 2 variabel lingkungan:
+
+```bash
+export BRHID_BASE_URL="https://brh.id"
+export BRHID_API_TOKEN="brhid_sk_xxxx"
+# Opsional (default otomatis "safe" bila tidak disetel):
+export BRHID_SAFETY_MODE="safe"
+
+# Langsung bisa dipakai:
+brhid capabilities
+```
+
+### 5.4 Setup Otomatis Ekosistem AI Agent (`brhid agent setup`)
+
+Agar AI agent (Claude Code, Codex, Gemini CLI, Cursor, T3 Code) langsung memahami cara kerja `brhid` tanpa pengguna menyalin dokumentasi manual, disediakan perintah:
+
+```bash
+# Pilih target agen secara otomatis/eksplisit:
+brhid agent setup --target claude   # Pasang skill/instruksi + opsional MCP
+brhid agent setup --target codex
+brhid agent setup --target cursor
+brhid agent setup --print           # Cetak panduan ringkas ke stdout untuk ditempel manual
+```
+
+### 5.5 Pergantian Profil Tanpa Ribet
+
+Untuk berpindah antara `local`, `staging`, dan `prod` cukup 1 perintah (atau override per perintah dengan `--profile prod`):
+
+```bash
+brhid profile list
+brhid profile use local
+brhid profile use prod
+```
+
+---
+
+## 6. Kontrak *Agent-First* (Dirancang Khusus untuk AI Agent)
+
+### 6.1 Output Terstruktur & Pemisahan Stream
 
 - **Auto-JSON untuk non-TTY:** Jika `!process.stdout.isTTY` (yaitu saat dipanggil AI agent lewat shell) atau flag `--json` aktif, `stdout` **hanya** mencetak JSON valid. Progress, peringatan, dan log debug hanya dikirim ke `stderr`.
 - **Format didukung:** `--format json` (default non-TTY), `--format jsonl` (streaming baris-per-baris untuk daftar panjang), `--format table` (default TTY manusia), `--format markdown` (untuk membaca/mengekspor artikel).
@@ -213,7 +310,7 @@ Amplop error standar yang memandu pemulihan agen:
 }
 ```
 
-### 5.2 Peta Exit Code Semantik
+### 6.2 Peta Exit Code Semantik
 
 | Exit Code | Arti | Tindakan yang Harus Diambil AI Agent |
 | :-: | --- | --- |
@@ -227,7 +324,7 @@ Amplop error standar yang memandu pemulihan agen:
 | `7` | Rate limit / jaringan / server error sementara (`429`/`5xx`) | Boleh *retry* otomatis dengan *exponential backoff* |
 | `8` | Diblokir *Safety Mode* atau perlu `--confirm` | Jalankan `--dry-run`, minta persetujuan manusia, atau eskalasi ke mode sesuai kebijakan |
 
-### 5.3 Introspeksi Diri (*Self-Discovery*) & Efisiensi Token
+### 6.3 Introspeksi Diri (*Self-Discovery*) & Efisiensi Token
 
 1. **`brhid capabilities`** — Satu panggilan ringkas yang menggabungkan `/api/auth/me`, daftar rubrik aktif (`/api/categories`), lokasi (`/api/locations`), templat (`/api/templates`), serta daftar pakar yang dapat ditulis agen (`/api/experts?scope=studio`). Agen cukup memanggil perintah ini sekali di awal sesi agar tidak pernah salah menebak rubrik, format, atau izin.
 2. **`brhid schema [command]`** — Mengeluarkan JSON Schema lengkap (argumen, flag, enum valid seperti 16 tipe blok, contoh pemanggilan, level risiko) agar agen bisa memverifikasi sintaks tanpa *hallucination*.
@@ -236,14 +333,14 @@ Amplop error standar yang memandu pemulihan agen:
 
 ---
 
-## 6. Alur Penulisan Naskah & Pemetaan 16 Tipe Blok
+## 7. Alur Penulisan Naskah & Pemetaan 16 Tipe Blok
 
 BRH Indonesia memakai model konten terstruktur **16 tipe blok** (`ALL_BLOCK_TYPES` di [`src/lib/article-blocks.ts`](../src/lib/article-blocks.ts)):
 `text`, `image`, `quote`, `callout`, `video`, `pdf`, `link`, `contact`, `gallery`, `comparison`, `chart`, `timeline`, `social`, `audio`, `related`, `poll`.
 
 Karena AI agent paling akurat menulis dalam **Markdown + YAML Frontmatter**, CLI menyediakan konverter dua arah (**lossless untuk blok standar** dan mendukung JSON penuh untuk blok kompleks):
 
-### 6.1 Contoh Format File Naskah Agen (`draft.md`)
+### 7.1 Contoh Format File Naskah Agen (`draft.md`)
 
 ```markdown
 ---
@@ -300,7 +397,7 @@ Integrasi tarif hanya efektif bila dibarengi kepastian waktu tunggu dan rute pen
 :::
 ```
 
-### 6.2 Alur Sunting Aman (*Pull → Validate → Diff → Push*)
+### 7.2 Alur Sunting Aman (*Pull → Validate → Diff → Push*)
 
 ```bash
 # 1. Tarik artikel ke file lokal (menyimpan metadata id + updatedAt untuk optimistic lock)
@@ -321,27 +418,30 @@ brhid article push ./draft.md --change-note "Perbaikan data statistik paragraf 3
 
 ---
 
-## 7. Taksonomi Lengkap Perintah CLI (`brhid`)
+## 8. Taksonomi Lengkap Perintah CLI (`brhid`)
 
 Seluruh **45 API route** di [`src/app/api/`](../src/app/api/) dipetakan ke 17 domain perintah yang konsisten (`brhid <domain> <aksi>`):
 
-### 7.1 Autentikasi, Profil, & Introspeksi
+### 8.1 Setup, Autentikasi, Profil, & Introspeksi
 
 | Perintah | Endpoint API | Izin / Guardrail | Kegunaan |
 | --- | --- | --- | --- |
-| `brhid auth login` | `POST /api/auth/login` | Cookie/Session (dev/manusia) | Masuk interaktif/TOTP & simpan profil lokal |
+| `brhid init` | `/api/health` + `/api/auth/me` (+ opsional `/api/tokens`) | Interaktif / 1-baris flag | Wizard setup cepat (< 60 detik), simpan profil `0600`, & auto-verifikasi koneksi |
+| `brhid profile list\|use\|remove` | Lokal (`0600`) | — | Lihat, pindah aktif, atau hapus profil (`local`/`staging`/`prod`) |
+| `brhid auth login` | `POST /api/auth/login` | Cookie/Session (dev/manusia) | Masuk interaktif/TOTP & simpan sesi atau buat token otomatis |
 | `brhid auth token-set` | Lokal (`0600`) | — | Simpan `BRHID_API_TOKEN` ke profil bernama |
 | `brhid auth whoami` | `GET /api/auth/me` | Autentikasi | Tampilkan akun aktif, peran, tipe auth, izin |
 | `brhid auth logout` | `POST /api/auth/logout` | Autentikasi | Hapus sesi aktif |
 | `brhid auth sessions list\|revoke` | `GET, DELETE /api/account/sessions` | Autentikasi | Pantau & cabut sesi perangkat |
 | `brhid auth profile update` | `PATCH /api/account/profile` | Autentikasi | Ubah profil akun sendiri |
-| `brhid token list\|create\|revoke` | `GET, POST, DELETE /api/tokens` *(baru)* | `tokens:manage` / `SUPER_ADMIN` | Kelola token agen ber-scope & masa berlaku |
+| `brhid token list\|create\|revoke` | `GET, POST, DELETE /api/tokens` *(baru)* | `tokens:manage` / `SUPER_ADMIN` | Kelola token agen dengan `--preset reporter\|editor\|moderator\|analyst\|admin` atau `--scopes` |
 | `brhid capabilities` | Multi-GET (`/auth/me`, `/categories`, `/experts`, `/locations`, `/templates`) | Autentikasi | Ringkasan kapabilitas agen sekali panggil |
 | `brhid schema [cmd]` | Lokal | Publik | Keluarkan JSON Schema perintah & enum |
 | `brhid doctor` | `GET /api/health` *(baru)* + `/api/auth/me` | Publik/Auth | Cek koneksi API, DB Turso, R2, dan validitas token |
 | `brhid agent guide` | Lokal | Publik | Cetak instruksi operasional ringkas untuk LLM |
+| `brhid agent setup` | Lokal | Publik | Pasang otomatis skill/config untuk Claude Code, Codex, Gemini CLI, Cursor, atau cetak snippet |
 
-### 7.2 Berita & Siklus Redaksi (`article`)
+### 8.2 Berita & Siklus Redaksi (`article`)
 
 | Perintah | Endpoint API | Izin / Guardrail | Kegunaan |
 | --- | --- | --- | --- |
@@ -364,7 +464,7 @@ Seluruh **45 API route** di [`src/app/api/`](../src/app/api/) dipetakan ke 17 do
 | `brhid article revision list\|restore <id>` | `GET, POST /api/articles/[id]/revisions` | `canEditArticle` + `--confirm` | Lihat riwayat versi & pulihkan revisi sebelumnya |
 | `brhid article correction list\|add\|delete <id>` | `GET, POST, DELETE /api/articles/[id]/corrections` | `canEditAnyArticle` / `canPublish` | Tambah catatan `UPDATE`, `CORRECTION`, atau `RIGHT_OF_REPLY` |
 
-### 7.3 Liputan Langsung (`live`)
+### 8.3 Liputan Langsung (`live`)
 
 | Perintah | Endpoint API | Izin / Guardrail | Kegunaan |
 | --- | --- | --- | --- |
@@ -374,7 +474,7 @@ Seluruh **45 API route** di [`src/app/api/`](../src/app/api/) dipetakan ke 17 do
 | `brhid live delete <articleId> <entryId>` | `DELETE /api/articles/[id]/live?entryId=...` | Penulis entri / Editor | Hapus entri |
 | `brhid live status <articleId> --state LIVE\|ENDED` | `PATCH /api/articles/[id]` | `canEditArticle` | Tandai liputan masih berlangsung atau selesai |
 
-### 7.4 Pustaka Media / DAM (`media`)
+### 8.4 Pustaka Media / DAM (`media`)
 
 | Perintah | Endpoint API | Izin / Guardrail | Kegunaan |
 | --- | --- | --- | --- |
@@ -383,7 +483,7 @@ Seluruh **45 API route** di [`src/app/api/`](../src/app/api/) dipetakan ke 17 do
 | `brhid media update <id>` | `PATCH /api/media/assets` | `canUploadMedia` | Perbarui `altText`, `caption`, `credit`, `focalX/Y`, `licenseType`, `licenseExpiresAt`, `folder`, `--apply-focal` |
 | `brhid media delete <id>` | `DELETE /api/media/assets?id=...` | `canUploadMedia` + `--confirm` | Hapus aset (otomatis menolak `409` jika sedang dipakai artikel kecuali `--force --confirm`) |
 
-### 7.5 Asisten AI Redaksi (`copilot`)
+### 8.5 Asisten AI Redaksi (`copilot`)
 
 | Perintah | Endpoint API | Izin / Guardrail | Kegunaan |
 | --- | --- | --- | --- |
@@ -393,7 +493,7 @@ Seluruh **45 API route** di [`src/app/api/`](../src/app/api/) dipetakan ke 17 do
 | `brhid copilot eyd` | `POST /api/ai/copilot` (`task: eyd_check`) | Autentikasi | Pemeriksaan ejaan KBBI/EYD V & keterbacaan |
 | `brhid copilot summary` | `POST /api/ai/copilot` (`task: summary`) | Autentikasi | Ringkasan 1 kalimat padat (120–180 karakter) |
 
-### 7.6 Agenda Liputan & Kolom Pakar (`assignment`, `expert`)
+### 8.6 Agenda Liputan & Kolom Pakar (`assignment`, `expert`)
 
 | Perintah | Endpoint API | Izin / Guardrail | Kegunaan |
 | --- | --- | --- | --- |
@@ -401,7 +501,7 @@ Seluruh **45 API route** di [`src/app/api/`](../src/app/api/) dipetakan ke 17 do
 | `brhid assignment start-draft <id>` | `PATCH /api/assignments` (`action: start_draft`) | Autentikasi | 1-klik konversi agenda menjadi draf artikel tertaut (idempoten) |
 | `brhid expert list\|get\|create\|update\|delete` | `GET, POST /api/experts`, `GET, PATCH, DELETE /api/experts/[id]` | Baca: Auth/Publik; Mutasi: `canManageExperts` | Kelola profil Kolom Pakar & daftar `clearedEditorIds` |
 
-### 7.7 Taksonomi & Templat (`category`, `tag`, `series`, `location`, `template`)
+### 8.7 Taksonomi & Templat (`category`, `tag`, `series`, `location`, `template`)
 
 | Perintah | Endpoint API | Izin | Kegunaan |
 | --- | --- | --- | --- |
@@ -411,7 +511,7 @@ Seluruh **45 API route** di [`src/app/api/`](../src/app/api/) dipetakan ke 17 do
 | `brhid location list\|create\|delete` | `/api/locations` | `canManageRubrics` | Kelola preset lokasi/kota liputan |
 | `brhid template list\|create\|delete` | `/api/templates` | Editor | Kelola templat blok artikel |
 
-### 7.8 Tata Letak Beranda, Halaman Statis, Navigasi, Redirect, & Pengaturan (`homepage`, `page`, `nav`, `redirect`, `settings`)
+### 8.8 Tata Letak Beranda, Halaman Statis, Navigasi, Redirect, & Pengaturan (`homepage`, `page`, `nav`, `redirect`, `settings`)
 
 | Perintah | Endpoint API | Izin / Guardrail | Kegunaan |
 | --- | --- | --- | --- |
@@ -427,7 +527,7 @@ Seluruh **45 API route** di [`src/app/api/`](../src/app/api/) dipetakan ke 17 do
 | `brhid settings cache-refresh` | `PATCH /api/settings` (`cache_refresh`) | `canManageSettings` | Segarkan cache seluruh portal publik |
 | `brhid settings backup --out backup.json` | `GET /api/settings?action=export` | `canManageSettings` | Unduh arsip JSON penuh konten & konfigurasi |
 
-### 7.9 Komunitas, Distribusi, Iklan, Analitik, Tim, & Audit
+### 8.9 Komunitas, Distribusi, Iklan, Analitik, Tim, & Audit
 
 | Perintah | Endpoint API | Izin / Guardrail | Kegunaan |
 | --- | --- | --- | --- |
@@ -448,7 +548,7 @@ Seluruh **45 API route** di [`src/app/api/`](../src/app/api/) dipetakan ke 17 do
 
 ---
 
-## 8. Contoh Skenario Operasi AI Agent End-to-End
+## 9. Contoh Skenario Operasi AI Agent End-to-End
 
 ### Skenario A: Agen Reporter Menulis Berita & Mengirim ke Meja Review (`mode: safe`)
 
@@ -515,7 +615,7 @@ brhid analytics report --days 7 --json
 
 ---
 
-## 9. Struktur Direktori & Stack Teknis
+## 10. Struktur Direktori & Stack Teknis
 
 ### Pilihan Dependensi Minimalis
 
@@ -538,12 +638,12 @@ brhid-web-2/
 ├── src/
 │   ├── lib/
 │   │   ├── auth.ts                    # + dukungan Bearer ApiToken + authType
-│   │   ├── permissions.ts             # + intersectPermissionsWithScopes()
+│   │   ├── permissions.ts             # + intersectPermissionsWithScopes() & preset scope
 │   │   ├── audit.ts                   # + metadata via: "cli" / tokenId / agentName
 │   │   └── article-blocks.ts          # Tetap isomorfik, dipakai ulang oleh CLI
 │   └── app/api/
 │       ├── health/route.ts            # Baru: healthcheck ringan
-│       ├── tokens/route.ts            # Baru: manajemen API/Agent token
+│       ├── tokens/route.ts            # Baru: manajemen API/Agent token + preset
 │       ├── tokens/[id]/route.ts       # Baru: revoke/update token
 │       ├── auth/me/route.ts           # Diperluas: effectivePermissions & scopes
 │       └── articles/route.ts          # Diperluas: paginasi studio & expectedUpdatedAt
@@ -554,6 +654,7 @@ brhid-web-2/
     └── src/
         ├── index.ts                   # Entrypoint CLI, global flags, error/exit-code handler
         ├── config.ts                  # Profil multi-env, env vars, 0600 credential store
+        ├── presets.ts                 # Definisi 5 preset token (reporter/editor/moderator/analyst/admin)
         ├── client.ts                  # Typed HTTP client, Bearer/Cookie auth, retry/backoff
         ├── output.ts                  # Amplop JSON/JSONL/Table/Markdown + stdout/stderr guard
         ├── safety.ts                  # Safety Mode (safe/editorial/full), dry-run, confirm gate
@@ -562,8 +663,9 @@ brhid-web-2/
         │   ├── markdown-codec.ts      # Frontmatter + custom directives ↔ 16 ArticleBlock
         │   └── article-rmw.ts         # Lock → GET → Merge/Diff → POST → Unlock
         ├── commands/
+        │   ├── init.ts                # Wizard `brhid init`, `profile`, & auto-verifikasi
         │   ├── auth.ts
-        │   ├── capabilities.ts
+        │   ├── capabilities.ts        # + `doctor`, `schema`, `agent guide|setup`
         │   ├── article.ts
         │   ├── live.ts
         │   ├── media.ts
@@ -585,25 +687,27 @@ brhid-web-2/
 
 Di [`package.json`](../package.json) root, tambahkan skrip kenyamanan:
 - `"cli:build": "npm --prefix cli run build"`
+- `"cli:setup": "npm --prefix cli install && npm --prefix cli run build && npm --prefix cli link"`
 - `"cli": "node cli/dist/brhid.mjs"`
 
 ---
 
-## 10. Peta Jalan Implementasi Bertahap
+## 11. Peta Jalan Implementasi Bertahap
 
-### Fase 0 — Fondasi Backend & Keamanan Token (Prasyarat)
+### Fase 0 — Fondasi Backend, Keamanan Token, & Onboarding 1-Klik (Prasyarat)
 - Tambah model `ApiToken` di `prisma/schema.prisma` dan buat migrasi SQLite/Turso.
 - Perluas `getCurrentSession()` di `src/lib/auth.ts` agar menerima `Authorization: Bearer brhid_sk_...` selain cookie `brhid_session`.
-- Implementasikan `intersectPermissionsWithScopes()` di `src/lib/permissions.ts` serta metadata agen di `recordAuditLog()`.
+- Implementasikan `intersectPermissionsWithScopes()` dan **5 preset scope** (`reporter`, `editor`, `moderator`, `analyst`, `admin`) di `src/lib/permissions.ts` serta metadata agen di `recordAuditLog()`.
 - Bangun `/api/tokens`, `/api/tokens/[id]`, dan `/api/health`, serta lengkapi respons `/api/auth/me`.
 - Tambah paginasi `scope=studio` dan guard `expectedUpdatedAt` pada `/api/articles`.
-- *(Opsional UI Ruang Redaksi)* Tambah panel "Token API & Agen" di menu Akun/Pengaturan agar Master Admin bisa menerbitkan dan mencabut token tanpa CLI.
+- **UI Ruang Redaksi ("Token API & Agen"):** Tambah panel di menu Pengaturan/Akun agar Master Admin bisa membuat token dengan **1-klik preset** dan langsung menyalin snippet setup (`brhid init ...`, `.env`, dan MCP) tanpa menyentuh terminal/SQL.
 
-### Fase 1 — Core CLI & MVP Redaksi (Nilai Tertinggi bagi AI Agent)
-- Inisialisasi paket `cli/` (`commander`, `zod`, `gray-matter`, `tsup`).
-- Implementasikan `config.ts`, `client.ts` (retry + timeout + masking secret), `output.ts` (amplop JSON + exit codes `0–8`), `safety.ts` (`safe`/`editorial`/`full`, `--dry-run`, `--confirm`).
+### Fase 1 — Core CLI, Setup Instan, & MVP Redaksi (Nilai Tertinggi bagi AI Agent)
+- Inisialisasi paket `cli/` (`commander`, `zod`, `gray-matter`, `tsup`) beserta skrip `npm run cli:setup`.
+- Implementasikan `config.ts`, `presets.ts`, `client.ts` (retry + timeout + masking secret), `output.ts` (amplop JSON + exit codes `0–8`), `safety.ts` (`safe`/`editorial`/`full`, `--dry-run`, `--confirm`).
+- Implementasikan alur onboarding super mudah: `brhid init` (wizard interaktif + mode 1-baris + `--local` + auto-`doctor`), `brhid profile list|use|remove`, dan zero-config env (`BRHID_BASE_URL` + `BRHID_API_TOKEN`).
 - Implementasikan perintah inti:
-  - `auth`, `token`, `capabilities`, `schema`, `doctor`, `agent guide`
+  - `auth`, `token` (dengan `--preset`), `capabilities`, `schema`, `doctor`, `agent guide|setup`
   - `article` lengkap (termasuk `pull`/`push`/`diff`/`validate`, `markdown-codec` 16 blok, `lock`/`unlock`, `notes`, `revisions`, `corrections`)
   - `media` (`upload`, `list`, `update`, `delete`)
   - `copilot` (`takeaways`, `headlines`, `tags`, `eyd`, `summary`)
@@ -625,7 +729,7 @@ Di [`package.json`](../package.json) root, tambahkan skrip kenyamanan:
 
 ---
 
-## 11. Strategi Pengujian & Kriteria Selesai (*Definition of Done*)
+## 12. Strategi Pengujian & Kriteria Selesai (*Definition of Done*)
 
 ### Lapisan Pengujian
 1. **Unit test konverter & guardrail:** Uji round-trip 16 tipe blok `Markdown ↔ ArticleBlock[]`, pemblokiran `Safety Mode`, validasi `--confirm`, dan masking token.
@@ -638,4 +742,5 @@ Di [`package.json`](../package.json) root, tambahkan skrip kenyamanan:
 - Tidak ada kredensial atau nilai rahasia yang muncul dalam *stdout*, *stderr*, maupun *stack trace*.
 - Token agen tidak pernah dapat melampaui izin akun induk maupun scope tokennya, dan setiap mutasi tercatat di `AuditLog` dengan penanda asal CLI/agen.
 - Agen baru dapat menyelesaikan siklus *buat draf → unggah media → validasi → kirim review* dalam ≤ 8 pemanggilan perintah tanpa campur tangan manual dan tanpa merusak data yang sedang dikunci editor manusia.
+- Pengguna baru atau AI agent dapat menyelesaikan setup hingga perintah pertama berhasil (`brhid capabilities`) dalam **< 60 detik** melalui `brhid init` atau 2 env var tanpa mengedit file JSON secara manual.
 - `npm run build` Next.js tetap bersih dan tidak membundel kode di dalam `cli/`.

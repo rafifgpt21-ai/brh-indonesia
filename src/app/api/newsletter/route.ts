@@ -3,7 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { recordAuditLog } from "@/lib/audit";
 import { getClientMetadata, getCurrentSession } from "@/lib/auth";
-import { getPermissions } from "@/lib/permissions";
+import { getPermissions, hasAnyTokenScope, hasTokenScope } from "@/lib/permissions";
 import { getPrisma, hasDatabaseConfig } from "@/lib/prisma";
 import { serializeNewsletterCampaign } from "@/lib/serializers";
 import { getIntegrationSettingsServer, getSiteSettingsServer } from "@/lib/site-config";
@@ -40,7 +40,7 @@ export async function GET(request: NextRequest) {
   }
 
   const session = await getCurrentSession();
-  if (!session || !getPermissions(session.account).canDistribute) {
+  if (!session || !getPermissions(session.account).canDistribute || !hasAnyTokenScope(session.account, ["newsletter:draft", "newsletter:send"])) {
     return NextResponse.json({ ok: false, error: "Tidak memiliki izin mengelola buletin." }, { status: 403 });
   }
   if (!hasDatabaseConfig()) return NextResponse.json({ ok: true, subscriberCount: 0, subscribers: [], campaigns: [] });
@@ -111,6 +111,14 @@ export async function POST(request: Request) {
   }
 
   const data = parsed.data;
+  if (session.authType === "api_token") {
+    if (data.action === "send_campaign" && !hasTokenScope(session.account, "newsletter:send")) {
+      return NextResponse.json({ ok: false, error: "Token tidak memiliki izin mengirim buletin massal (newsletter:send)." }, { status: 403 });
+    }
+    if (data.action === "save_campaign" && !hasAnyTokenScope(session.account, ["newsletter:draft", "newsletter:send"])) {
+      return NextResponse.json({ ok: false, error: "Token tidak memiliki izin menyimpan draf buletin (newsletter:draft)." }, { status: 403 });
+    }
+  }
   const activeSubs = await prisma.newsletterSubscriber.findMany({ where: { active: true } });
 
   let status: "DRAFT" | "SENT" = "DRAFT";

@@ -63,6 +63,7 @@ export function AuditLogView() {
             { value: "HomepageLayout", label: "Tata Letak Beranda" },
             { value: "SiteSetting", label: "Pengaturan Situs" },
             { value: "EditorAccount", label: "Akun & Keamanan" },
+            { value: "ApiToken", label: "Kunci AI & CLI" },
             { value: "AdCampaign", label: "Iklan & Sponsor" },
           ]}
         />
@@ -80,7 +81,14 @@ export function AuditLogView() {
             logs.map((log) => (
               <div key={log.id} className="rdx-os-row">
                 <div style={{ minWidth: 0 }}>
-                  <div style={{ fontWeight: 600 }}>{log.summary}</div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                    <span style={{ fontWeight: 600 }}>{log.summary}</span>
+                    {log.detail?.via === "cli" && (
+                      <span className="rdx-pill" data-tone="selection">
+                        CLI{typeof log.detail.agentName === "string" && log.detail.agentName ? ` · ${log.detail.agentName}` : ""}
+                      </span>
+                    )}
+                  </div>
                   <div style={{ fontSize: 12, color: "var(--st-text-muted)" }}>
                     {log.actorName} · {log.action} · {formatShortDateWib(log.createdAt)}
                     {log.ipAddress ? ` · IP ${log.ipAddress}` : ""}

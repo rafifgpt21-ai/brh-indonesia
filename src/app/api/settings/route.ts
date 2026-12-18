@@ -4,7 +4,7 @@ import { recordAuditLog } from "@/lib/audit";
 import { getClientMetadata, getCurrentSession } from "@/lib/auth";
 import { CACHE_TAGS, invalidateAllPortalCache, invalidateCacheTags } from "@/lib/cache-tags";
 import { encryptSecret } from "@/lib/crypto-utils";
-import { getPermissions } from "@/lib/permissions";
+import { getPermissions, hasTokenScope } from "@/lib/permissions";
 import { getPrisma, hasDatabaseConfig } from "@/lib/prisma";
 import { hasR2Config } from "@/lib/r2";
 import {
@@ -36,7 +36,7 @@ export async function GET(request: NextRequest) {
 
   if (action === "export") {
     const session = await getCurrentSession();
-    if (!session || !getPermissions(session.account).canManageSettings) {
+    if (!session || !getPermissions(session.account).canManageSettings || !hasTokenScope(session.account, "settings:read")) {
       return NextResponse.json({ ok: false, error: "Tidak memiliki izin ekspor data." }, { status: 403 });
     }
     const prisma = getPrisma();
@@ -78,7 +78,7 @@ export async function GET(request: NextRequest) {
   const session = await getCurrentSession();
   const includePrivate =
     request.nextUrl.searchParams.get("scope") === "studio" &&
-    Boolean(session && getPermissions(session.account).canManageSettings);
+    Boolean(session && getPermissions(session.account).canManageSettings && hasTokenScope(session.account, "settings:read"));
 
   if (!includePrivate) {
     return NextResponse.json({ ok: true, settings });
@@ -129,6 +129,9 @@ export async function PATCH(request: Request) {
   const { ipAddress } = await getClientMetadata();
 
   if (group === "cache_refresh") {
+    if (!hasTokenScope(session.account, "cache:refresh")) {
+      return NextResponse.json({ ok: false, error: "Token tidak memiliki izin menyegarkan cache (cache:refresh)." }, { status: 403 });
+    }
     invalidateAllPortalCache();
     await recordAuditLog({
       actorId: session.account.id,
@@ -139,6 +142,10 @@ export async function PATCH(request: Request) {
       ipAddress,
     });
     return NextResponse.json({ ok: true, message: "Tampilan situs berhasil disegarkan." });
+  }
+
+  if (!hasTokenScope(session.account, "settings:write")) {
+    return NextResponse.json({ ok: false, error: "Token tidak memiliki izin mengubah pengaturan situs (settings:write)." }, { status: 403 });
   }
 
   if (!value) {

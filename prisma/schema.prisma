@@ -68,6 +68,7 @@ model EditorAccount {
   coAuthoredArticles    ArticleCoAuthor[]
   editorialNotes        EditorialNote[]
   sessions              EditorSession[]
+  apiTokens             ApiToken[]
   leadCategories        Category[]               @relation("CategoryLead")
   revisions             ArticleRevision[]
   corrections           ArticleCorrection[]
@@ -139,6 +140,27 @@ model EditorSession {
   account    EditorAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
 
   @@index([accountId, expiresAt])
+  @@index([expiresAt])
+}
+
+model ApiToken {
+  id         String        @id @default(cuid())
+  name       String
+  prefix     String
+  tokenHash  String        @unique
+  accountId  String
+  preset     String?
+  scopesJson String        @default("[]")
+  isAgent    Boolean       @default(true)
+  agentName  String?
+  expiresAt  DateTime?
+  lastUsedAt DateTime?
+  revokedAt  DateTime?
+  createdAt  DateTime      @default(now())
+
+  account    EditorAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId, revokedAt])
   @@index([expiresAt])
 }
 

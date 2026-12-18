@@ -5,7 +5,7 @@ import {
   storeUploadedMedia,
   type UploadKind,
 } from "@/lib/media-storage";
-import { getPermissions } from "@/lib/permissions";
+import { getPermissions, hasTokenScope } from "@/lib/permissions";
 import { getPrisma, hasDatabaseConfig } from "@/lib/prisma";
 
 const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/avif"]);
@@ -42,9 +42,9 @@ export async function POST(request: Request) {
       : "image";
 
   const perms = getPermissions(session.account);
-  if (kind !== "avatar" && !perms.canUploadMedia) {
+  if ((kind !== "avatar" && !perms.canUploadMedia) || !hasTokenScope(session.account, "media:upload")) {
     return NextResponse.json(
-      { ok: false, error: "Akun Anda tidak memiliki izin mengunggah media." },
+      { ok: false, error: "Akun atau token Anda tidak memiliki izin mengunggah media." },
       { status: 403 },
     );
   }
@@ -147,6 +147,9 @@ export async function DELETE(request: Request) {
   const session = await getCurrentSession();
   if (!session) {
     return NextResponse.json({ ok: false, error: "Tidak terautentikasi." }, { status: 401 });
+  }
+  if (!hasTokenScope(session.account, "media:delete")) {
+    return NextResponse.json({ ok: false, error: "Token tidak memiliki izin menghapus media (media:delete)." }, { status: 403 });
   }
 
   try {

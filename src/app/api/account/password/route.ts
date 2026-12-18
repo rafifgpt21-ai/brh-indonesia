@@ -17,6 +17,9 @@ export async function POST(request: Request) {
   if (!session) {
     return NextResponse.json({ ok: false, error: "Sesi berakhir. Silakan masuk kembali." }, { status: 401 });
   }
+  if (session.authType === "api_token") {
+    return NextResponse.json({ ok: false, error: "Perubahan kata sandi hanya dapat dilakukan melalui sesi login web." }, { status: 403 });
+  }
 
   let body: unknown;
   try {

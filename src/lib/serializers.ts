@@ -5,6 +5,7 @@ import { slugify } from "./format";
 import type {
   AdCampaignItem,
   AdSlotItem,
+  ApiTokenItem,
   Article,
   ArticleCoAuthorItem,
   ArticleCorrectionItem,
@@ -39,6 +40,7 @@ import type {
   UrlRedirectItem,
 } from "./news-types";
 import { parseAllowedCategories, parseCustomPermissions } from "./permissions";
+import { parseTokenScopes } from "./token-scopes";
 
 interface RawAccount {
   id: string;
@@ -968,6 +970,48 @@ export function serializeAssignment(raw: {
   };
 }
 
+export function serializeApiToken(raw: {
+  id: string;
+  name: string;
+  prefix: string;
+  accountId: string;
+  preset: string | null;
+  scopesJson: string;
+  isAgent: boolean;
+  agentName: string | null;
+  expiresAt: Date | null;
+  lastUsedAt: Date | null;
+  revokedAt: Date | null;
+  createdAt: Date;
+  account?: { id: string; name: string; username: string; role: string } | null;
+}): ApiTokenItem {
+  const now = Date.now();
+  const status: ApiTokenItem["status"] = raw.revokedAt
+    ? "REVOKED"
+    : raw.expiresAt && raw.expiresAt.getTime() <= now
+      ? "EXPIRED"
+      : "ACTIVE";
+
+  return {
+    id: raw.id,
+    name: raw.name,
+    prefix: raw.prefix,
+    accountId: raw.accountId,
+    accountName: raw.account?.name ?? "Tidak diketahui",
+    accountUsername: raw.account?.username ?? "",
+    accountRole: (raw.account?.role ?? "REPORTER") as EditorRole,
+    preset: raw.preset ?? null,
+    scopes: parseTokenScopes(raw.scopesJson),
+    isAgent: raw.isAgent,
+    agentName: raw.agentName ?? null,
+    expiresAt: raw.expiresAt ? raw.expiresAt.toISOString() : null,
+    lastUsedAt: raw.lastUsedAt ? raw.lastUsedAt.toISOString() : null,
+    revokedAt: raw.revokedAt ? raw.revokedAt.toISOString() : null,
+    createdAt: raw.createdAt.toISOString(),
+    status,
+  };
+}
+
 export function serializeAuditLog(raw: {
   id: string;
   actorId: string | null;
@@ -976,9 +1020,21 @@ export function serializeAuditLog(raw: {
   entityType: string;
   entityId: string | null;
   summary: string;
+  detailJson?: string | null;
   ipAddress: string | null;
   createdAt: Date;
 }): AuditLogItem {
+  let detail: Record<string, unknown> | undefined;
+  if (raw.detailJson) {
+    try {
+      const parsed = JSON.parse(raw.detailJson);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        detail = parsed as Record<string, unknown>;
+      }
+    } catch {
+      // Ignore malformed JSON
+    }
+  }
   return {
     id: raw.id,
     actorId: raw.actorId,
@@ -987,6 +1043,7 @@ export function serializeAuditLog(raw: {
     entityType: raw.entityType,
     entityId: raw.entityId,
     summary: raw.summary,
+    ...(detail && Object.keys(detail).length > 0 ? { detail } : {}),
     ipAddress: raw.ipAddress,
     createdAt: raw.createdAt.toISOString(),
   };

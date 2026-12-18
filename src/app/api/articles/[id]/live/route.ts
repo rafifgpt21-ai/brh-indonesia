@@ -3,7 +3,7 @@ import { unstable_cache } from "next/cache";
 import { z } from "zod";
 import { getCurrentSession } from "@/lib/auth";
 import { CACHE_TAGS, invalidateCacheTags } from "@/lib/cache-tags";
-import { getPermissions } from "@/lib/permissions";
+import { getPermissions, hasAnyTokenScope, hasTokenScope } from "@/lib/permissions";
 import { getPrisma } from "@/lib/prisma";
 import { AUTHOR_SELECT } from "@/lib/public-data";
 import { serializeLiveEntry } from "@/lib/serializers";
@@ -70,6 +70,9 @@ export async function GET(
     if (!session) {
       return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
     }
+    if (!hasTokenScope(session.account, "studio:read")) {
+      return NextResponse.json({ ok: false, error: "Token tidak memiliki izin membaca liputan studio (studio:read)." }, { status: 403 });
+    }
     const prisma = getPrisma();
     const article = await prisma.article.findFirst({
       where: { OR: [{ id }, { slug: id }] },
@@ -124,6 +127,9 @@ export async function POST(
 ) {
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
+  if (!hasAnyTokenScope(session.account, ["live:write", "live:moderate"])) {
+    return NextResponse.json({ ok: false, error: "Token tidak memiliki izin mengirim pembaruan liputan langsung (live:write)." }, { status: 403 });
+  }
 
   const { id } = await ctx.params;
   let body: unknown;
@@ -186,8 +192,11 @@ export async function PATCH(
 ) {
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
+  if (!hasAnyTokenScope(session.account, ["live:write", "live:moderate"])) {
+    return NextResponse.json({ ok: false, error: "Token tidak memiliki izin mengirim pembaruan liputan langsung (live:write)." }, { status: 403 });
+  }
   const perms = getPermissions(session.account);
-  if (!perms.canPublish && !perms.canEditAnyArticle) {
+  if ((!perms.canPublish && !perms.canEditAnyArticle) || !hasTokenScope(session.account, "live:moderate")) {
     return NextResponse.json({ ok: false, error: "Hanya editor yang dapat menyetujui atau menyematkan pembaruan." }, { status: 403 });
   }
 
@@ -232,6 +241,9 @@ export async function DELETE(
 ) {
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
+  if (!hasAnyTokenScope(session.account, ["live:write", "live:moderate"])) {
+    return NextResponse.json({ ok: false, error: "Token tidak memiliki izin mengirim pembaruan liputan langsung (live:write)." }, { status: 403 });
+  }
   const { id } = await ctx.params;
   const entryId = request.nextUrl.searchParams.get("entryId");
   if (!entryId) return NextResponse.json({ ok: false, error: "ID entri wajib diisi." }, { status: 400 });
@@ -243,7 +255,7 @@ export async function DELETE(
   });
   if (!entry) return NextResponse.json({ ok: false, error: "Entri tidak ditemukan." }, { status: 404 });
 
-  if (entry.authorId !== session.account.id && !getPermissions(session.account).canEditAnyArticle) {
+  if ((entry.authorId !== session.account.id && !getPermissions(session.account).canEditAnyArticle) || !hasTokenScope(session.account, "live:moderate")) {
     return NextResponse.json({ ok: false, error: "Tidak memiliki izin menghapus entri ini." }, { status: 403 });
   }
 
