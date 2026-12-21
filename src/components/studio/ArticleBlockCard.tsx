@@ -4,7 +4,12 @@ import { memo, useEffect, useRef, useState, type DragEvent } from "react";
 import dynamic from "next/dynamic";
 import type { Article, ArticleBlock, ContactOption } from "@/lib/news-types";
 import { getVideoEmbedUrl, stripHtml } from "@/lib/article-blocks";
-import { formatFileSize, type ImageCompressionResult } from "@/lib/image-compression";
+import {
+  SUPPORTED_IMAGE_FORMATS_HINT,
+  formatCompressionBadge,
+  formatFileSize,
+  type ImageCompressionResult,
+} from "@/lib/image-compression";
 import {
   IconArrowDown,
   IconArrowUp,
@@ -119,6 +124,7 @@ interface ArticleBlockCardProps {
   stagedFile?: File;
   compressionInfo?: ImageCompressionResult;
   isCompressing?: boolean;
+  compressingLabel?: string;
   contacts: ContactOption[];
   availableArticles?: Article[];
   currentArticleId?: string | null;
@@ -148,6 +154,7 @@ export const ArticleBlockCard = memo(function ArticleBlockCard({
   stagedFile,
   compressionInfo,
   isCompressing = false,
+  compressingLabel,
   contacts,
   availableArticles = [],
   currentArticleId,
@@ -463,7 +470,9 @@ export const ArticleBlockCard = memo(function ArticleBlockCard({
                 {isCompressing ? (
                   <div className="rdx-dropzone-empty">
                     <IconUpload size={20} />
-                    <div style={{ fontWeight: 600, fontSize: 13 }}>Mengompresi ke WebP...</div>
+                    <div style={{ fontWeight: 600, fontSize: 13 }}>
+                      {compressingLabel || "Mengoptimalkan ke WebP..."}
+                    </div>
                   </div>
                 ) : mediaSrc ? (
                   <div>
@@ -497,11 +506,7 @@ export const ArticleBlockCard = memo(function ArticleBlockCard({
                     <div className="rdx-media-bar">
                       <span className="rdx-hint tabular">
                         {compressionInfo
-                          ? `${formatFileSize(compressionInfo.originalBytes)} → ${formatFileSize(compressionInfo.finalBytes)}${
-                              compressionInfo.savedPercent > 0
-                                ? ` · hemat ${compressionInfo.savedPercent}%`
-                                : ""
-                            }`
+                          ? formatCompressionBadge(compressionInfo)
                           : stagedFile
                             ? "Siap diunggah saat simpan"
                             : "Tersedia"}
@@ -545,7 +550,7 @@ export const ArticleBlockCard = memo(function ArticleBlockCard({
                     </div>
                     <div className="rdx-hint">
                       {block.type === "image"
-                        ? "JPG, PNG, WebP, AVIF · maks. 20 MB"
+                        ? SUPPORTED_IMAGE_FORMATS_HINT
                         : "PDF · maks. 20 MB"}
                     </div>
                     {editable && canUploadMedia && (

@@ -7,7 +7,7 @@ const nextConfig: NextConfig = {
   // for WhatsApp, Facebook (Facebot / facebookexternalhit / meta-externalhit),
   // Telegram, LINE, X, and all link-preview scrapers.
   htmlLimitedBots: /.*/,
-  serverExternalPackages: ["sharp"],
+  serverExternalPackages: ["sharp", "libheif-js"],
   images: {
     formats: ["image/avif", "image/webp"],
     // 31 days cache + compact breakpoints to minimize Vercel Image Optimization usage

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCurrentSession } from "@/lib/auth";
+import { MAX_SERVER_IMAGE_BYTES } from "@/lib/image-formats";
 import {
   deleteUploadedMediaUrls,
   storeUploadedMedia,
@@ -7,13 +8,17 @@ import {
 } from "@/lib/media-storage";
 import { getPermissions, hasTokenScope } from "@/lib/permissions";
 import { getPrisma, hasDatabaseConfig } from "@/lib/prisma";
+import {
+  ImageOptimizationError,
+  optimizeImageForWeb,
+  type ImageUploadKind,
+} from "@/lib/server-image-optimizer";
 
-const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/avif"]);
+export const runtime = "nodejs";
+
 const AUDIO_TYPES = new Set(["audio/mpeg", "audio/mp3", "audio/mp4", "audio/wav", "audio/ogg", "audio/webm"]);
 const PDF_TYPE = "application/pdf";
 
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
-const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 const MAX_PDF_BYTES = 20 * 1024 * 1024;
 const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 
@@ -55,7 +60,7 @@ export async function POST(request: Request) {
   }
 
   if (kind === "pdf") {
-    if (file.type !== PDF_TYPE) {
+    if (file.type !== PDF_TYPE && !file.name.toLowerCase().endsWith(".pdf")) {
       return NextResponse.json({ ok: false, error: "Hanya berkas PDF yang diperbolehkan." }, { status: 400 });
     }
     if (file.size > MAX_PDF_BYTES) {
@@ -69,37 +74,68 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: false, error: "Ukuran audio maksimal 25 MB." }, { status: 400 });
     }
   } else {
-    if (!IMAGE_TYPES.has(file.type)) {
-      return NextResponse.json(
-        { ok: false, error: "Format gambar harus JPEG, PNG, WebP, atau AVIF." },
-        { status: 400 },
-      );
+    if (file.size <= 0) {
+      return NextResponse.json({ ok: false, error: "Berkas gambar kosong." }, { status: 400 });
     }
-    const maxBytes = kind === "avatar" ? MAX_AVATAR_BYTES : MAX_IMAGE_BYTES;
-    if (file.size > maxBytes) {
+    if (file.size > MAX_SERVER_IMAGE_BYTES) {
       return NextResponse.json(
-        { ok: false, error: `Ukuran gambar maksimal ${Math.round(maxBytes / (1024 * 1024))} MB.` },
+        {
+          ok: false,
+          error: `Ukuran berkas gambar maksimal ${Math.round(MAX_SERVER_IMAGE_BYTES / (1024 * 1024))} MB.`,
+        },
         { status: 400 },
       );
     }
   }
 
   try {
-    const buffer = Buffer.from(await file.arrayBuffer());
+    const rawBuffer = Buffer.from(await file.arrayBuffer());
+    let finalBuffer: Buffer = rawBuffer;
+    let finalContentType = kind === "pdf" ? PDF_TYPE : file.type;
+    let width = Number(formData.get("width")) || null;
+    let height = Number(formData.get("height")) || null;
+    let originalSize = Number(formData.get("originalSize")) || rawBuffer.byteLength;
+    let sourceFormat: string | undefined;
+    let animated = false;
+
+    if (kind !== "pdf" && kind !== "audio") {
+      const clientOptimized = formData.get("clientOptimized") === "1";
+      const optimized = await optimizeImageForWeb({
+        buffer: rawBuffer,
+        kind: kind as ImageUploadKind,
+        originalName: file.name,
+        mimeType: file.type,
+        clientOptimized,
+      });
+
+      finalBuffer = optimized.buffer;
+      finalContentType = optimized.contentType;
+      width = optimized.width;
+      height = optimized.height;
+      sourceFormat = optimized.sourceFormat;
+      animated = optimized.animated;
+      if (!originalSize || originalSize < rawBuffer.byteLength) {
+        originalSize = rawBuffer.byteLength;
+      }
+    }
+
     const stored = await storeUploadedMedia({
-      buffer,
-      contentType: file.type,
+      buffer: finalBuffer,
+      contentType: finalContentType,
       kind,
       originalName: file.name,
     });
+
+    const savedPercent =
+      originalSize > 0
+        ? Math.max(0, Math.round((1 - stored.size / originalSize) * 100))
+        : 0;
 
     // Automatically index into Central Media Library (DAM)
     let assetId: string | undefined;
     if (hasDatabaseConfig() && kind !== "avatar") {
       try {
         const prisma = getPrisma();
-        const width = Number(formData.get("width")) || null;
-        const height = Number(formData.get("height")) || null;
         const folder = String(formData.get("folder") ?? "Umum").trim() || "Umum";
         const caption = String(formData.get("caption") ?? "").trim();
         const credit = String(formData.get("credit") ?? "BRH Indonesia").trim() || "BRH Indonesia";
@@ -132,9 +168,18 @@ export async function POST(request: Request) {
       url: stored.url,
       key: stored.key,
       size: stored.size,
+      originalSize,
+      savedPercent,
+      width,
+      height,
       contentType: stored.contentType,
+      sourceFormat,
+      animated,
     });
   } catch (error) {
+    if (error instanceof ImageOptimizationError) {
+      return NextResponse.json({ ok: false, error: error.message }, { status: error.status });
+    }
     console.error("Media upload error:", error);
     return NextResponse.json(
       { ok: false, error: "Gagal mengunggah berkas ke penyimpanan media." },

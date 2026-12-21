@@ -10,7 +10,7 @@ import type {
   SiteSettingsBundle,
   UrlRedirectItem,
 } from "@/lib/news-types";
-import { compressImage, formatFileSize } from "@/lib/image-compression";
+import { IMAGE_FILE_ACCEPT, compressImage, formatFileSize } from "@/lib/image-compression";
 import {
   IconDownload,
   IconImage,
@@ -78,18 +78,30 @@ export function SiteSettingsView({
       const form = new FormData();
       form.append("file", compressed.file);
       form.append("kind", "banner");
-      form.append("width", String(compressed.width));
-      form.append("height", String(compressed.height));
+      form.append("originalSize", String(compressed.originalBytes));
+      if (compressed.width > 0) form.append("width", String(compressed.width));
+      if (compressed.height > 0) form.append("height", String(compressed.height));
+      if (compressed.clientOptimized) form.append("clientOptimized", "1");
       form.append("folder", "Brand");
       form.append("caption", "Thumbnail Bagikan Situs");
       const res = await fetch("/api/media/upload", { method: "POST", body: form });
-      const data = (await res.json()) as { ok?: boolean; url?: string; error?: string };
+      const data = (await res.json()) as {
+        ok?: boolean;
+        url?: string;
+        size?: number;
+        savedPercent?: number;
+        error?: string;
+      };
       if (!res.ok || !data.ok || !data.url) {
         setMsg({ type: "error", text: data.error ?? "Gagal mengunggah thumbnail bagikan." });
         return;
       }
       setSeo((prev) => (prev ? { ...prev, defaultOgImage: data.url! } : prev));
-      notify({ tone: "success", message: "Thumbnail diunggah — klik Simpan Pengaturan Google untuk menerapkan" });
+      const sizeSummary = data.size ? ` (${formatFileSize(data.size)} WebP)` : "";
+      notify({
+        tone: "success",
+        message: `Thumbnail diunggah${sizeSummary} — klik Simpan Pengaturan Google untuk menerapkan`,
+      });
     } catch (err) {
       setMsg({
         type: "error",
@@ -423,7 +435,7 @@ export function SiteSettingsView({
                   <input
                     ref={ogFileInputRef}
                     type="file"
-                    accept="image/jpeg,image/png,image/webp,image/avif"
+                    accept={IMAGE_FILE_ACCEPT}
                     style={{ display: "none" }}
                     onChange={(e) => {
                       const file = e.target.files?.[0];

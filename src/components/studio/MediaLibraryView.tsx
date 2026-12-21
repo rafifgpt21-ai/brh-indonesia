@@ -1,7 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { compressImage, formatFileSize } from "@/lib/image-compression";
+import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
+import {
+  MEDIA_LIBRARY_FILE_ACCEPT,
+  compressImage,
+  formatFileSize,
+  isLikelyImageFile,
+  runWithConcurrency,
+} from "@/lib/image-compression";
 import type { MediaAssetItem } from "@/lib/news-types";
 import { IconClose, IconSearch, IconTrash, IconUpload } from "@/components/Icons";
 import { TactileDatePicker } from "@/components/TactileDatePicker";
@@ -31,6 +37,9 @@ export function MediaLibraryView({
   const [search, setSearch] = useState("");
   const [kindFilter, setKindFilter] = useState("");
   const [uploading, setUploading] = useState(false);
+  const [uploadProgressText, setUploadProgressText] = useState("");
+  const [draggingFiles, setDraggingFiles] = useState(false);
+  const dragDepthRef = useRef(0);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ type: "ok" | "error"; text: string } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -97,47 +106,124 @@ export function MediaLibraryView({
 
   const handleUploadFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
+    const list = Array.from(files);
     setUploading(true);
+    setUploadProgressText(list.length > 1 ? `Mengunggah 0/${list.length}...` : "Mengoptimalkan...");
     setMsg(null);
     let okCount = 0;
+    let doneCount = 0;
+    let totalOrigBytes = 0;
+    let totalFinalBytes = 0;
     let firstErr: string | null = null;
     try {
-      for (const rawFile of Array.from(files)) {
-        let uploadFile = rawFile;
-        let kind: "image" | "pdf" | "audio" = "image";
-        if (rawFile.type === "application/pdf") {
-          kind = "pdf";
-        } else if (rawFile.type.startsWith("audio/")) {
-          kind = "audio";
-        } else if (rawFile.type.startsWith("image/")) {
-          const compressed = await compressImage(rawFile, "content");
-          uploadFile = compressed.file;
+      await runWithConcurrency(list, 3, async (rawFile) => {
+        try {
+          let uploadFile = rawFile;
+          let kind: "image" | "pdf" | "audio" = "image";
+          let clientOptimized = false;
+          let origSize = rawFile.size;
+          let width = 0;
+          let height = 0;
+
+          if (rawFile.type === "application/pdf" || rawFile.name.toLowerCase().endsWith(".pdf")) {
+            kind = "pdf";
+          } else if (rawFile.type.startsWith("audio/")) {
+            kind = "audio";
+          } else if (isLikelyImageFile(rawFile)) {
+            const compressed = await compressImage(rawFile, "content");
+            uploadFile = compressed.file;
+            clientOptimized = compressed.clientOptimized;
+            origSize = compressed.originalBytes;
+            width = compressed.width;
+            height = compressed.height;
+          }
+
+          const fd = new FormData();
+          fd.append("file", uploadFile);
+          fd.append("kind", kind);
+          fd.append("folder", "Umum");
+          if (kind === "image") {
+            fd.append("originalSize", String(origSize));
+            if (width > 0) fd.append("width", String(width));
+            if (height > 0) fd.append("height", String(height));
+            if (clientOptimized) fd.append("clientOptimized", "1");
+          }
+
+          const res = await fetch("/api/media/upload", { method: "POST", body: fd });
+          const data = (await res.json()) as {
+            ok?: boolean;
+            size?: number;
+            originalSize?: number;
+            error?: string;
+          };
+          if (!res.ok || !data.ok) {
+            if (!firstErr) firstErr = data.error ?? `Gagal mengunggah ${rawFile.name}`;
+          } else {
+            okCount += 1;
+            if (kind === "image") {
+              totalOrigBytes += data.originalSize ?? origSize;
+              totalFinalBytes += data.size ?? uploadFile.size;
+            }
+          }
+        } catch (err) {
+          if (!firstErr) {
+            firstErr = err instanceof Error ? err.message : `Gagal memproses ${rawFile.name}`;
+          }
+        } finally {
+          doneCount += 1;
+          if (list.length > 1) {
+            setUploadProgressText(`Mengunggah ${doneCount}/${list.length}...`);
+          }
         }
-        const fd = new FormData();
-        fd.append("file", uploadFile);
-        fd.append("kind", kind);
-        fd.append("folder", "Umum");
-        const res = await fetch("/api/media/upload", { method: "POST", body: fd });
-        const data = (await res.json()) as { ok?: boolean; error?: string };
-        if (!res.ok || !data.ok) {
-          if (!firstErr) firstErr = data.error ?? `Gagal mengunggah ${rawFile.name}`;
-        } else {
-          okCount += 1;
-        }
-      }
+      });
+
       invalidateStudioCache("media:", true);
       await loadAssets(true);
+      const savedPct =
+        totalOrigBytes > 0 && totalFinalBytes > 0 && totalFinalBytes < totalOrigBytes
+          ? Math.round((1 - totalFinalBytes / totalOrigBytes) * 100)
+          : 0;
+      const savingsNote = savedPct > 0 ? ` · optimasi WebP hemat ${savedPct}%` : "";
       if (firstErr) {
         setMsg({
           type: "error",
-          text: okCount > 0 ? `${okCount} berkas terunggah; sebagian gagal: ${firstErr}` : firstErr,
+          text: okCount > 0 ? `${okCount} berkas terunggah${savingsNote}; sebagian gagal: ${firstErr}` : firstErr,
         });
       } else if (okCount > 0) {
-        setMsg({ type: "ok", text: `${okCount} berkas diunggah ke Galeri Media.` });
+        setMsg({ type: "ok", text: `${okCount} berkas diunggah ke Galeri Media${savingsNote}.` });
       }
     } finally {
       setUploading(false);
+      setUploadProgressText("");
       if (fileRef.current) fileRef.current.value = "";
+    }
+  };
+
+  const onPaneDragEnter = (e: DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer.types.includes("Files")) return;
+    e.preventDefault();
+    dragDepthRef.current += 1;
+    setDraggingFiles(true);
+  };
+
+  const onPaneDragOver = (e: DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer.types.includes("Files")) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+  };
+
+  const onPaneDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setDraggingFiles(false);
+  };
+
+  const onPaneDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    dragDepthRef.current = 0;
+    setDraggingFiles(false);
+    if (!uploading && e.dataTransfer.files.length > 0) {
+      void handleUploadFiles(e.dataTransfer.files);
     }
   };
 
@@ -199,7 +285,14 @@ export function MediaLibraryView({
   };
 
   return (
-    <div className="rdx-os-pane rdx-scroll">
+    <div
+      className="rdx-os-pane rdx-scroll rdx-media-drop-pane"
+      data-dragging={draggingFiles ? "true" : undefined}
+      onDragEnter={onPaneDragEnter}
+      onDragOver={onPaneDragOver}
+      onDragLeave={onPaneDragLeave}
+      onDrop={onPaneDrop}
+    >
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", justifyContent: "space-between" }}>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8, flex: 1 }}>
           <div className="rdx-search" style={{ flex: "1 1 200px", maxWidth: 360 }}>
@@ -233,13 +326,13 @@ export function MediaLibraryView({
             ref={fileRef}
             type="file"
             multiple
-            accept="image/*,application/pdf,audio/*"
+            accept={MEDIA_LIBRARY_FILE_ACCEPT}
             style={{ display: "none" }}
             onChange={(e) => void handleUploadFiles(e.target.files)}
           />
           <button type="button" className="rdx-btn rdx-btn-primary" disabled={uploading} onClick={() => fileRef.current?.click()}>
             <IconUpload size={14} />
-            <span>{uploading ? "Mengunggah..." : "Unggah Media"}</span>
+            <span>{uploading ? (uploadProgressText || "Mengunggah...") : "Unggah Media"}</span>
           </button>
           {pickerMode && onClosePicker && (
             <button type="button" className="rdx-btn rdx-btn-ghost rdx-btn-icon" onClick={onClosePicker} aria-label="Tutup">

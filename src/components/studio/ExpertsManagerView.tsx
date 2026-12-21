@@ -9,7 +9,7 @@ import {
   type ExpertColumnistItem,
 } from "@/lib/news-types";
 import { getPermissions, hasExpertClearance } from "@/lib/permissions";
-import { compressImage } from "@/lib/image-compression";
+import { IMAGE_FILE_ACCEPT, compressImage } from "@/lib/image-compression";
 import { getInitials, slugify } from "@/lib/format";
 import { TactileSelect } from "@/components/TactileSelect";
 import {
@@ -160,10 +160,14 @@ export function ExpertsManagerView({
     setUploadingAvatar(true);
     setFormError(null);
     try {
-      const compressed = await compressImage(file, "thumbnail");
+      const compressed = await compressImage(file, "avatar");
       const fd = new FormData();
       fd.append("file", compressed.file);
       fd.append("kind", "avatar");
+      fd.append("originalSize", String(compressed.originalBytes));
+      if (compressed.width > 0) fd.append("width", String(compressed.width));
+      if (compressed.height > 0) fd.append("height", String(compressed.height));
+      if (compressed.clientOptimized) fd.append("clientOptimized", "1");
       const res = await fetch("/api/media/upload", { method: "POST", body: fd });
       const data = (await res.json()) as { ok?: boolean; url?: string; error?: string };
       if (!res.ok || !data.ok || !data.url) {
@@ -314,7 +318,7 @@ export function ExpertsManagerView({
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/jpeg,image/png,image/webp,image/avif"
+        accept={IMAGE_FILE_ACCEPT}
         className="sr-only"
         onChange={(e) => {
           const file = e.target.files?.[0];

@@ -11,7 +11,7 @@ import {
 } from "@/lib/news-types";
 import { getAllowedCategories, getPermissions } from "@/lib/permissions";
 import { formatShortDateWib, getInitials } from "@/lib/format";
-import { compressImage, formatFileSize } from "@/lib/image-compression";
+import { IMAGE_FILE_ACCEPT, compressImage, formatFileSize } from "@/lib/image-compression";
 import { TactileSelect } from "@/components/TactileSelect";
 import {
   IconAlertCircle,
@@ -147,19 +147,38 @@ export function MyAccountView({
       const formData = new FormData();
       formData.append("file", compressed.file);
       formData.append("kind", "avatar");
+      formData.append("originalSize", String(compressed.originalBytes));
+      if (compressed.width > 0) formData.append("width", String(compressed.width));
+      if (compressed.height > 0) formData.append("height", String(compressed.height));
+      if (compressed.clientOptimized) formData.append("clientOptimized", "1");
 
       const res = await fetch("/api/media/upload", {
         method: "POST",
         body: formData,
       });
-      const data = (await res.json()) as { ok?: boolean; url?: string; error?: string };
+      const data = (await res.json()) as {
+        ok?: boolean;
+        url?: string;
+        size?: number;
+        originalSize?: number;
+        savedPercent?: number;
+        error?: string;
+      };
       if (!res.ok || !data.ok || !data.url) {
         setProfileMsg({ type: "error", text: data.error ?? "Gagal mengunggah foto." });
         return;
       }
       setAvatarUrl(data.url);
+      const origBytes = data.originalSize ?? compressed.originalBytes;
+      const finalBytes = data.size ?? compressed.finalBytes;
+      const savedPct =
+        typeof data.savedPercent === "number"
+          ? data.savedPercent
+          : origBytes > 0
+            ? Math.max(0, Math.round((1 - finalBytes / origBytes) * 100))
+            : 0;
       setAvatarInfo(
-        `${formatFileSize(compressed.originalBytes)} → ${formatFileSize(compressed.finalBytes)}`,
+        `${formatFileSize(origBytes)} → ${formatFileSize(finalBytes)} · WebP${savedPct > 0 ? ` · hemat ${savedPct}%` : ""}`,
       );
     } catch (err) {
       setProfileMsg({
@@ -354,7 +373,7 @@ export function MyAccountView({
                           <span>{avatarUploading ? "Mengunggah..." : avatarUrl ? "Ganti Foto" : "Unggah Foto"}</span>
                           <input
                             type="file"
-                            accept="image/jpeg,image/png,image/webp,image/avif"
+                            accept={IMAGE_FILE_ACCEPT}
                             className="sr-only"
                             disabled={avatarUploading}
                             onChange={(e) => {
