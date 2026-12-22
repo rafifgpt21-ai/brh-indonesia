@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import dynamic from "next/dynamic";
 import type {
   BrandSettings,
   CompanySettings,
@@ -21,8 +22,12 @@ import {
   IconUpload,
 } from "@/components/Icons";
 import { TactileSelect } from "@/components/TactileSelect";
-import { MediaPickerModal } from "./MediaLibraryView";
 import { usePublishProgress } from "./PublishProgressProvider";
+
+const MediaPickerModal = dynamic(
+  () => import("./MediaLibraryView").then((m) => m.MediaPickerModal),
+  { ssr: false },
+);
 import { SegmentedControl, StudioSheet, TactileSwitch } from "./StudioPrimitives";
 import { StudioFormSkeleton } from "./StudioSkeletons";
 import { fetchStudioCached, getStudioCache, invalidateStudioCache } from "./studioDataCache";
@@ -850,14 +855,16 @@ export function SiteSettingsView({
           </label>
         </form>
       </StudioSheet>
-      <MediaPickerModal
-        open={ogPickerOpen}
-        onClose={() => setOgPickerOpen(false)}
-        onSelect={(asset) => {
-          setSeo((prev) => (prev ? { ...prev, defaultOgImage: asset.url } : prev));
-          setOgPickerOpen(false);
-        }}
-      />
+      {ogPickerOpen && (
+        <MediaPickerModal
+          open={ogPickerOpen}
+          onClose={() => setOgPickerOpen(false)}
+          onSelect={(asset) => {
+            setSeo((prev) => (prev ? { ...prev, defaultOgImage: asset.url } : prev));
+            setOgPickerOpen(false);
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -35,6 +35,7 @@ import {
 } from "@/components/Icons";
 import { StudioImage } from "./StudioImage";
 import { StudioArticleBodySkeleton } from "./StudioSkeletons";
+import { preloadComposerChunks } from "./studioArticleLoader";
 import { getDesktopNavItems, type StudioRoute } from "./studioNavigation";
 
 export function storyStatusTone(
@@ -342,6 +343,8 @@ export function StoryRow({
             <button
               type="button"
               className="rdx-btn rdx-btn-ghost rdx-btn-sm"
+              onMouseEnter={() => preloadComposerChunks(true)}
+              onFocus={() => preloadComposerChunks(true)}
               onClick={() => onEdit(article.id)}
             >
               {editable ? (

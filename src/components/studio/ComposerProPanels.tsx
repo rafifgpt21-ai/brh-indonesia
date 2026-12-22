@@ -9,29 +9,74 @@ import type {
 import { formatShortDateWib } from "@/lib/format";
 import { IconHistory, IconMic, IconSparkles, IconWifiOff } from "@/components/Icons";
 import { TactileSelect } from "@/components/TactileSelect";
+import { invalidateComposerBundleCache } from "./studioArticleLoader";
+import { fetchStudioCached, invalidateStudioCache } from "./studioDataCache";
 
 /* 1. Revision History & 1-Click Restore Panel */
 export function ArticleRevisionsPanel({
   articleId,
   currentTitle,
+  initialRevisions,
+  revisionsLoading = false,
+  refreshVersion = 0,
+  onRevisionsLoaded,
   onRestored,
 }: {
   articleId: string;
   currentTitle: string;
+  /** Preloaded from 1-RTT composer bundle or SSR; null = still loading in parent; undefined = standalone fetch */
+  initialRevisions?: ArticleRevisionItem[] | null;
+  revisionsLoading?: boolean;
+  refreshVersion?: number;
+  onRevisionsLoaded?: (revisions: ArticleRevisionItem[]) => void;
   onRestored: (article: Article) => void;
 }) {
-  const [revisions, setRevisions] = useState<ArticleRevisionItem[]>([]);
+  const [fetchedRevisions, setFetchedRevisions] = useState<ArticleRevisionItem[] | null>(null);
+  const [settledFetchKey, setSettledFetchKey] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
+  const shouldFetch = initialRevisions === undefined || refreshVersion > 0;
+  const fetchKey = shouldFetch ? `${articleId}:${refreshVersion}` : null;
+  const fetching = fetchKey !== null && settledFetchKey !== fetchKey;
+  const revisions = fetchedRevisions ?? initialRevisions ?? [];
+
+  // Fetch independently ONLY when standalone (initialRevisions === undefined) or explicitly refreshed after save/restore
   useEffect(() => {
-    void fetch(`/api/articles/${encodeURIComponent(articleId)}/revisions`)
-      .then((r) => r.json())
-      .then((d: { ok?: boolean; revisions?: ArticleRevisionItem[] }) => {
-        if (d.ok && Array.isArray(d.revisions)) setRevisions(d.revisions);
+    if (!fetchKey) return;
+    let alive = true;
+    const force = refreshVersion > 0;
+    if (force) {
+      invalidateStudioCache(`article:revisions:${articleId}`);
+    }
+    void fetchStudioCached<ArticleRevisionItem[]>(
+      `article:revisions:${articleId}`,
+      async () => {
+        const res = await fetch(
+          `/api/articles/${encodeURIComponent(articleId)}/revisions?lite=1`,
+        );
+        const d = (await res.json()) as { ok?: boolean; revisions?: ArticleRevisionItem[] };
+        if (!res.ok || !d.ok || !Array.isArray(d.revisions)) {
+          throw new Error("Failed to load revisions");
+        }
+        return d.revisions;
+      },
+      { freshTtlMs: 45_000, force },
+    )
+      .then((list) => {
+        if (!alive) return;
+        setFetchedRevisions(list);
+        onRevisionsLoaded?.(list);
       })
-      .catch(() => {});
-  }, [articleId]);
+      .catch(() => {})
+      .finally(() => {
+        if (alive) setSettledFetchKey(fetchKey);
+      });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [articleId, fetchKey, refreshVersion]);
 
   const restore = async (revisionId: string) => {
     setBusyId(revisionId);
@@ -43,12 +88,23 @@ export function ArticleRevisionsPanel({
       });
       const data = (await res.json()) as { ok?: boolean; article?: Article };
       if (res.ok && data.ok && data.article) {
+        invalidateComposerBundleCache(articleId);
         onRestored(data.article);
       }
     } finally {
       setBusyId(null);
     }
   };
+
+  if ((revisionsLoading || fetching) && revisions.length === 0) {
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 8 }} aria-busy="true" aria-label="Memuat riwayat versi">
+        <div className="rdx-skel" style={{ height: 14, width: "68%" }} />
+        <div className="rdx-skel" style={{ height: 12, width: "90%" }} />
+        <div className="rdx-skel" style={{ height: 14, width: "58%", marginTop: 4 }} />
+      </div>
+    );
+  }
 
   if (revisions.length === 0) {
     return <p className="rdx-hint" style={{ margin: 0 }}>Riwayat versi tercatat otomatis setiap kali naskah disimpan.</p>;
@@ -129,6 +185,7 @@ export function ArticleCorrectionsPanel({
       if (res.ok && data.ok && data.correction) {
         setItems((prev) => [data.correction!, ...prev]);
         setSummary("");
+        invalidateComposerBundleCache(articleId);
       }
     } finally {
       setBusy(false);

@@ -1,5 +1,12 @@
 import { createClient } from "@libsql/client";
 
+function normalizeTursoUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  return trimmed.startsWith("libsql://")
+    ? `https://${trimmed.slice("libsql://".length)}`
+    : trimmed;
+}
+
 // Keep in sync with `scripts/ensure-usage-indexes.mjs` and `prisma/schema.prisma`.
 export const USAGE_INDEX_STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS "Article_status_deletedAt_publishedAt_idx" ON "Article"("status", "deletedAt", "publishedAt")`,
@@ -61,7 +68,7 @@ export async function ensureApiTokenTableOnce(): Promise<boolean> {
   if (state.inFlight) return state.inFlight;
 
   state.inFlight = (async () => {
-    const client = createClient({ url, authToken });
+    const client = createClient({ url: normalizeTursoUrl(url), authToken });
     try {
       await client.batch([...API_TOKEN_SCHEMA_STATEMENTS], "write");
       state.done = true;
@@ -96,7 +103,7 @@ export async function ensureUsageIndexesOnce(): Promise<boolean> {
   if (state.inFlight) return state.inFlight;
 
   state.inFlight = (async () => {
-    const client = createClient({ url, authToken });
+    const client = createClient({ url: normalizeTursoUrl(url), authToken });
     try {
       await client.batch([...USAGE_INDEX_STATEMENTS, ...API_TOKEN_SCHEMA_STATEMENTS], "write");
       state.done = true;

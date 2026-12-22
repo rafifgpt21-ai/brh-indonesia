@@ -9,10 +9,12 @@ import {
   NEWS_CATEGORIES,
   ROLE_LABELS,
   type Article,
+  type ArticleRevisionItem,
   type ArticleStatus,
   type CategoryItem,
   type ContactOption,
   type EditorAccount,
+  type EditorialNote,
   type ExpertColumnistItem,
 } from "@/lib/news-types";
 import { getPermissions } from "@/lib/permissions";
@@ -41,7 +43,14 @@ import { PublishProgressProvider, usePublishProgress } from "./PublishProgressPr
 import { StoriesHubView } from "./StoriesHubView";
 import { CommandPalette, StoryPreviewDrawer } from "./StudioPrimitives";
 import { StudioComposerSkeleton, StudioViewSkeleton } from "./StudioSkeletons";
-import { clearStudioCache, fetchStudioCached } from "./studioDataCache";
+import { clearStudioCache } from "./studioDataCache";
+import {
+  fetchComposerArticleBundle,
+  getCachedComposerBundle,
+  invalidateComposerBundleCache,
+  preloadComposerChunks,
+  seedComposerBundleCache,
+} from "./studioArticleLoader";
 import { TodayView } from "./TodayView";
 
 const ArticleComposer = dynamic(
@@ -89,6 +98,9 @@ interface NewsroomStudioProps {
   initialRoute: StudioRoute;
   initialWasLegacyAlias?: boolean;
   initialFallbackNotice?: string;
+  initialDirectArticleId?: string | null;
+  initialDirectNotes?: EditorialNote[];
+  initialDirectRevisions?: ArticleRevisionItem[];
 }
 
 function renderSlotIcon(icon: NavSlot["icon"], size = 17) {
@@ -138,6 +150,9 @@ function StudioInner({
   initialRoute,
   initialWasLegacyAlias = false,
   initialFallbackNotice,
+  initialDirectArticleId = null,
+  initialDirectNotes,
+  initialDirectRevisions,
 }: NewsroomStudioProps) {
   const router = useRouter();
   const { startNavigation } = useInstantNavigation();
@@ -211,6 +226,51 @@ function StudioInner({
     }
   }, [initialWasLegacyAlias, initialRoute, initialFallbackNotice, syncUrl, notify]);
 
+  // Seed client SWR cache with SSR-hydrated direct article (?edit= / ?story=) so
+  // closing & reopening the same story is 0ms with 0 extra network requests.
+  useEffect(() => {
+    if (!initialDirectArticleId) return;
+    const directArt = initialArticles.find((a) => a.id === initialDirectArticleId);
+    if (directArt?.bodyLoaded) {
+      seedComposerBundleCache(initialDirectArticleId, {
+        article: directArt,
+        notes: initialDirectNotes ?? [],
+        revisions: initialDirectRevisions ?? [],
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialDirectArticleId]);
+
+  const mergeHydratedArticle = useCallback((full: Article) => {
+    setArticles((prev) => {
+      const hydrated = { ...full, bodyLoaded: true };
+      const exists = prev.some((a) => a.id === hydrated.id);
+      return exists ? prev.map((a) => (a.id === hydrated.id ? hydrated : a)) : [hydrated, ...prev];
+    });
+  }, []);
+
+  const hydrateArticleBody = useCallback(
+    async (articleId: string) => {
+      const existing = articles.find((a) => a.id === articleId);
+      const cached = getCachedComposerBundle(articleId);
+      if (existing?.bodyLoaded && cached?.fresh) return;
+      if (!existing?.bodyLoaded) {
+        setHydratingArticleId(articleId);
+      }
+      try {
+        const bundle = await fetchComposerArticleBundle(articleId);
+        if (bundle?.article) {
+          mergeHydratedArticle(bundle.article);
+        }
+      } catch {
+        // Ignore
+      } finally {
+        setHydratingArticleId((cur) => (cur === articleId ? null : cur));
+      }
+    },
+    [articles, mergeHydratedArticle],
+  );
+
   // Listen to browser Back / Forward navigation
   useEffect(() => {
     const onPopState = () => {
@@ -222,6 +282,8 @@ function StudioInner({
       const resolved = resolveStudioRoute(record, currentUser);
       setRoute(resolved.route);
       if (resolved.route.edit) {
+        preloadComposerChunks(false);
+        void hydrateArticleBody(resolved.route.edit);
         setComposerSessionKey(`edit-${resolved.route.edit}`);
         setEditingId(resolved.route.edit);
         setComposerOpen(true);
@@ -232,7 +294,7 @@ function StudioInner({
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, [currentUser]);
+  }, [currentUser, hydrateArticleBody]);
 
   // Global ⌘K / Ctrl+K Spotlight Command Palette shortcut
   useEffect(() => {
@@ -292,40 +354,6 @@ function StudioInner({
     [currentUser, syncUrl, notify],
   );
 
-  const mergeHydratedArticle = useCallback((full: Article) => {
-    setArticles((prev) => {
-      const hydrated = { ...full, bodyLoaded: true };
-      const exists = prev.some((a) => a.id === hydrated.id);
-      return exists ? prev.map((a) => (a.id === hydrated.id ? hydrated : a)) : [hydrated, ...prev];
-    });
-  }, []);
-
-  const hydrateArticleBody = useCallback(
-    async (articleId: string) => {
-      const existing = articles.find((a) => a.id === articleId);
-      if (existing?.bodyLoaded) return;
-      setHydratingArticleId(articleId);
-      try {
-        const data = await fetchStudioCached<{ ok?: boolean; article?: Article }>(
-          `article:full:${articleId}`,
-          async () => {
-            const res = await fetch(`/api/articles/${encodeURIComponent(articleId)}`);
-            return (await res.json()) as { ok?: boolean; article?: Article };
-          },
-          { freshTtlMs: 30_000 },
-        );
-        if (data.ok && data.article) {
-          mergeHydratedArticle(data.article);
-        }
-      } catch {
-        // Ignore
-      } finally {
-        setHydratingArticleId((cur) => (cur === articleId ? null : cur));
-      }
-    },
-    [articles, mergeHydratedArticle],
-  );
-
   const openPreview = useCallback(
     (articleId: string) => {
       const next: StudioRoute = { ...route, story: articleId, edit: undefined };
@@ -355,6 +383,7 @@ function StudioInner({
   );
 
   const openNewComposer = useCallback(() => {
+    preloadComposerChunks(false);
     const key = `new-${sessionSeqRef.current++}`;
     setComposerSessionKey(key);
     setEditingId(null);
@@ -367,6 +396,7 @@ function StudioInner({
 
   const openNewExpertComposer = useCallback(
     (expertId?: string) => {
+      preloadComposerChunks(false);
       const key = `new-exp-${sessionSeqRef.current++}`;
       setComposerSessionKey(key);
       setEditingId(null);
@@ -381,6 +411,10 @@ function StudioInner({
 
   const openEditComposer = useCallback(
     (id: string) => {
+      // Start downloading Composer + TipTap chunks AND fetching article body/notes/revisions
+      // IN PARALLEL at click time (t = 0ms) to completely eliminate sequential waterfalls.
+      preloadComposerChunks(false);
+      void hydrateArticleBody(id);
       setComposerSessionKey(`edit-${id}`);
       setEditingId(id);
       setComposerInitialExpertId(null);
@@ -389,7 +423,7 @@ function StudioInner({
       setRoute(next);
       syncUrl(next, false);
     },
-    [route, syncUrl],
+    [route, syncUrl, hydrateArticleBody],
   );
 
   const closeComposer = useCallback(() => {
@@ -513,6 +547,7 @@ function StudioInner({
           return;
         }
         const saved = data.article;
+        invalidateComposerBundleCache(saved.id);
         setArticles((prev) => prev.map((a) => (a.id === saved.id ? saved : a)));
         notify({
           tone: "success",
@@ -549,6 +584,7 @@ function StudioInner({
           return;
         }
         const saved = data.article;
+        invalidateComposerBundleCache(saved.id);
         setArticles((prev) => prev.map((a) => (a.id === saved.id ? saved : a)));
         notify({
           tone: "success",
@@ -576,6 +612,7 @@ function StudioInner({
           notify({ tone: "danger", message: data.error ?? "Gagal menghapus permanen." });
           return;
         }
+        invalidateComposerBundleCache(articleId);
         setArticles((prev) => prev.filter((a) => a.id !== articleId));
         notify({ tone: "neutral", message: "Naskah dihapus permanen" });
       } finally {
@@ -587,6 +624,7 @@ function StudioInner({
 
   const handleArticleSaved = useCallback(
     (saved: Article) => {
+      invalidateComposerBundleCache(saved.id);
       setArticles((prev) => {
         const exists = prev.some((a) => a.id === saved.id);
         const cleaned = prev.map((item) => {
@@ -612,6 +650,7 @@ function StudioInner({
 
   const handleArticleDeleted = useCallback(
     (articleId: string) => {
+      invalidateComposerBundleCache(articleId);
       setArticles((prev) =>
         prev.map((a) =>
           a.id === articleId
@@ -823,6 +862,16 @@ function StudioInner({
         <ArticleComposer
           key={composerSessionKey}
           article={editingArticle}
+          initialNotes={
+            editingId && editingId === initialDirectArticleId
+              ? initialDirectNotes
+              : undefined
+          }
+          initialRevisions={
+            editingId && editingId === initialDirectArticleId
+              ? initialDirectRevisions
+              : undefined
+          }
           currentUser={currentUser}
           authors={users}
           contacts={contacts}

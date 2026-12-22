@@ -1,10 +1,10 @@
 import crypto from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
-import { createClient, type InStatement } from "@libsql/client";
+import { type InStatement } from "@libsql/client";
 import { z } from "zod";
 import { getCurrentSession } from "@/lib/auth";
 import { getPermissions, hasTokenScope } from "@/lib/permissions";
-import { getPrisma, hasDatabaseConfig } from "@/lib/prisma";
+import { getLibsqlClient, getPrisma, hasDatabaseConfig } from "@/lib/prisma";
 import { serializeExperiment } from "@/lib/serializers";
 
 const sourceEnum = z.enum(["search", "discover", "social", "direct", "newsletter"]);
@@ -43,18 +43,8 @@ interface AggregatedArticleDelta {
   sourceNewsletter: number;
 }
 
-const globalForAnalyticsLibsql = globalThis as typeof globalThis & {
-  brhidAnalyticsLibsql?: ReturnType<typeof createClient>;
-};
-
 function getAnalyticsLibsqlClient() {
-  const url = process.env.TURSO_DATABASE_URL;
-  const authToken = process.env.TURSO_AUTH_TOKEN;
-  if (!url || !authToken) return null;
-  if (!globalForAnalyticsLibsql.brhidAnalyticsLibsql) {
-    globalForAnalyticsLibsql.brhidAnalyticsLibsql = createClient({ url, authToken });
-  }
-  return globalForAnalyticsLibsql.brhidAnalyticsLibsql;
+  return getLibsqlClient();
 }
 
 function todayWibKey(): string {

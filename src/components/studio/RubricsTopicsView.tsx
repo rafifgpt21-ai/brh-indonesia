@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import { SmartLink as Link } from "@/components/SmartLink";
 import type {
   Article,
@@ -20,8 +21,12 @@ import {
   IconTag,
   IconTrash,
 } from "@/components/Icons";
-import { MediaPickerModal } from "./MediaLibraryView";
 import { usePublishProgress } from "./PublishProgressProvider";
+
+const MediaPickerModal = dynamic(
+  () => import("./MediaLibraryView").then((m) => m.MediaPickerModal),
+  { ssr: false },
+);
 import { SegmentedControl, StudioSheet, TactileSwitch } from "./StudioPrimitives";
 import { StudioListSkeleton } from "./StudioSkeletons";
 import { fetchStudioCached, getStudioCache, invalidateStudioCache } from "./studioDataCache";
@@ -1274,14 +1279,16 @@ export function RubricsTopicsView({
         </div>
       )}
 
-      <MediaPickerModal
-        open={pickerOpen}
-        onSelect={(asset) => {
-          setSeriesCover(asset.url);
-          setPickerOpen(false);
-        }}
-        onClose={() => setPickerOpen(false)}
-      />
+      {pickerOpen && (
+        <MediaPickerModal
+          open={pickerOpen}
+          onSelect={(asset) => {
+            setSeriesCover(asset.url);
+            setPickerOpen(false);
+          }}
+          onClose={() => setPickerOpen(false)}
+        />
+      )}
     </div>
   );
 }

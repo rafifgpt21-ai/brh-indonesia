@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { parseBlocksJson } from "@/lib/article-blocks";
 import { recordAuditLog } from "@/lib/audit";
-import { getClientMetadata, getCurrentSession } from "@/lib/auth";
+import { extractRequestAuthCredential, getClientMetadata, getCurrentSession } from "@/lib/auth";
 import { CACHE_TAGS, invalidateCacheTags } from "@/lib/cache-tags";
 import { deleteUploadedMediaUrls } from "@/lib/media-storage";
 import type { ArticleStatus } from "@/lib/news-types";
@@ -14,11 +14,12 @@ import {
   hasExpertClearance,
   hasTokenScope,
 } from "@/lib/permissions";
-import { getPrisma } from "@/lib/prisma";
+import { getLibsqlClient, getPrisma } from "@/lib/prisma";
 import { ARTICLE_PUBLIC_INCLUDE, AUTHOR_SELECT, syncArticleSearchIndex } from "@/lib/public-data";
 import { serializeArticle, serializeNote } from "@/lib/serializers";
 import { getIntegrationSettingsServer, getSiteSettingsServer } from "@/lib/site-config";
 import { resolveSiteBaseUrl } from "@/lib/site-url";
+import { handleArticleLockFast, loadArticleBundleFast } from "@/lib/studio-fast-queries";
 
 const patchSchema = z.object({
   status: z
@@ -39,6 +40,61 @@ export async function GET(
   ctx: RouteContext<"/api/articles/[id]">,
 ) {
   const { id } = await ctx.params;
+  const includeRevisions = request.nextUrl.searchParams.get("includeRevisions") === "1";
+  const trackView = request.nextUrl.searchParams.get("trackView") === "1";
+
+  // Fast path: 1 single HTTP round-trip (auth + article + joins + coAuthors + corrections + notes + optional lite revisions)
+  const credential = await extractRequestAuthCredential();
+  try {
+    const fast = await loadArticleBundleFast({
+      idOrSlug: id,
+      credential,
+      includeRevisions,
+    });
+    if (fast) {
+      const { session, article, notes, revisions } = fast;
+      const canReadStudio = Boolean(session && hasTokenScope(session.account, "studio:read"));
+
+      if (!article || (article.deletedAt && !canReadStudio)) {
+        return NextResponse.json({ ok: false, error: "Artikel tidak ditemukan." }, { status: 404 });
+      }
+
+      if (article.status !== "PUBLISHED" && article.status !== "RETRACTED" && !canReadStudio) {
+        return NextResponse.json({ ok: false, error: "Artikel tidak ditemukan." }, { status: 404 });
+      }
+
+      if (article.status === "PUBLISHED" && trackView) {
+        const libsql = getLibsqlClient();
+        if (libsql) {
+          void libsql
+            .execute({
+              sql: `UPDATE "Article" SET "views" = "views" + 1 WHERE "id" = ?`,
+              args: [article.id],
+            })
+            .catch(() => {});
+        }
+      }
+
+      const serialized = !session && article.status === "RETRACTED"
+        ? { ...article, content: "", blocks: [] }
+        : article;
+
+      return NextResponse.json(
+        {
+          ok: true,
+          article: serialized,
+          notes,
+          ...(revisions !== undefined ? { revisions } : {}),
+        },
+        session || includeRevisions
+          ? { headers: { "Cache-Control": "private, no-store" } }
+          : undefined,
+      );
+    }
+  } catch {
+    // Fall back to Prisma path below
+  }
+
   const prisma = getPrisma();
   const session = await getCurrentSession();
 
@@ -67,7 +123,7 @@ export async function GET(
     return NextResponse.json({ ok: false, error: "Artikel tidak ditemukan." }, { status: 404 });
   }
 
-  if (row.status === "PUBLISHED" && request.nextUrl.searchParams.get("trackView") === "1") {
+  if (row.status === "PUBLISHED" && trackView) {
     void prisma.article
       .update({
         where: { id: row.id },
@@ -82,11 +138,14 @@ export async function GET(
     serialized.blocks = [];
   }
 
-  return NextResponse.json({
-    ok: true,
-    article: serialized,
-    notes: Array.isArray(row.notes) ? row.notes.map(serializeNote) : [],
-  });
+  return NextResponse.json(
+    {
+      ok: true,
+      article: serialized,
+      notes: Array.isArray(row.notes) ? row.notes.map(serializeNote) : [],
+    },
+    session ? { headers: { "Cache-Control": "private, no-store" } } : undefined,
+  );
 }
 
 export async function PATCH(
@@ -99,18 +158,6 @@ export async function PATCH(
   }
 
   const { id } = await ctx.params;
-  const prisma = getPrisma();
-  const target = await prisma.article.findUnique({
-    where: { id },
-    include: {
-      lockedBy: { select: { name: true } },
-      expert: { select: { id: true, slug: true, name: true, clearanceMode: true } },
-    },
-  });
-
-  if (!target) {
-    return NextResponse.json({ ok: false, error: "Artikel tidak ditemukan." }, { status: 404 });
-  }
 
   let body: unknown;
   try {
@@ -127,6 +174,49 @@ export async function PATCH(
   const data = parsed.data;
   const account = session.account;
   const perms = getPermissions(account);
+
+  // Fast Mutex-free path for pure lock/unlock/force_lock requests from ArticleComposer
+  if (
+    data.lockAction &&
+    !data.expectedUpdatedAt &&
+    data.status === undefined &&
+    data.isLead === undefined &&
+    data.isBreaking === undefined &&
+    data.scheduledAt === undefined &&
+    data.liveBlogStatus === undefined &&
+    data.restoreFromTrash === undefined &&
+    data.retractionReason === undefined
+  ) {
+    try {
+      const lockOutcome = await handleArticleLockFast({
+        id,
+        lockAction: data.lockAction,
+        session,
+        perms,
+      });
+      if (lockOutcome) {
+        return NextResponse.json(lockOutcome.body, {
+          status: lockOutcome.status,
+          headers: { "Cache-Control": "private, no-store" },
+        });
+      }
+    } catch {
+      // Fall back to Prisma path below
+    }
+  }
+
+  const prisma = getPrisma();
+  const target = await prisma.article.findUnique({
+    where: { id },
+    include: {
+      lockedBy: { select: { name: true } },
+      expert: { select: { id: true, slug: true, name: true, clearanceMode: true } },
+    },
+  });
+
+  if (!target) {
+    return NextResponse.json({ ok: false, error: "Artikel tidak ditemukan." }, { status: 404 });
+  }
 
   // Optimistic concurrency guard
   if (data.expectedUpdatedAt) {

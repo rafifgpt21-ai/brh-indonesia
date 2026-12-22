@@ -2,9 +2,8 @@ import "server-only";
 
 import { cache } from "react";
 import { unstable_cache } from "next/cache";
-import { createClient } from "@libsql/client";
 import { CACHE_TAGS } from "./cache-tags";
-import { getPrisma, hasDatabaseConfig } from "./prisma";
+import { getLibsqlClient, getPrisma, hasDatabaseConfig } from "./prisma";
 import { getCategoriesServer } from "./site-config";
 import {
   serializeArticle,
@@ -194,22 +193,49 @@ export async function promoteDueScheduledArticles(force = false): Promise<void> 
   lastPromoteCheckAt = nowMs;
 
   try {
-    const prisma = getPrisma();
     const now = new Date(nowMs);
+    const nowIso = now.toISOString().replace("Z", "+00:00");
+    const libsql = getLibsqlClient();
 
-    // Two narrow indexed point-checks instead of an OR query (prevents full table scans on Turso!)
-    const [hasDueScheduled, hasDueUnpublish] = await Promise.all([
-      prisma.article.findFirst({
-        where: { status: "SCHEDULED", deletedAt: null, scheduledAt: { lte: now } },
-        select: { id: true },
-      }),
-      prisma.article.findFirst({
-        where: { status: "PUBLISHED", unpublishAt: { lte: now } },
-        select: { id: true },
-      }),
-    ]);
+    let hasDueScheduled = false;
+    let hasDueUnpublish = false;
+
+    if (libsql) {
+      // Single HTTP round-trip for both indexed point-checks (bypasses Prisma adapter Mutex)
+      const [schedRes, unpubRes] = await libsql.batch(
+        [
+          {
+            sql: `SELECT "id" FROM "Article" WHERE "status" = 'SCHEDULED' AND "deletedAt" IS NULL AND "scheduledAt" <= ? LIMIT 1`,
+            args: [nowIso],
+          },
+          {
+            sql: `SELECT "id" FROM "Article" WHERE "status" = 'PUBLISHED' AND "unpublishAt" <= ? LIMIT 1`,
+            args: [nowIso],
+          },
+        ],
+        "read",
+      );
+      hasDueScheduled = schedRes.rows.length > 0;
+      hasDueUnpublish = unpubRes.rows.length > 0;
+    } else {
+      const prisma = getPrisma();
+      const [dueSched, dueUnpub] = await Promise.all([
+        prisma.article.findFirst({
+          where: { status: "SCHEDULED", deletedAt: null, scheduledAt: { lte: now } },
+          select: { id: true },
+        }),
+        prisma.article.findFirst({
+          where: { status: "PUBLISHED", unpublishAt: { lte: now } },
+          select: { id: true },
+        }),
+      ]);
+      hasDueScheduled = Boolean(dueSched);
+      hasDueUnpublish = Boolean(dueUnpub);
+    }
+
     if (!hasDueScheduled && !hasDueUnpublish) return;
 
+    const prisma = getPrisma();
     if (hasDueScheduled) {
       const due = await prisma.article.findMany({
         where: {
@@ -522,18 +548,8 @@ export async function getPaginatedArticlesServer(params: {
   );
 }
 
-const globalForLibsql = globalThis as typeof globalThis & {
-  brhidFtsClient?: ReturnType<typeof createClient>;
-};
-
 function getFtsLibsqlClient() {
-  const url = process.env.TURSO_DATABASE_URL;
-  const authToken = process.env.TURSO_AUTH_TOKEN;
-  if (!url || !authToken) return null;
-  if (!globalForLibsql.brhidFtsClient) {
-    globalForLibsql.brhidFtsClient = createClient({ url, authToken });
-  }
-  return globalForLibsql.brhidFtsClient;
+  return getLibsqlClient();
 }
 
 async function searchArticleIdsViaFts(rawQuery: string): Promise<string[] | null> {

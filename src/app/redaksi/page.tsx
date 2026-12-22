@@ -15,6 +15,7 @@ import {
   serializeExpertColumnist,
 } from "@/lib/serializers";
 import { getSiteSettingsServer } from "@/lib/site-config";
+import { loadRedaksiWorkspaceFast } from "@/lib/studio-fast-queries";
 import { NewsroomStudio } from "@/components/studio/NewsroomStudio";
 import { resolveStudioRoute } from "@/components/studio/studioNavigation";
 import type { ContactOption } from "@/lib/news-types";
@@ -43,16 +44,46 @@ export default async function RedaksiPage(props: PageProps<"/redaksi">) {
     redirect("/redaksi/masuk");
   }
 
-  // Promote any due scheduled articles using built-in 60s throttle (avoid DB churn per visit)
-  await promoteDueScheduledArticles(false).catch(() => {});
-
-  const prisma = getPrisma();
-  const now = new Date();
   const perms = getPermissions(session.account);
   const resolved = resolveStudioRoute(sp, session.account);
   const directBodyArticleId = resolved.route.edit ?? resolved.route.story ?? null;
 
-  const [articleRows, directArticleRow, userRows, categoryRows, expertRows, siteSettings] = await Promise.all([
+  // Run scheduled promotion check (throttled 5 min), cached site settings, and
+  // single-RTT libSQL workspace batch in parallel instead of 33+ serialized Prisma queries.
+  const [, siteSettings, fastWorkspace] = await Promise.all([
+    promoteDueScheduledArticles(false).catch(() => {}),
+    getSiteSettingsServer(),
+    loadRedaksiWorkspaceFast({
+      directBodyArticleId,
+      sessionAccount: session.account,
+      perms,
+    }).catch(() => null),
+  ]);
+
+  if (fastWorkspace) {
+    return (
+      <NewsroomStudio
+        initialUser={session.account}
+        initialArticles={fastWorkspace.articles}
+        initialUsers={fastWorkspace.users}
+        initialContacts={fastWorkspace.contacts}
+        initialCategories={fastWorkspace.categories}
+        initialExperts={fastWorkspace.experts}
+        initialShowArticleTakeaways={siteSettings.features.showArticleTakeaways === true}
+        initialRoute={resolved.route}
+        initialWasLegacyAlias={resolved.wasLegacyAlias}
+        initialFallbackNotice={resolved.fallbackNotice}
+        initialDirectArticleId={fastWorkspace.directArticleId}
+        initialDirectNotes={fastWorkspace.directNotes}
+        initialDirectRevisions={fastWorkspace.directRevisions}
+      />
+    );
+  }
+
+  // Fallback to Prisma if libSQL direct batch is unavailable
+  const prisma = getPrisma();
+  const now = new Date();
+  const [articleRows, directArticleRow, userRows, categoryRows, expertRows] = await Promise.all([
     prisma.article.findMany({
       select: STUDIO_ARTICLE_LIST_SELECT,
       orderBy: { updatedAt: "desc" },
@@ -101,7 +132,6 @@ export default async function RedaksiPage(props: PageProps<"/redaksi">) {
         },
       },
     }),
-    getSiteSettingsServer(),
   ]);
 
   const directSerialized = directArticleRow ? serializeArticle(directArticleRow) : null;

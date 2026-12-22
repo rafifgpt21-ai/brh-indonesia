@@ -618,7 +618,7 @@ export function PortalChrome({
         <div className="page-wrap">
           <div className="portal-footer-grid">
             <div>
-              <BrandWordmark href="/" compact />
+              <BrandWordmark href="/" />
               <p style={{ margin: "10px 0 8px", fontSize: 13, color: "var(--text-secondary)", maxWidth: 360 }}>
                 {settings.brand.tagline}
               </p>

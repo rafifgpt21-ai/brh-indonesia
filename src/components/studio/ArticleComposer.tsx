@@ -11,6 +11,7 @@ import {
   type CSSProperties,
   type DragEvent,
 } from "react";
+import dynamic from "next/dynamic";
 import { createPortal } from "react-dom";
 import { SmartLink as Link } from "@/components/SmartLink";
 import {
@@ -38,6 +39,7 @@ import {
   type ArticleBlock,
   type ArticleBlockType,
   type ArticleFormat,
+  type ArticleRevisionItem,
   type ArticleStatus,
   type ContactOption,
   type EditorAccount,
@@ -96,7 +98,6 @@ import {
   ArticleRevisionsPanel,
   FieldReporterVoiceAndOffline,
 } from "./ComposerProPanels";
-import { MediaPickerModal } from "./MediaLibraryView";
 import {
   usePublishProgress,
   type PublishProgressUpdate,
@@ -104,9 +105,23 @@ import {
 } from "./PublishProgressProvider";
 import { StudioImage } from "./StudioImage";
 import { StudioArticleBodySkeleton } from "./StudioSkeletons";
+import {
+  fetchComposerArticleBundle,
+  getCachedComposerBundle,
+  invalidateComposerBundleCache,
+  preloadRichTextEditorChunk,
+  seedComposerBundleCache,
+} from "./studioArticleLoader";
+
+const MediaPickerModal = dynamic(
+  () => import("./MediaLibraryView").then((m) => m.MediaPickerModal),
+  { ssr: false },
+);
 
 interface ArticleComposerProps {
   article: Article | null;
+  initialNotes?: EditorialNote[];
+  initialRevisions?: ArticleRevisionItem[];
   currentUser: EditorAccount;
   authors: EditorAccount[];
   contacts: ContactOption[];
@@ -763,6 +778,8 @@ function LiveEditorialOgPreview({
 
 export function ArticleComposer({
   article,
+  initialNotes,
+  initialRevisions,
   currentUser,
   authors,
   contacts,
@@ -778,6 +795,17 @@ export function ArticleComposer({
   onOpenSavedArticle,
 }: ArticleComposerProps) {
   const { isPublishing, startPublish, notify } = usePublishProgress();
+
+  // Warm TipTap/RichTextBlockEditor chunk immediately on mount in parallel with data hydration
+  useEffect(() => {
+    preloadRichTextEditorChunk();
+  }, []);
+
+  const cachedInitialBundle = article?.id ? getCachedComposerBundle(article.id) : null;
+  const resolvedInitialArticle =
+    article && !article.bodyLoaded && cachedInitialBundle?.data.article.bodyLoaded
+      ? cachedInitialBundle.data.article
+      : article;
 
   const perms = getPermissions(currentUser);
   const allowedCategories = useMemo(
@@ -875,11 +903,12 @@ export function ArticleComposer({
     };
   }, [article?.id, editable]);
   const [bodyLoading, setBodyLoading] = useState<boolean>(
-    Boolean(article?.id && article.bodyLoaded === false),
+    Boolean(article?.id && !resolvedInitialArticle?.bodyLoaded),
   );
+  const bodyHydratedRef = useRef<boolean>(Boolean(resolvedInitialArticle?.bodyLoaded));
   const [blocks, setBlocks] = useState<ArticleBlock[]>(() => {
-    if (article && article.blocks.length > 0) {
-      return JSON.parse(JSON.stringify(article.blocks)) as ArticleBlock[];
+    if (resolvedInitialArticle && resolvedInitialArticle.blocks.length > 0) {
+      return JSON.parse(JSON.stringify(resolvedInitialArticle.blocks)) as ArticleBlock[];
     }
     return [createEmptyBlock("text")];
   });
@@ -911,8 +940,17 @@ export function ArticleComposer({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
 
-  // Notes
-  const [notes, setNotes] = useState<EditorialNote[]>([]);
+  // Notes & Revisions (hydrated together in 1-RTT bundle or SSR)
+  const [notes, setNotes] = useState<EditorialNote[]>(
+    () => initialNotes ?? cachedInitialBundle?.data.notes ?? [],
+  );
+  const [revisions, setRevisions] = useState<ArticleRevisionItem[] | null>(
+    () => initialRevisions ?? cachedInitialBundle?.data.revisions ?? null,
+  );
+  const [revisionsLoading, setRevisionsLoading] = useState<boolean>(
+    () => Boolean(article?.id && initialRevisions === undefined && cachedInitialBundle?.data.revisions === undefined),
+  );
+  const [revisionsRefreshKey, setRevisionsRefreshKey] = useState(0);
   const [noteInput, setNoteInput] = useState("");
   const [noteSending, setNoteSending] = useState(false);
 
@@ -949,28 +987,54 @@ export function ArticleComposer({
 
   useEffect(() => {
     if (!articleId) return;
+
+    // Skip network fetch completely if SSR or fresh SWR cache already delivered body + notes + revisions
+    const cached = getCachedComposerBundle(articleId);
+    const hasFreshHydration =
+      bodyHydratedRef.current &&
+      ((initialNotes !== undefined && initialRevisions !== undefined) ||
+        Boolean(cached?.fresh && cached.data.revisions !== undefined));
+
+    if (hasFreshHydration) {
+      setBodyLoading(false);
+      setRevisionsLoading(false);
+      return;
+    }
+
     let alive = true;
-    fetch(`/api/articles/${articleId}`)
-      .then((r) => r.json())
-      .then((data: { ok?: boolean; article?: Article; notes?: EditorialNote[] }) => {
-        if (!alive || !data.ok) return;
-        if (Array.isArray(data.notes)) {
-          setNotes(data.notes);
+    void fetchComposerArticleBundle(articleId)
+      .then((bundle) => {
+        if (!alive) return;
+        if (!bundle) {
+          setBodyLoading(false);
+          setRevisionsLoading(false);
+          return;
         }
-        if (data.article && article?.bodyLoaded === false) {
+        setNotes(bundle.notes);
+        if (bundle.revisions !== undefined) {
+          setRevisions(bundle.revisions);
+        } else {
+          setRevisionsRefreshKey((prev) => prev + 1);
+        }
+        setRevisionsLoading(false);
+        if (!bodyHydratedRef.current && bundle.article) {
           const loadedBlocks =
-            data.article.blocks.length > 0
-              ? (JSON.parse(JSON.stringify(data.article.blocks)) as ArticleBlock[])
+            bundle.article.blocks.length > 0
+              ? (JSON.parse(JSON.stringify(bundle.article.blocks)) as ArticleBlock[])
               : [createEmptyBlock("text")];
+          bodyHydratedRef.current = true;
           setBlocks(loadedBlocks);
           setBodyLoading(false);
-          onHydrated?.({ ...data.article, bodyLoaded: true });
+          onHydrated?.({ ...bundle.article, bodyLoaded: true });
         } else {
           setBodyLoading(false);
         }
       })
       .catch(() => {
-        if (alive) setBodyLoading(false);
+        if (alive) {
+          setBodyLoading(false);
+          setRevisionsLoading(false);
+        }
       });
     return () => {
       alive = false;
@@ -1769,6 +1833,8 @@ export function ArticleComposer({
       setPreviews({});
       setDirty(false);
       setAutosaveStatus("idle");
+      invalidateComposerBundleCache(saved.id);
+      setRevisionsRefreshKey((prev) => prev + 1);
       notify({
         tone: "success",
         message:
@@ -1870,7 +1936,18 @@ export function ArticleComposer({
         setErrorMsg(parsed.error ?? "Gagal mengirim catatan.");
         return;
       }
-      setNotes((prev) => [parsed.data!.note!, ...prev]);
+      const nextNote = parsed.data.note;
+      setNotes((prev) => {
+        const updatedNotes = [nextNote, ...prev];
+        const cached = getCachedComposerBundle(article.id);
+        if (cached) {
+          seedComposerBundleCache(article.id, {
+            ...cached.data,
+            notes: updatedNotes,
+          });
+        }
+        return updatedNotes;
+      });
       setNoteInput("");
     } finally {
       setNoteSending(false);
@@ -2478,11 +2555,17 @@ export function ArticleComposer({
             <ArticleRevisionsPanel
               articleId={article.id}
               currentTitle={title}
+              initialRevisions={revisions}
+              revisionsLoading={revisionsLoading}
+              refreshVersion={revisionsRefreshKey}
+              onRevisionsLoaded={(list) => setRevisions(list)}
               onRestored={(restored) => {
                 setTitle(restored.title);
                 setSummary(restored.summary);
                 setBlocks(restored.blocks);
                 setCategory(restored.category);
+                invalidateComposerBundleCache(restored.id);
+                setRevisionsRefreshKey((prev) => prev + 1);
                 onSaved(restored);
                 setNoticeMsg("Versi naskah berhasil dipulihkan.");
               }}
@@ -3625,20 +3708,22 @@ export function ArticleComposer({
           </div>
         </div>
       )}
-      <MediaPickerModal
-        open={mediaPickerOpen}
-        onClose={() => setMediaPickerOpen(false)}
-        onSelect={(asset) => {
-          cleanupStagedKey("cover");
-          setCoverImage(asset.url);
-          setCoverFocalX(asset.focalX);
-          setCoverFocalY(asset.focalY);
-          if (!coverCaption.trim() && asset.caption) setCoverCaption(asset.caption);
-          if (asset.credit) setCoverCredit(asset.credit);
-          setMediaPickerOpen(false);
-          markDirty();
-        }}
-      />
+      {mediaPickerOpen && (
+        <MediaPickerModal
+          open={mediaPickerOpen}
+          onClose={() => setMediaPickerOpen(false)}
+          onSelect={(asset) => {
+            cleanupStagedKey("cover");
+            setCoverImage(asset.url);
+            setCoverFocalX(asset.focalX);
+            setCoverFocalY(asset.focalY);
+            if (!coverCaption.trim() && asset.caption) setCoverCaption(asset.caption);
+            if (asset.credit) setCoverCredit(asset.credit);
+            setMediaPickerOpen(false);
+            markDirty();
+          }}
+        />
+      )}
     </div>
   );
 }

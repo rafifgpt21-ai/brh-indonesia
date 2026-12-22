@@ -1,10 +1,15 @@
 import "server-only";
 
 import { cookies, headers } from "next/headers";
-import { getPrisma, hasDatabaseConfig } from "./prisma";
+import { getLibsqlClient, getPrisma, hasDatabaseConfig } from "./prisma";
 import { generateSessionToken, sha256Hex } from "./password";
 import { serializeAccount } from "./serializers";
 import { parseTokenScopes } from "./token-scopes";
+import {
+  buildAuthStatements,
+  resolveAuthFromBatchRows,
+  type RequestAuthCredential,
+} from "./studio-fast-queries";
 import type { EditorAccount, SessionInfo } from "./news-types";
 
 export const SESSION_COOKIE_NAME = "brhid_session";
@@ -170,10 +175,11 @@ export async function createSessionForAccount(
   return { sessionId: session.id, expiresAt };
 }
 
-export async function getCurrentSession(): Promise<AuthenticatedSession | null> {
-  if (!hasDatabaseConfig()) return null;
-
-  const prisma = getPrisma();
+/**
+ * Extracts raw cookie/bearer token hash from incoming request headers/cookies
+ * without touching the database (allows combining auth + domain queries into 1 RTT).
+ */
+export async function extractRequestAuthCredential(): Promise<RequestAuthCredential> {
   const hdrs = await headers();
   const authHeader = hdrs.get("authorization") ?? "";
 
@@ -182,12 +188,57 @@ export async function getCurrentSession(): Promise<AuthenticatedSession | null> 
     if (!rawBearer.startsWith(API_TOKEN_PREFIX) || rawBearer.length < 24) {
       return null;
     }
+    const headerAgent = hdrs.get("x-brhid-agent")?.trim().slice(0, 80) || null;
+    return {
+      type: "bearer",
+      tokenHash: sha256Hex(rawBearer),
+      headerAgent,
+    };
+  }
 
-    const tokenHash = sha256Hex(rawBearer);
+  const cookieStore = await cookies();
+  const rawToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+  if (!rawToken || rawToken.length < 16) return null;
+
+  return {
+    type: "cookie",
+    tokenHash: sha256Hex(rawToken),
+  };
+}
+
+export async function getCurrentSession(): Promise<AuthenticatedSession | null> {
+  if (!hasDatabaseConfig()) return null;
+
+  const credential = await extractRequestAuthCredential();
+  if (!credential) return null;
+
+  // Fast path: 1 single HTTP round-trip via libSQL batch (bypasses Prisma adapter's global Mutex)
+  const libsql = getLibsqlClient();
+  if (libsql) {
+    try {
+      const [primaryRes, clearanceRes] = await libsql.batch(
+        buildAuthStatements(credential),
+        "read",
+      );
+      return resolveAuthFromBatchRows(
+        credential,
+        primaryRes?.rows[0],
+        clearanceRes?.rows ?? [],
+        libsql,
+      );
+    } catch {
+      if (credential.type === "bearer") return null;
+      // Fall back to Prisma if an unexpected libSQL error occurs on cookie auth
+    }
+  }
+
+  const prisma = getPrisma();
+
+  if (credential.type === "bearer") {
     let tokenRow;
     try {
       tokenRow = await prisma.apiToken.findUnique({
-        where: { tokenHash },
+        where: { tokenHash: credential.tokenHash },
         include: {
           account: {
             include: {
@@ -217,7 +268,6 @@ export async function getCurrentSession(): Promise<AuthenticatedSession | null> 
     }
 
     const scopes = parseTokenScopes(tokenRow.scopesJson);
-    const headerAgent = hdrs.get("x-brhid-agent")?.trim().slice(0, 80);
     const account = serializeAccount(tokenRow.account);
     account.tokenScopes = scopes;
 
@@ -230,18 +280,12 @@ export async function getCurrentSession(): Promise<AuthenticatedSession | null> 
       tokenPrefix: tokenRow.prefix,
       tokenPreset: tokenRow.preset,
       tokenScopes: scopes,
-      agentName: headerAgent || tokenRow.agentName || tokenRow.name,
+      agentName: credential.headerAgent || tokenRow.agentName || tokenRow.name,
     };
   }
 
-  const cookieStore = await cookies();
-  const rawToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
-  if (!rawToken || rawToken.length < 16) return null;
-
-  const tokenHash = sha256Hex(rawToken);
-
   const session = await prisma.editorSession.findUnique({
-    where: { tokenHash },
+    where: { tokenHash: credential.tokenHash },
     include: {
       account: {
         include: {

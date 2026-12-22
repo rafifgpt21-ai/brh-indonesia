@@ -687,7 +687,7 @@ export function serializeRevision(raw: {
   versionNumber: number;
   title: string;
   summary: string;
-  blocksJson: string;
+  blocksJson?: string | null;
   category: string;
   status: string;
   changeNote: string | null;
@@ -700,7 +700,7 @@ export function serializeRevision(raw: {
     versionNumber: raw.versionNumber,
     title: raw.title,
     summary: raw.summary,
-    blocks: parseBlocksJson(raw.blocksJson),
+    blocks: raw.blocksJson ? parseBlocksJson(raw.blocksJson) : [],
     category: raw.category,
     status: raw.status,
     changeNote: raw.changeNote,

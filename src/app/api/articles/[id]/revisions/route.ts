@@ -2,12 +2,13 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { blocksToPlainText, parseBlocksJson } from "@/lib/article-blocks";
 import { recordAuditLog } from "@/lib/audit";
-import { getClientMetadata, getCurrentSession } from "@/lib/auth";
+import { extractRequestAuthCredential, getClientMetadata, getCurrentSession } from "@/lib/auth";
 import { CACHE_TAGS, invalidateCacheTags } from "@/lib/cache-tags";
 import { canEditArticle, hasAnyTokenScope, hasTokenScope } from "@/lib/permissions";
 import { getPrisma } from "@/lib/prisma";
 import { ARTICLE_PUBLIC_INCLUDE } from "@/lib/public-data";
 import { serializeArticle, serializeRevision } from "@/lib/serializers";
+import { loadArticleRevisionsFast } from "@/lib/studio-fast-queries";
 import type { ArticleStatus } from "@/lib/news-types";
 
 const restoreSchema = z.object({
@@ -15,23 +16,66 @@ const restoreSchema = z.object({
 });
 
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   ctx: RouteContext<"/api/articles/[id]/revisions">,
 ) {
+  const { id } = await ctx.params;
+  const lite = request.nextUrl.searchParams.get("lite") === "1";
+  const limit = lite ? 12 : 30;
+
+  // Fast path: 1 single HTTP round-trip (auth + revisions, omitting heavy blocksJson when ?lite=1)
+  const credential = await extractRequestAuthCredential();
+  try {
+    const fast = await loadArticleRevisionsFast({
+      articleId: id,
+      credential,
+      includeBlocks: !lite,
+      limit,
+    });
+    if (fast) {
+      if (!fast.session) {
+        return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
+      }
+      if (!hasAnyTokenScope(fast.session.account, ["articles:revisions", "studio:read"])) {
+        return NextResponse.json({ ok: false, error: "Token tidak memiliki izin membaca revisi naskah." }, { status: 403 });
+      }
+      return NextResponse.json(
+        { ok: true, revisions: fast.revisions },
+        { headers: { "Cache-Control": "private, no-store" } },
+      );
+    }
+  } catch {
+    // Fall back to Prisma below
+  }
+
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
   if (!hasAnyTokenScope(session.account, ["articles:revisions", "studio:read"])) {
     return NextResponse.json({ ok: false, error: "Token tidak memiliki izin membaca revisi naskah." }, { status: 403 });
   }
-  const { id } = await ctx.params;
   const prisma = getPrisma();
   const rows = await prisma.articleRevision.findMany({
     where: { articleId: id },
-    include: { editor: { select: { name: true } } },
+    select: {
+      id: true,
+      articleId: true,
+      versionNumber: true,
+      title: true,
+      summary: true,
+      ...(lite ? {} : { blocksJson: true }),
+      category: true,
+      status: true,
+      changeNote: true,
+      createdAt: true,
+      editor: { select: { name: true } },
+    },
     orderBy: { versionNumber: "desc" },
-    take: 30,
+    take: limit,
   });
-  return NextResponse.json({ ok: true, revisions: rows.map(serializeRevision) });
+  return NextResponse.json(
+    { ok: true, revisions: rows.map(serializeRevision) },
+    { headers: { "Cache-Control": "private, no-store" } },
+  );
 }
 
 export async function POST(
