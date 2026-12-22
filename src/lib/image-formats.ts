@@ -44,13 +44,18 @@ export const MAX_IMAGE_SOURCE_BYTES = 35 * MIB;
 export const MAX_SERVER_IMAGE_BYTES = 20 * MIB;
 
 /**
- * Maximum payload sent untouched from the browser to `/api/media/upload` so it always stays
- * safely below Vercel Serverless Functions' 4.5 MB request body limit (leaving headroom for multipart).
+ * Maximum payload sent untouched from the browser to `/api/media/upload` so it stays safely
+ * below default reverse-proxy limits (e.g. Nginx default `client_max_body_size 1m` = 1024 KB)
+ * as well as Vercel's 4.5 MB serverless limit. Larger images are cleanly single-pass optimized
+ * to WebP in the browser before upload.
  */
-export const CLIENT_DIRECT_PASSTHROUGH_MAX_BYTES = Math.floor(3.4 * MIB);
+export const CLIENT_DIRECT_PASSTHROUGH_MAX_BYTES = 750 * 1024;
 
 /** Maximum client-side lossless PNG intermediate payload before switching to single-pass WebP. */
-export const CLIENT_LOSSLESS_STAGE_MAX_BYTES = Math.floor(3.1 * MIB);
+export const CLIENT_LOSSLESS_STAGE_MAX_BYTES = 750 * 1024;
+
+/** Maximum final single image upload body from browser to remain safely under 1 MB reverse proxies. */
+export const MAX_CLIENT_UPLOAD_BYTES = 850 * 1024;
 
 /** Hard cap on decoded pixel count (64 MP covers 48 MP iPhone & 50 MP DSLR while preventing image bombs). */
 export const MAX_IMAGE_PIXELS = 64_000_000;

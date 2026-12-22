@@ -10,6 +10,7 @@ import {
 } from "@/lib/news-types";
 import { getPermissions, hasExpertClearance } from "@/lib/permissions";
 import { IMAGE_FILE_ACCEPT, compressImage } from "@/lib/image-compression";
+import { uploadMediaFileSafe } from "@/lib/safe-json";
 import { getInitials, slugify } from "@/lib/format";
 import { TactileSelect } from "@/components/TactileSelect";
 import {
@@ -161,19 +162,18 @@ export function ExpertsManagerView({
     setFormError(null);
     try {
       const compressed = await compressImage(file, "avatar");
-      const fd = new FormData();
-      fd.append("file", compressed.file);
-      fd.append("kind", "avatar");
-      fd.append("originalSize", String(compressed.originalBytes));
-      if (compressed.width > 0) fd.append("width", String(compressed.width));
-      if (compressed.height > 0) fd.append("height", String(compressed.height));
-      if (compressed.clientOptimized) fd.append("clientOptimized", "1");
-      const res = await fetch("/api/media/upload", { method: "POST", body: fd });
-      const data = (await res.json()) as { ok?: boolean; url?: string; error?: string };
-      if (!res.ok || !data.ok || !data.url) {
-        throw new Error(data.error ?? "Gagal mengunggah foto profil pakar.");
+      const outcome = await uploadMediaFileSafe({
+        file: compressed.file,
+        kind: "avatar",
+        originalSize: compressed.originalBytes,
+        width: compressed.width,
+        height: compressed.height,
+        clientOptimized: compressed.clientOptimized,
+      });
+      if (!outcome.ok || !outcome.data?.url) {
+        throw new Error(outcome.error ?? "Gagal mengunggah foto profil pakar.");
       }
-      setAvatarUrl(data.url);
+      setAvatarUrl(outcome.data.url);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : "Gagal mengunggah foto.");
     } finally {

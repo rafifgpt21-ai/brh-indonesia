@@ -5,6 +5,7 @@ import {
   CLIENT_DIRECT_PASSTHROUGH_MAX_BYTES,
   CLIENT_LOSSLESS_STAGE_MAX_BYTES,
   IMAGE_FORMATS,
+  MAX_CLIENT_UPLOAD_BYTES,
   MAX_IMAGE_PIXELS,
   MAX_IMAGE_SOURCE_BYTES,
   SUPPORTED_IMAGE_FORMATS_ERROR,
@@ -59,25 +60,25 @@ const PROFILES: Record<ImageCompressionProfile, ClientProfileConfig> = {
   avatar: {
     maxLongestEdge: 512,
     minLongestEdge: 320,
-    softTargetBytes: 75 * 1024,
-    hardTargetBytes: 145 * 1024,
-    maxUploadBytes: CLIENT_DIRECT_PASSTHROUGH_MAX_BYTES,
+    softTargetBytes: 70 * 1024,
+    hardTargetBytes: 135 * 1024,
+    maxUploadBytes: MAX_CLIENT_UPLOAD_BYTES,
     qualities: [0.86, 0.8, 0.74, 0.7],
   },
   thumbnail: {
     maxLongestEdge: 1600,
     minLongestEdge: 1200,
-    softTargetBytes: 200 * 1024,
-    hardTargetBytes: 340 * 1024,
-    maxUploadBytes: CLIENT_DIRECT_PASSTHROUGH_MAX_BYTES,
+    softTargetBytes: 190 * 1024,
+    hardTargetBytes: 330 * 1024,
+    maxUploadBytes: MAX_CLIENT_UPLOAD_BYTES,
     qualities: [0.86, 0.81, 0.76, 0.71],
   },
   content: {
     maxLongestEdge: 1920,
     minLongestEdge: 1280,
-    softTargetBytes: 270 * 1024,
-    hardTargetBytes: 460 * 1024,
-    maxUploadBytes: CLIENT_DIRECT_PASSTHROUGH_MAX_BYTES,
+    softTargetBytes: 260 * 1024,
+    hardTargetBytes: 450 * 1024,
+    maxUploadBytes: MAX_CLIENT_UPLOAD_BYTES,
     qualities: [0.86, 0.81, 0.76, 0.71],
   },
 };
@@ -557,38 +558,38 @@ export async function compressImage(
 
   // Animated GIF / WebP in article body (`content`): preserve full animation via server Sharp -> Animated WebP
   if (isAnimated && profileName === "content" && (format === "gif" || format === "webp")) {
-    if (source.size > CLIENT_DIRECT_PASSTHROUGH_MAX_BYTES) {
-      throw new Error(
-        "Ukuran GIF/WebP animasi maksimal 3.4 MB agar animasi tetap terjaga. Perkecil durasi atau dimensi animasi terlebih dahulu.",
-      );
+    if (source.size <= MAX_CLIENT_UPLOAD_BYTES) {
+      const dims = await probeBrowserNativeDimensions(source, format);
+      if (dims && dims.width * dims.height > MAX_IMAGE_PIXELS) {
+        throw new Error("Resolusi gambar maksimal 64 megapiksel.");
+      }
+      return {
+        file: source,
+        originalBytes: source.size,
+        finalBytes: source.size,
+        width: dims?.width ?? 0,
+        height: dims?.height ?? 0,
+        format: format === "webp" ? "image/webp" : "image/gif",
+        sourceFormat: format,
+        sourceFormatLabel: `${formatDesc.label} animasi`,
+        savedPercent: 0,
+        clientOptimized: false,
+        deferredToServer: true,
+        animated: true,
+      };
     }
-    const dims = await probeBrowserNativeDimensions(source, format);
-    if (dims && dims.width * dims.height > MAX_IMAGE_PIXELS) {
-      throw new Error("Resolusi gambar maksimal 64 megapiksel.");
-    }
-    return {
-      file: source,
-      originalBytes: source.size,
-      finalBytes: source.size,
-      width: dims?.width ?? 0,
-      height: dims?.height ?? 0,
-      format: format === "webp" ? "image/webp" : "image/gif",
-      sourceFormat: format,
-      sourceFormatLabel: `${formatDesc.label} animasi`,
-      savedPercent: 0,
-      clientOptimized: false,
-      deferredToServer: true,
-      animated: true,
-    };
+    throw new Error(
+      "Ukuran GIF/WebP animasi maksimal 850 KB agar animasi tetap terjaga dan lolos batas unggahan server. Perkecil durasi atau dimensi animasi terlebih dahulu.",
+    );
   }
 
-  // Zero-lag, zero-double-loss fast path: browser can preview natively & file fits safely in server single-pass
+  // Zero-lag, zero-double-loss fast path: browser can preview natively & file fits safely under 750 KB
   const slowConnection = isSlowMeteredConnection();
   const canPassDirectlyToServer =
     formatDesc.serverSupported &&
     formatDesc.browserNativeCommon &&
     source.size <= CLIENT_DIRECT_PASSTHROUGH_MAX_BYTES &&
-    !(slowConnection && source.size > 600 * 1024) &&
+    !(slowConnection && source.size > 400 * 1024) &&
     !(isAnimated && profileName !== "content");
 
   if (canPassDirectlyToServer) {
@@ -704,7 +705,7 @@ export async function compressImage(
     }
 
     if (!bestBlob || bestBlob.size > profile.maxUploadBytes) {
-      throw new Error("Gambar tidak dapat dikompresi ke batas unggah optimal (< 3.4 MB).");
+      throw new Error("Gambar tidak dapat dikompresi ke batas unggah optimal (< 850 KB).");
     }
 
     const ext = bestMime === "image/webp" ? ".webp" : ".jpg";
@@ -729,6 +730,85 @@ export async function compressImage(
     };
   } finally {
     decoded.cleanup();
+  }
+}
+
+/**
+ * Compact fallback re-compression used ONLY if a strict reverse proxy rejects an upload with HTTP 413.
+ */
+export async function compressImageCompactFallback(
+  source: File,
+  maxBytes = 320 * 1024,
+): Promise<{ file: File; width: number; height: number } | null> {
+  try {
+    let sourceNode: CanvasImageSource;
+    let srcW = 0;
+    let srcH = 0;
+    let cleanup = () => {};
+
+    if (typeof createImageBitmap === "function") {
+      try {
+        const bmp = await createImageBitmap(source, { imageOrientation: "from-image" });
+        sourceNode = bmp;
+        srcW = bmp.width;
+        srcH = bmp.height;
+        cleanup = () => bmp.close();
+      } catch {
+        const img = await loadBlobViaHtmlImage(source);
+        sourceNode = img;
+        srcW = img.naturalWidth;
+        srcH = img.naturalHeight;
+      }
+    } else {
+      const img = await loadBlobViaHtmlImage(source);
+      sourceNode = img;
+      srcW = img.naturalWidth;
+      srcH = img.naturalHeight;
+    }
+
+    try {
+      if (srcW <= 0 || srcH <= 0) return null;
+      let edge = Math.min(Math.max(srcW, srcH), 1280);
+      let bestBlob: Blob | null = null;
+      let bestW = srcW;
+      let bestH = srcH;
+
+      while (edge >= 640) {
+        const dims = scaledDimensions(srcW, srcH, edge);
+        const canvas = drawScaledHighQuality(sourceNode, srcW, srcH, dims.width, dims.height);
+        for (const q of [0.76, 0.68, 0.6, 0.54]) {
+          let blob = await canvasToBlob(canvas, "image/webp", q);
+          if (!blob || blob.type !== "image/webp") {
+            blob = await canvasToBlob(canvas, "image/jpeg", q);
+          }
+          if (blob && (!bestBlob || blob.size < bestBlob.size)) {
+            bestBlob = blob;
+            bestW = dims.width;
+            bestH = dims.height;
+          }
+          if (blob && blob.size <= maxBytes) break;
+        }
+        canvas.width = 0;
+        canvas.height = 0;
+        if (bestBlob && bestBlob.size <= maxBytes) break;
+        edge = Math.round(edge * 0.8);
+      }
+
+      if (!bestBlob || bestBlob.size >= source.size) return null;
+      const ext = bestBlob.type === "image/webp" ? ".webp" : ".jpg";
+      return {
+        file: new File([bestBlob], outputFileName(source.name, ext), {
+          type: bestBlob.type || "image/webp",
+          lastModified: Date.now(),
+        }),
+        width: bestW,
+        height: bestH,
+      };
+    } finally {
+      cleanup();
+    }
+  } catch {
+    return null;
   }
 }
 

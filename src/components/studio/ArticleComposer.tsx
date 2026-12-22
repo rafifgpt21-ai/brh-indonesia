@@ -29,6 +29,7 @@ import {
   runWithConcurrency,
   type ImageCompressionResult,
 } from "@/lib/image-compression";
+import { readJsonSafe, uploadMediaFileSafe } from "@/lib/safe-json";
 import {
   FORMAT_LABELS,
   ROLE_LABELS,
@@ -1440,32 +1441,24 @@ export function ArticleComposer({
             const blk = isCover ? null : resolvedBlocks.find((b) => b.id === key);
             const kind = isCover ? "cover" : blk?.type === "pdf" ? "pdf" : "image";
             const meta = compressionInfo[key];
-            const fd = new FormData();
-            fd.append("file", file);
-            fd.append("kind", kind);
-            if (meta) {
-              fd.append("originalSize", String(meta.originalBytes));
-              if (meta.width > 0) fd.append("width", String(meta.width));
-              if (meta.height > 0) fd.append("height", String(meta.height));
-              if (meta.clientOptimized) fd.append("clientOptimized", "1");
-            }
 
-            const uploadRes = await fetch("/api/media/upload", {
-              method: "POST",
-              body: fd,
+            const uploadOutcome = await uploadMediaFileSafe({
+              file,
+              kind,
+              originalSize: meta?.originalBytes,
+              width: meta?.width,
+              height: meta?.height,
+              clientOptimized: meta?.clientOptimized,
+              animated: meta?.animated,
             });
-            const uploadData = (await uploadRes.json()) as {
-              ok?: boolean;
-              url?: string;
-              error?: string;
-            };
 
-            if (!uploadRes.ok || !uploadData.ok || !uploadData.url) {
-              throw new Error(uploadData.error ?? "Gagal mengunggah berkas.");
+            if (!uploadOutcome.ok || !uploadOutcome.data?.url) {
+              throw new Error(uploadOutcome.error ?? "Gagal mengunggah berkas.");
             }
 
-            uploadedUrls.push(uploadData.url);
-            return { key, isCover, url: uploadData.url };
+            const uploadedUrl = uploadOutcome.data.url;
+            uploadedUrls.push(uploadedUrl);
+            return { key, isCover, url: uploadedUrl };
           },
         );
 
@@ -1531,14 +1524,14 @@ export function ArticleComposer({
           }),
         });
 
-        const saveData = (await saveRes.json()) as {
+        const saveOutcome = await readJsonSafe<{
           ok?: boolean;
           error?: string;
           article?: Article;
-        };
+        }>(saveRes, "Gagal menyimpan artikel.");
 
-        if (!saveRes.ok || !saveData.ok || !saveData.article) {
-          throw new Error(saveData.error ?? "Gagal menyimpan artikel.");
+        if (!saveOutcome.ok || !saveOutcome.data?.article) {
+          throw new Error(saveOutcome.error ?? "Gagal menyimpan artikel.");
         }
 
         try {
@@ -1547,7 +1540,7 @@ export function ArticleComposer({
           // Ignore
         }
 
-        return { ok: true, article: saveData.article };
+        return { ok: true, article: saveOutcome.data.article };
       } catch (err) {
         if (uploadedUrls.length > 0) {
           void fetch("/api/media/upload", {
@@ -1748,12 +1741,15 @@ export function ArticleComposer({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message: noteInput.trim() }),
       });
-      const data = (await res.json()) as { ok?: boolean; note?: EditorialNote; error?: string };
-      if (!res.ok || !data.ok || !data.note) {
-        setErrorMsg(data.error ?? "Gagal mengirim catatan.");
+      const parsed = await readJsonSafe<{ ok?: boolean; note?: EditorialNote; error?: string }>(
+        res,
+        "Gagal mengirim catatan.",
+      );
+      if (!parsed.ok || !parsed.data?.note) {
+        setErrorMsg(parsed.error ?? "Gagal mengirim catatan.");
         return;
       }
-      setNotes((prev) => [data.note!, ...prev]);
+      setNotes((prev) => [parsed.data!.note!, ...prev]);
       setNoteInput("");
     } finally {
       setNoteSending(false);
@@ -1765,9 +1761,12 @@ export function ArticleComposer({
     setSavingInline(true);
     try {
       const res = await fetch(`/api/articles/${article.id}`, { method: "DELETE" });
-      const data = (await res.json()) as { ok?: boolean; error?: string };
-      if (!res.ok || !data.ok) {
-        setErrorMsg(data.error ?? "Gagal menghapus naskah.");
+      const parsed = await readJsonSafe<{ ok?: boolean; error?: string }>(
+        res,
+        "Gagal menghapus naskah.",
+      );
+      if (!parsed.ok) {
+        setErrorMsg(parsed.error ?? "Gagal menghapus naskah.");
         setSavingInline(false);
         return;
       }

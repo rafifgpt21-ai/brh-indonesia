@@ -11,6 +11,7 @@ import type {
   UrlRedirectItem,
 } from "@/lib/news-types";
 import { IMAGE_FILE_ACCEPT, compressImage, formatFileSize } from "@/lib/image-compression";
+import { uploadMediaFileSafe } from "@/lib/safe-json";
 import {
   IconDownload,
   IconImage,
@@ -75,29 +76,22 @@ export function SiteSettingsView({
     setMsg(null);
     try {
       const compressed = await compressImage(file, "thumbnail");
-      const form = new FormData();
-      form.append("file", compressed.file);
-      form.append("kind", "banner");
-      form.append("originalSize", String(compressed.originalBytes));
-      if (compressed.width > 0) form.append("width", String(compressed.width));
-      if (compressed.height > 0) form.append("height", String(compressed.height));
-      if (compressed.clientOptimized) form.append("clientOptimized", "1");
-      form.append("folder", "Brand");
-      form.append("caption", "Thumbnail Bagikan Situs");
-      const res = await fetch("/api/media/upload", { method: "POST", body: form });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        url?: string;
-        size?: number;
-        savedPercent?: number;
-        error?: string;
-      };
-      if (!res.ok || !data.ok || !data.url) {
-        setMsg({ type: "error", text: data.error ?? "Gagal mengunggah thumbnail bagikan." });
+      const outcome = await uploadMediaFileSafe({
+        file: compressed.file,
+        kind: "banner",
+        originalSize: compressed.originalBytes,
+        width: compressed.width,
+        height: compressed.height,
+        clientOptimized: compressed.clientOptimized,
+        folder: "Brand",
+        caption: "Thumbnail Bagikan Situs",
+      });
+      if (!outcome.ok || !outcome.data?.url) {
+        setMsg({ type: "error", text: outcome.error ?? "Gagal mengunggah thumbnail bagikan." });
         return;
       }
-      setSeo((prev) => (prev ? { ...prev, defaultOgImage: data.url! } : prev));
-      const sizeSummary = data.size ? ` (${formatFileSize(data.size)} WebP)` : "";
+      setSeo((prev) => (prev ? { ...prev, defaultOgImage: outcome.data!.url! } : prev));
+      const sizeSummary = outcome.data.size ? ` (${formatFileSize(outcome.data.size)} WebP)` : "";
       notify({
         tone: "success",
         message: `Thumbnail diunggah${sizeSummary} — klik Simpan Pengaturan Google untuk menerapkan`,

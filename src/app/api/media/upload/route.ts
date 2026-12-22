@@ -23,6 +23,21 @@ const MAX_PDF_BYTES = 20 * 1024 * 1024;
 const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 
 export async function POST(request: Request) {
+  try {
+    return await handleUploadPost(request);
+  } catch (error) {
+    if (error instanceof ImageOptimizationError) {
+      return NextResponse.json({ ok: false, error: error.message }, { status: error.status });
+    }
+    console.error("Unhandled media upload error:", error);
+    return NextResponse.json(
+      { ok: false, error: "Gagal memproses unggahan media di server. Silakan coba lagi." },
+      { status: 500 },
+    );
+  }
+}
+
+async function handleUploadPost(request: Request) {
   const session = await getCurrentSession();
   if (!session) {
     return NextResponse.json({ ok: false, error: "Silakan masuk terlebih dahulu." }, { status: 401 });
@@ -189,15 +204,15 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  const session = await getCurrentSession();
-  if (!session) {
-    return NextResponse.json({ ok: false, error: "Tidak terautentikasi." }, { status: 401 });
-  }
-  if (!hasTokenScope(session.account, "media:delete")) {
-    return NextResponse.json({ ok: false, error: "Token tidak memiliki izin menghapus media (media:delete)." }, { status: 403 });
-  }
-
   try {
+    const session = await getCurrentSession();
+    if (!session) {
+      return NextResponse.json({ ok: false, error: "Tidak terautentikasi." }, { status: 401 });
+    }
+    if (!hasTokenScope(session.account, "media:delete")) {
+      return NextResponse.json({ ok: false, error: "Token tidak memiliki izin menghapus media (media:delete)." }, { status: 403 });
+    }
+
     const body = (await request.json()) as { urls?: unknown };
     const urls = Array.isArray(body.urls)
       ? body.urls.filter((u): u is string => typeof u === "string")
@@ -210,7 +225,8 @@ export async function DELETE(request: Request) {
       }
     }
     return NextResponse.json({ ok: true });
-  } catch {
+  } catch (error) {
+    console.error("Media delete error:", error);
     return NextResponse.json({ ok: false, error: "Gagal membersihkan berkas." }, { status: 400 });
   }
 }

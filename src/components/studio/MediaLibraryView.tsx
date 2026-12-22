@@ -8,6 +8,7 @@ import {
   isLikelyImageFile,
   runWithConcurrency,
 } from "@/lib/image-compression";
+import { readJsonSafe, uploadMediaFileSafe } from "@/lib/safe-json";
 import type { MediaAssetItem } from "@/lib/news-types";
 import { IconClose, IconSearch, IconTrash, IconUpload } from "@/components/Icons";
 import { TactileDatePicker } from "@/components/TactileDatePicker";
@@ -121,6 +122,7 @@ export function MediaLibraryView({
           let uploadFile = rawFile;
           let kind: "image" | "pdf" | "audio" = "image";
           let clientOptimized = false;
+          let animated = false;
           let origSize = rawFile.size;
           let width = 0;
           let height = 0;
@@ -133,36 +135,29 @@ export function MediaLibraryView({
             const compressed = await compressImage(rawFile, "content");
             uploadFile = compressed.file;
             clientOptimized = compressed.clientOptimized;
+            animated = compressed.animated;
             origSize = compressed.originalBytes;
             width = compressed.width;
             height = compressed.height;
           }
 
-          const fd = new FormData();
-          fd.append("file", uploadFile);
-          fd.append("kind", kind);
-          fd.append("folder", "Umum");
-          if (kind === "image") {
-            fd.append("originalSize", String(origSize));
-            if (width > 0) fd.append("width", String(width));
-            if (height > 0) fd.append("height", String(height));
-            if (clientOptimized) fd.append("clientOptimized", "1");
-          }
-
-          const res = await fetch("/api/media/upload", { method: "POST", body: fd });
-          const data = (await res.json()) as {
-            ok?: boolean;
-            size?: number;
-            originalSize?: number;
-            error?: string;
-          };
-          if (!res.ok || !data.ok) {
-            if (!firstErr) firstErr = data.error ?? `Gagal mengunggah ${rawFile.name}`;
+          const outcome = await uploadMediaFileSafe({
+            file: uploadFile,
+            kind,
+            folder: "Umum",
+            originalSize: origSize,
+            width,
+            height,
+            clientOptimized,
+            animated,
+          });
+          if (!outcome.ok) {
+            if (!firstErr) firstErr = outcome.error ?? `Gagal mengunggah ${rawFile.name}`;
           } else {
             okCount += 1;
             if (kind === "image") {
-              totalOrigBytes += data.originalSize ?? origSize;
-              totalFinalBytes += data.size ?? uploadFile.size;
+              totalOrigBytes += outcome.data?.originalSize ?? origSize;
+              totalFinalBytes += outcome.data?.size ?? uploadFile.size;
             }
           }
         } catch (err) {
@@ -255,13 +250,17 @@ export function MediaLibraryView({
           licenseExpiresAt: licenseExpiresAt || null,
         }),
       });
-      const data = (await res.json()) as { ok?: boolean; asset?: MediaAssetItem; error?: string };
-      if (!res.ok || !data.ok || !data.asset) {
-        setMsg({ type: "error", text: data.error ?? "Gagal menyimpan detail media." });
+      const parsed = await readJsonSafe<{ ok?: boolean; asset?: MediaAssetItem; error?: string }>(
+        res,
+        "Gagal menyimpan detail media.",
+      );
+      if (!parsed.ok || !parsed.data?.asset) {
+        setMsg({ type: "error", text: parsed.error ?? "Gagal menyimpan detail media." });
         return;
       }
-      setAssets((prev) => prev.map((a) => (a.id === data.asset!.id ? { ...a, ...data.asset! } : a)));
-      setSelected((prev) => (prev ? { ...prev, ...data.asset! } : null));
+      const savedAsset = parsed.data.asset;
+      setAssets((prev) => prev.map((a) => (a.id === savedAsset.id ? { ...a, ...savedAsset } : a)));
+      setSelected((prev) => (prev ? { ...prev, ...savedAsset } : null));
       setMsg({ type: "ok", text: "Detail & titik fokus foto disimpan." });
     } finally {
       setSaving(false);
@@ -273,9 +272,12 @@ export function MediaLibraryView({
       `/api/media/assets?id=${encodeURIComponent(asset.id)}${force ? "&force=1" : ""}`,
       { method: "DELETE" },
     );
-    const data = (await res.json()) as { ok?: boolean; error?: string; inUse?: boolean };
-    if (!res.ok || !data.ok) {
-      setMsg({ type: "error", text: data.error ?? "Gagal menghapus media." });
+    const parsed = await readJsonSafe<{ ok?: boolean; error?: string; inUse?: boolean }>(
+      res,
+      "Gagal menghapus media.",
+    );
+    if (!parsed.ok) {
+      setMsg({ type: "error", text: parsed.error ?? "Gagal menghapus media." });
       return;
     }
     invalidateStudioCache("media:", true);

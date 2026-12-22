@@ -12,6 +12,7 @@ import {
 import { getAllowedCategories, getPermissions } from "@/lib/permissions";
 import { formatShortDateWib, getInitials } from "@/lib/format";
 import { IMAGE_FILE_ACCEPT, compressImage, formatFileSize } from "@/lib/image-compression";
+import { uploadMediaFileSafe } from "@/lib/safe-json";
 import { TactileSelect } from "@/components/TactileSelect";
 import {
   IconAlertCircle,
@@ -144,31 +145,20 @@ export function MyAccountView({
     setAvatarInfo(null);
     try {
       const compressed = await compressImage(file, "avatar");
-      const formData = new FormData();
-      formData.append("file", compressed.file);
-      formData.append("kind", "avatar");
-      formData.append("originalSize", String(compressed.originalBytes));
-      if (compressed.width > 0) formData.append("width", String(compressed.width));
-      if (compressed.height > 0) formData.append("height", String(compressed.height));
-      if (compressed.clientOptimized) formData.append("clientOptimized", "1");
-
-      const res = await fetch("/api/media/upload", {
-        method: "POST",
-        body: formData,
+      const outcome = await uploadMediaFileSafe({
+        file: compressed.file,
+        kind: "avatar",
+        originalSize: compressed.originalBytes,
+        width: compressed.width,
+        height: compressed.height,
+        clientOptimized: compressed.clientOptimized,
       });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        url?: string;
-        size?: number;
-        originalSize?: number;
-        savedPercent?: number;
-        error?: string;
-      };
-      if (!res.ok || !data.ok || !data.url) {
-        setProfileMsg({ type: "error", text: data.error ?? "Gagal mengunggah foto." });
+      if (!outcome.ok || !outcome.data?.url) {
+        setProfileMsg({ type: "error", text: outcome.error ?? "Gagal mengunggah foto." });
         return;
       }
-      setAvatarUrl(data.url);
+      const data = outcome.data;
+      setAvatarUrl(data.url!);
       const origBytes = data.originalSize ?? compressed.originalBytes;
       const finalBytes = data.size ?? compressed.finalBytes;
       const savedPct =

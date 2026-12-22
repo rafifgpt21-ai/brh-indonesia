@@ -210,6 +210,18 @@ async function triggerOptionalPublishWebhooks(article: { title: string; slug: st
 }
 
 export async function GET(request: NextRequest) {
+  try {
+    return await handleGetArticles(request);
+  } catch (error) {
+    console.error("GET /api/articles error:", error);
+    return NextResponse.json(
+      { ok: false, error: "Gagal memuat daftar artikel dari server." },
+      { status: 500 },
+    );
+  }
+}
+
+async function handleGetArticles(request: NextRequest) {
   if (!hasDatabaseConfig()) {
     return NextResponse.json({ ok: true, articles: [], total: 0, page: 1, totalPages: 1 });
   }
@@ -367,6 +379,18 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: Request) {
+  try {
+    return await handlePostArticle(request);
+  } catch (error) {
+    console.error("POST /api/articles error:", error);
+    return NextResponse.json(
+      { ok: false, error: "Terjadi kesalahan di server saat menyimpan naskah. Silakan coba lagi." },
+      { status: 500 },
+    );
+  }
+}
+
+async function handlePostArticle(request: Request) {
   const session = await getCurrentSession();
   if (!session) {
     return NextResponse.json({ ok: false, error: "Sesi berakhir. Silakan masuk kembali." }, { status: 401 });
