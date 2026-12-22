@@ -41,6 +41,10 @@ self.addEventListener("fetch", (event) => {
     url.pathname.startsWith("/brand/");
 
   if (isImmutableMedia) {
+    // Allow explicit retry requests to bypass any stale/failed cache state
+    if (url.searchParams.has("_retry")) {
+      return;
+    }
     event.respondWith(
       caches.open(MEDIA_CACHE).then((cache) =>
         cache.match(req).then((cached) => {

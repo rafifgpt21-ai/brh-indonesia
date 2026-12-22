@@ -15,10 +15,18 @@ import {
   IconArrowUpRight,
   IconCheckCircle,
   IconClose,
+  IconRotateCcw,
   IconUpload,
 } from "@/components/Icons";
+import { invalidateStudioCache } from "./studioDataCache";
 
 export type PublishStage = "uploading" | "saving";
+
+export interface PublishProgressUpdate {
+  stage: PublishStage;
+  detail?: string;
+  progress?: number;
+}
 
 export interface PublishResult {
   ok: boolean;
@@ -26,15 +34,20 @@ export interface PublishResult {
   article?: Article;
 }
 
-type PublishTask = (setStage: (stage: PublishStage) => void) => Promise<PublishResult>;
+type PublishTask = (
+  report: (update: PublishStage | PublishProgressUpdate) => void,
+) => Promise<PublishResult>;
 
 interface PublishJob {
   title: string;
   actionLabel: string;
+  successMessage?: string;
   status: PublishStage | "success" | "error";
+  detail?: string;
   progress: number;
   error?: string;
   article?: Article;
+  canOpenArticle?: boolean;
 }
 
 export interface StudioNotice {
@@ -46,14 +59,20 @@ export interface StudioNotice {
   href?: string;
 }
 
+interface StartPublishOptions {
+  title: string;
+  actionLabel: string;
+  successMessage?: string;
+  initialStage?: PublishStage;
+  initialDetail?: string;
+  task: PublishTask;
+  onSuccess?: (article: Article) => void;
+  onOpenArticle?: (articleId: string) => void;
+}
+
 interface PublishProgressContextValue {
   isPublishing: boolean;
-  startPublish: (options: {
-    title: string;
-    actionLabel: string;
-    task: PublishTask;
-    onSuccess?: (article: Article) => void;
-  }) => boolean;
+  startPublish: (options: StartPublishOptions) => boolean;
   notify: (notice: Omit<StudioNotice, "id">) => void;
 }
 
@@ -72,6 +91,7 @@ export function PublishProgressProvider({ children }: { children: React.ReactNod
   const timerRef = useRef<number | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
   const noticeSeqRef = useRef(1);
+  const lastOptionsRef = useRef<StartPublishOptions | null>(null);
   const [job, setJob] = useState<PublishJob | null>(null);
   const [notice, setNotice] = useState<StudioNotice | null>(null);
   const [isPublishing, setIsPublishing] = useState(false);
@@ -120,15 +140,15 @@ export function PublishProgressProvider({ children }: { children: React.ReactNod
         if (!current || current.status === "success" || current.status === "error") {
           return current;
         }
-        const ceiling = current.status === "uploading" ? 68 : 92;
+        const ceiling = current.status === "uploading" ? 68 : 94;
         if (current.progress >= ceiling) return current;
         const remaining = ceiling - current.progress;
         return {
           ...current,
-          progress: Math.min(ceiling, current.progress + Math.max(0.8, remaining * 0.1)),
+          progress: Math.min(ceiling, current.progress + Math.max(0.8, remaining * 0.12)),
         };
       });
-    }, 350);
+    }, 300);
 
     return () => window.clearInterval(interval);
   }, [jobStatus]);
@@ -141,33 +161,49 @@ export function PublishProgressProvider({ children }: { children: React.ReactNod
     [clearDismissTimer, clearNoticeTimer],
   );
 
-  const startPublish = useCallback<PublishProgressContextValue["startPublish"]>(
-    ({ title, actionLabel, task, onSuccess }) => {
+  const runJob = useCallback(
+    (options: StartPublishOptions): boolean => {
       if (activeRef.current) return false;
 
+      lastOptionsRef.current = options;
       activeRef.current = true;
       setIsPublishing(true);
       clearDismissTimer();
+
+      const startStage = options.initialStage ?? "uploading";
       setJob({
-        title,
-        actionLabel,
-        status: "uploading",
-        progress: 10,
+        title: options.title,
+        actionLabel: options.actionLabel,
+        successMessage: options.successMessage,
+        status: startStage,
+        detail: options.initialDetail,
+        progress: startStage === "saving" ? 48 : 12,
+        canOpenArticle: Boolean(options.onOpenArticle),
       });
 
-      const setStage = (stage: PublishStage) => {
-        setJob((current) =>
-          current
-            ? {
-                ...current,
-                status: stage,
-                progress: stage === "saving" ? Math.max(current.progress, 72) : current.progress,
-              }
-            : current,
-        );
+      const report = (update: PublishStage | PublishProgressUpdate) => {
+        const normalized: PublishProgressUpdate =
+          typeof update === "string" ? { stage: update } : update;
+
+        setJob((current) => {
+          if (!current) return current;
+          const floor =
+            normalized.progress !== undefined
+              ? normalized.progress
+              : normalized.stage === "saving"
+                ? 74
+                : current.progress;
+          return {
+            ...current,
+            status: normalized.stage,
+            detail: normalized.detail ?? current.detail,
+            progress: Math.min(96, Math.max(current.progress, floor)),
+          };
+        });
       };
 
-      void task(setStage)
+      void options
+        .task(report)
         .then((result) => {
           activeRef.current = false;
           setIsPublishing(false);
@@ -186,7 +222,8 @@ export function PublishProgressProvider({ children }: { children: React.ReactNod
             return;
           }
 
-          onSuccess?.(result.article);
+          invalidateStudioCache("media:", true);
+          options.onSuccess?.(result.article);
           setJob((current) =>
             current
               ? {
@@ -200,7 +237,7 @@ export function PublishProgressProvider({ children }: { children: React.ReactNod
 
           timerRef.current = window.setTimeout(() => {
             setJob(null);
-          }, 6000);
+          }, 5500);
         })
         .catch((err: unknown) => {
           activeRef.current = false;
@@ -222,12 +259,37 @@ export function PublishProgressProvider({ children }: { children: React.ReactNod
     [clearDismissTimer],
   );
 
+  const retryLastJob = useCallback(() => {
+    const prev = lastOptionsRef.current;
+    if (!prev || activeRef.current) return;
+    runJob(prev);
+  }, [runJob]);
+
   const settled = job?.status === "success" || job?.status === "error";
   const isSuccess = job?.status === "success";
   const isError = job?.status === "error";
 
+  const statusHeading = !job
+    ? ""
+    : isSuccess
+      ? `${job.actionLabel} selesai`
+      : isError
+        ? `${job.actionLabel} gagal`
+        : job.detail || (job.status === "uploading" ? "Mengunggah media..." : "Menyimpan naskah...");
+
+  const defaultSuccessCopy =
+    job?.article?.status === "PUBLISHED"
+      ? "Berita tayang dan siap dibaca di portal."
+      : job?.article?.status === "IN_REVIEW"
+        ? "Naskah masuk ke antrean review redaksi."
+        : job?.article?.status === "SCHEDULED"
+          ? "Berita dijadwalkan untuk tayang otomatis."
+          : job?.article?.status === "ARCHIVED"
+            ? "Naskah dipindahkan ke arsip."
+            : "Draf tersimpan dan siap dilanjutkan kapan saja.";
+
   return (
-    <PublishProgressContext.Provider value={{ isPublishing, startPublish, notify }}>
+    <PublishProgressContext.Provider value={{ isPublishing, startPublish: runJob, notify }}>
       {children}
 
       {/* Floating Dynamic Pill Notice (Apple-inspired calm feedback) */}
@@ -283,13 +345,13 @@ export function PublishProgressProvider({ children }: { children: React.ReactNod
         </aside>
       )}
 
-      {/* Upload / Publish Progress Toast */}
+      {/* Upload / Save / Publish Background Progress Toast */}
       {job && (
         <aside
           className="rdx-toast"
-          role="status"
+          role={isError ? "alert" : "status"}
           aria-live="polite"
-          aria-label="Status publikasi"
+          aria-label="Status penyimpanan naskah"
         >
           <div className="rdx-toast-body">
             <div
@@ -308,14 +370,13 @@ export function PublishProgressProvider({ children }: { children: React.ReactNod
             <div style={{ minWidth: 0, flex: 1 }}>
               <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8 }}>
                 <div style={{ minWidth: 0 }}>
-                  <div className="rdx-toast-state">
-                    {isSuccess
-                      ? `${job.actionLabel} selesai`
-                      : isError
-                        ? `${job.actionLabel} gagal`
-                        : job.status === "uploading"
-                          ? "Mengunggah media..."
-                          : "Menyimpan naskah..."}
+                  <div className="rdx-toast-state" style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <span>{statusHeading}</span>
+                    {!settled && (
+                      <span className="tabular" style={{ fontSize: 11, color: "var(--st-text-muted)", fontWeight: 500 }}>
+                        {Math.round(job.progress)}%
+                      </span>
+                    )}
                   </div>
                   <div className="rdx-toast-title">{job.title}</div>
                 </div>
@@ -339,22 +400,51 @@ export function PublishProgressProvider({ children }: { children: React.ReactNod
                 style={{ color: isError ? "var(--st-danger)" : undefined }}
               >
                 {isSuccess
-                  ? "Naskah tersimpan dan siap dibaca."
+                  ? (job.successMessage || defaultSuccessCopy)
                   : isError
                     ? job.error
-                    : "Anda dapat melanjutkan pekerjaan lain."}
+                    : "Proses berjalan di latar belakang — Anda dapat melanjutkan pekerjaan lain."}
               </p>
 
-              {isSuccess && job.article?.status === "PUBLISHED" && (
-                <div style={{ marginTop: 8 }}>
-                  <Link
-                    href={`/berita/${job.article.slug}`}
-                    target="_blank"
+              {isError && (
+                <div style={{ marginTop: 8, display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  <button
+                    type="button"
                     className="rdx-btn rdx-btn-raised rdx-btn-sm"
+                    onClick={retryLastJob}
                   >
-                    <span>Buka di Portal</span>
-                    <IconArrowUpRight size={13} />
-                  </Link>
+                    <IconRotateCcw size={13} />
+                    <span>Coba Lagi</span>
+                  </button>
+                </div>
+              )}
+
+              {isSuccess && job.article && (
+                <div style={{ marginTop: 8, display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  {job.article.status === "PUBLISHED" ? (
+                    <Link
+                      href={`/berita/${job.article.slug}`}
+                      target="_blank"
+                      className="rdx-btn rdx-btn-raised rdx-btn-sm"
+                    >
+                      <span>Buka di Portal</span>
+                      <IconArrowUpRight size={13} />
+                    </Link>
+                  ) : job.canOpenArticle ? (
+                    <button
+                      type="button"
+                      className="rdx-btn rdx-btn-raised rdx-btn-sm"
+                      onClick={() => {
+                        const targetId = job.article?.id;
+                        const opener = lastOptionsRef.current?.onOpenArticle;
+                        clearDismissTimer();
+                        setJob(null);
+                        if (targetId && opener) opener(targetId);
+                      }}
+                    >
+                      <span>Buka Naskah</span>
+                    </button>
+                  ) : null}
                 </div>
               )}
             </div>

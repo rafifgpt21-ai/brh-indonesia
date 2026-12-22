@@ -121,6 +121,7 @@ interface ArticleBlockCardProps {
   canUploadMedia: boolean;
   isDeleting: boolean;
   previewUrl?: string;
+  fallbackPreviewUrl?: string;
   stagedFile?: File;
   compressionInfo?: ImageCompressionResult;
   isCompressing?: boolean;
@@ -151,6 +152,7 @@ export const ArticleBlockCard = memo(function ArticleBlockCard({
   canUploadMedia,
   isDeleting,
   previewUrl,
+  fallbackPreviewUrl,
   stagedFile,
   compressionInfo,
   isCompressing = false,
@@ -480,9 +482,11 @@ export const ArticleBlockCard = memo(function ArticleBlockCard({
                       <div className="rdx-media-preview-wrap">
                         <StudioImage
                           src={mediaSrc}
+                          fallbackSrc={fallbackPreviewUrl}
                           alt={block.caption || block.title || "Pratinjau foto"}
                           className="rdx-media-preview-img"
                           emptyLabel="Pratinjau foto tidak tersedia"
+                          eager
                         />
                       </div>
                     ) : (

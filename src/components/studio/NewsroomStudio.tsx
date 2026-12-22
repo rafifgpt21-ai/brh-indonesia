@@ -835,6 +835,7 @@ function StudioInner({
           onSaved={handleArticleSaved}
           onDeleted={handleArticleDeleted}
           onHydrated={mergeHydratedArticle}
+          onOpenSavedArticle={openEditComposer}
         />
       ) : (
         <div className="rdx-main">

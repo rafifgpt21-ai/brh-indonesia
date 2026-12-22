@@ -97,7 +97,11 @@ import {
   FieldReporterVoiceAndOffline,
 } from "./ComposerProPanels";
 import { MediaPickerModal } from "./MediaLibraryView";
-import { usePublishProgress } from "./PublishProgressProvider";
+import {
+  usePublishProgress,
+  type PublishProgressUpdate,
+  type PublishStage,
+} from "./PublishProgressProvider";
 import { StudioImage } from "./StudioImage";
 import { StudioArticleBodySkeleton } from "./StudioSkeletons";
 
@@ -115,6 +119,7 @@ interface ArticleComposerProps {
   onSaved: (saved: Article) => void;
   onDeleted: (articleId: string) => void;
   onHydrated?: (full: Article) => void;
+  onOpenSavedArticle?: (articleId: string) => void;
 }
 
 interface AutosaveSnapshot {
@@ -770,8 +775,9 @@ export function ArticleComposer({
   onSaved,
   onDeleted,
   onHydrated,
+  onOpenSavedArticle,
 }: ArticleComposerProps) {
-  const { isPublishing, startPublish } = usePublishProgress();
+  const { isPublishing, startPublish, notify } = usePublishProgress();
 
   const perms = getPermissions(currentUser);
   const allowedCategories = useMemo(
@@ -881,6 +887,8 @@ export function ArticleComposer({
   // Staged media
   const [stagedFiles, setStagedFiles] = useState<Record<string, File>>({});
   const [previews, setPreviews] = useState<Record<string, string>>({});
+  const [savedFallbackPreviews, setSavedFallbackPreviews] = useState<Record<string, string>>({});
+  const createdBlobUrlsRef = useRef<Set<string>>(new Set());
   const [compressionInfo, setCompressionInfo] = useState<Record<string, ImageCompressionResult>>({});
   const [compressingIds, setCompressingIds] = useState<Set<string>>(new Set());
   const [compressingStages, setCompressingStages] = useState<Record<string, string>>({});
@@ -1053,12 +1061,13 @@ export function ArticleComposer({
   }, [dirty]);
 
   useEffect(() => {
+    const blobs = createdBlobUrlsRef.current;
     return () => {
-      Object.values(previews).forEach((url) => {
+      blobs.forEach((url) => {
         if (url.startsWith("blob:")) URL.revokeObjectURL(url);
       });
+      blobs.clear();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const markDirty = useCallback(() => {
@@ -1135,9 +1144,15 @@ export function ArticleComposer({
         });
         if (compressionTokensRef.current[key] !== token) return;
 
+        const nextBlobUrl = URL.createObjectURL(result.file);
+        createdBlobUrlsRef.current.add(nextBlobUrl);
         setPreviews((prev) => {
-          if (prev[key]?.startsWith("blob:")) URL.revokeObjectURL(prev[key]);
-          return { ...prev, [key]: URL.createObjectURL(result.file) };
+          const old = prev[key];
+          if (old?.startsWith("blob:") && old !== nextBlobUrl) {
+            URL.revokeObjectURL(old);
+            createdBlobUrlsRef.current.delete(old);
+          }
+          return { ...prev, [key]: nextBlobUrl };
         });
         setStagedFiles((prev) => ({ ...prev, [key]: result.file }));
         setCompressionInfo((prev) => ({ ...prev, [key]: result }));
@@ -1182,9 +1197,15 @@ export function ArticleComposer({
         setErrorMsg("Ukuran berkas PDF maksimal 20 MB.");
         return;
       }
+      const pdfBlobUrl = URL.createObjectURL(file);
+      createdBlobUrlsRef.current.add(pdfBlobUrl);
       setPreviews((prev) => {
-        if (prev[blockId]?.startsWith("blob:")) URL.revokeObjectURL(prev[blockId]);
-        return { ...prev, [blockId]: URL.createObjectURL(file) };
+        const old = prev[blockId];
+        if (old?.startsWith("blob:") && old !== pdfBlobUrl) {
+          URL.revokeObjectURL(old);
+          createdBlobUrlsRef.current.delete(old);
+        }
+        return { ...prev, [blockId]: pdfBlobUrl };
       });
       setStagedFiles((prev) => ({ ...prev, [blockId]: file }));
       markDirty();
@@ -1418,12 +1439,17 @@ export function ArticleComposer({
   const persistArticle = useCallback(
     async (
       targetStatus: ArticleStatus,
-      onStage?: (stage: "uploading" | "saving") => void,
-    ): Promise<{ ok: boolean; error?: string; article?: Article }> => {
+      onProgress?: (update: PublishStage | PublishProgressUpdate) => void,
+    ): Promise<{
+      ok: boolean;
+      error?: string;
+      article?: Article;
+      uploadedMap?: Record<string, string>;
+    }> => {
       const uploadedUrls: string[] = [];
+      const uploadedMap: Record<string, string> = {};
 
       try {
-        onStage?.("uploading");
         let resolvedCover = coverImage;
         let resolvedBlocks = [...blocks];
 
@@ -1432,47 +1458,87 @@ export function ArticleComposer({
           return resolvedBlocks.some((b) => b.id === key);
         });
 
-        // Bounded parallel uploads (3 concurrent) for 2.5-3x faster multi-photo publishing
-        const uploadResults = await runWithConcurrency(
-          uploadTargets,
-          3,
-          async ([key, file]) => {
-            const isCover = key === "cover";
-            const blk = isCover ? null : resolvedBlocks.find((b) => b.id === key);
-            const kind = isCover ? "cover" : blk?.type === "pdf" ? "pdf" : "image";
-            const meta = compressionInfo[key];
+        if (uploadTargets.length > 0) {
+          const totalUploads = uploadTargets.length;
+          let completedUploads = 0;
+          onProgress?.({
+            stage: "uploading",
+            detail:
+              totalUploads === 1
+                ? "Mengunggah media ke WebP..."
+                : `Mengunggah media 0/${totalUploads}...`,
+            progress: 14,
+          });
 
-            const uploadOutcome = await uploadMediaFileSafe({
-              file,
-              kind,
-              originalSize: meta?.originalBytes,
-              width: meta?.width,
-              height: meta?.height,
-              clientOptimized: meta?.clientOptimized,
-              animated: meta?.animated,
-            });
+          // Bounded parallel uploads (3 concurrent) for 2.5-3x faster multi-photo publishing
+          const uploadResults = await runWithConcurrency(
+            uploadTargets,
+            3,
+            async ([key, file]) => {
+              const isCover = key === "cover";
+              const blk = isCover ? null : resolvedBlocks.find((b) => b.id === key);
+              const kind = isCover ? "cover" : blk?.type === "pdf" ? "pdf" : "image";
+              const meta = compressionInfo[key];
 
-            if (!uploadOutcome.ok || !uploadOutcome.data?.url) {
-              throw new Error(uploadOutcome.error ?? "Gagal mengunggah berkas.");
+              const uploadOutcome = await uploadMediaFileSafe({
+                file,
+                kind,
+                originalSize: meta?.originalBytes,
+                width: meta?.width,
+                height: meta?.height,
+                clientOptimized: meta?.clientOptimized,
+                animated: meta?.animated,
+              });
+
+              if (!uploadOutcome.ok || !uploadOutcome.data?.url) {
+                throw new Error(uploadOutcome.error ?? "Gagal mengunggah berkas.");
+              }
+
+              const uploadedUrl = uploadOutcome.data.url;
+              uploadedUrls.push(uploadedUrl);
+              uploadedMap[key] = uploadedUrl;
+
+              completedUploads += 1;
+              const uploadPct = 14 + Math.round((completedUploads / totalUploads) * 56);
+              onProgress?.({
+                stage: "uploading",
+                detail:
+                  totalUploads === 1
+                    ? "Media terunggah, menyiapkan penyimpanan..."
+                    : `Mengunggah media ${completedUploads}/${totalUploads}...`,
+                progress: uploadPct,
+              });
+
+              return { key, isCover, url: uploadedUrl };
+            },
+          );
+
+          for (const item of uploadResults) {
+            if (item.isCover) {
+              resolvedCover = item.url;
+            } else {
+              resolvedBlocks = resolvedBlocks.map((b) =>
+                b.id === item.key ? { ...b, url: item.url } : b,
+              );
             }
-
-            const uploadedUrl = uploadOutcome.data.url;
-            uploadedUrls.push(uploadedUrl);
-            return { key, isCover, url: uploadedUrl };
-          },
-        );
-
-        for (const item of uploadResults) {
-          if (item.isCover) {
-            resolvedCover = item.url;
-          } else {
-            resolvedBlocks = resolvedBlocks.map((b) =>
-              b.id === item.key ? { ...b, url: item.url } : b,
-            );
           }
         }
 
-        onStage?.("saving");
+        const savingDetail =
+          targetStatus === "PUBLISHED"
+            ? "Menerbitkan berita..."
+            : targetStatus === "IN_REVIEW"
+              ? "Mengirim ke antrean review..."
+              : targetStatus === "SCHEDULED"
+                ? "Menjadwalkan publikasi..."
+                : targetStatus === "ARCHIVED"
+                  ? "Mengarsipkan naskah..."
+                  : "Menyimpan draf...";
+        onProgress?.({
+          stage: "saving",
+          detail: savingDetail,
+          progress: uploadTargets.length > 0 ? 78 : 55,
+        });
 
         const finalTags = tagDraft.trim()
           ? Array.from(new Set([...tags, tagDraft.trim()])).slice(0, 6)
@@ -1540,7 +1606,7 @@ export function ArticleComposer({
           // Ignore
         }
 
-        return { ok: true, article: saveOutcome.data.article };
+        return { ok: true, article: saveOutcome.data.article, uploadedMap };
       } catch (err) {
         if (uploadedUrls.length > 0) {
           void fetch("/api/media/upload", {
@@ -1594,20 +1660,28 @@ export function ArticleComposer({
   );
 
   const handleSave = useCallback(
-    async (targetStatus: ArticleStatus, backgroundPublish = false) => {
+    async (targetStatus: ArticleStatus, backgroundExit = false) => {
       if (!editable || bodyLoading) return;
       if (compressingIds.size > 0) {
-        setErrorMsg("Tunggu sebentar hingga kompresi foto selesai.");
+        setErrorMsg("Tunggu sebentar hingga optimasi foto selesai.");
         return;
       }
       if (title.trim().length < 8) {
         setErrorMsg("Judul berita minimal 8 karakter.");
         setMobileMode("write");
+        headlineRef.current?.focus();
         return;
       }
       if (summary.trim().length < 12) {
         setErrorMsg("Ringkasan berita minimal 12 karakter.");
         setMobileMode("write");
+        deckRef.current?.focus();
+        return;
+      }
+      if (targetStatus === "SCHEDULED" && !scheduledAt) {
+        setErrorMsg("Pilih tanggal dan jam tayang untuk menjadwalkan berita.");
+        setMobileMode("meta");
+        setInspectorVisible(true);
         return;
       }
 
@@ -1615,20 +1689,39 @@ export function ArticleComposer({
       setNoticeMsg(null);
       setMobileSaveOpen(false);
 
-      if (backgroundPublish && (targetStatus === "PUBLISHED" || targetStatus === "IN_REVIEW")) {
+      if (backgroundExit) {
+        const hasPendingUploads = Object.keys(stagedFiles).some(
+          (key) => key === "cover" || blocks.some((b) => b.id === key),
+        );
+        const actionLabel =
+          targetStatus === "PUBLISHED"
+            ? status === "PUBLISHED"
+              ? "Pembaruan berita"
+              : "Publikasi"
+            : targetStatus === "IN_REVIEW"
+              ? "Pengiriman review"
+              : targetStatus === "SCHEDULED"
+                ? "Penjadwalan"
+                : targetStatus === "ARCHIVED"
+                  ? "Pengarsipan"
+                  : "Simpan draf";
+
         const started = startPublish({
           title: title.trim(),
-          actionLabel: targetStatus === "PUBLISHED" ? "Publikasi" : "Pengiriman review",
-          task: (setStage) => persistArticle(targetStatus, setStage),
+          actionLabel,
+          initialStage: hasPendingUploads ? "uploading" : "saving",
+          initialDetail: hasPendingUploads ? "Mengunggah media ke WebP..." : `${actionLabel}...`,
+          task: (report) => persistArticle(targetStatus, report),
           onSuccess: (saved) => {
             onSaved(saved);
           },
+          onOpenArticle: onOpenSavedArticle,
         });
         if (started) {
           setDirty(false);
           onBack();
         } else {
-          setErrorMsg("Masih ada publikasi lain yang sedang berjalan.");
+          setErrorMsg("Masih ada proses simpan/publikasi lain yang sedang berjalan.");
         }
         return;
       }
@@ -1643,6 +1736,27 @@ export function ArticleComposer({
       }
 
       const saved = res.article;
+      // Hand off existing local blob previews keyed by their new remote URLs so StudioImage
+      // keeps displaying crisp images seamlessly without flickering or vanishing after save!
+      if (res.uploadedMap && Object.keys(res.uploadedMap).length > 0) {
+        setSavedFallbackPreviews((prev) => {
+          const next = { ...prev };
+          for (const [key, remoteUrl] of Object.entries(res.uploadedMap!)) {
+            const localBlob = previews[key];
+            if (localBlob && remoteUrl) {
+              next[remoteUrl] = localBlob;
+            }
+          }
+          if (saved.coverImage && !next[saved.coverImage]) {
+            const firstImg = saved.blocks.find((b) => b.type === "image" && b.url === saved.coverImage);
+            if (firstImg && previews[firstImg.id]) {
+              next[saved.coverImage] = previews[firstImg.id];
+            }
+          }
+          return next;
+        });
+      }
+
       setStatus(saved.status);
       setCoverImage(saved.coverImage);
       setCoverCaption(saved.coverCaption);
@@ -1655,15 +1769,15 @@ export function ArticleComposer({
       setPreviews({});
       setDirty(false);
       setAutosaveStatus("idle");
-      setNoticeMsg(
-        saved.status === "PUBLISHED"
-          ? "Berita diterbitkan ke portal publik."
-          : saved.status === "IN_REVIEW"
-            ? "Naskah dikirim ke antrean review."
-            : saved.status === "ARCHIVED"
-              ? "Naskah dipindahkan ke arsip."
-              : "Draf tersimpan.",
-      );
+      notify({
+        tone: "success",
+        message:
+          saved.status === "PUBLISHED"
+            ? "Perubahan berita diterbitkan"
+            : saved.status === "IN_REVIEW"
+              ? "Naskah dikirim ke review"
+              : "Draf tersimpan",
+      });
       onSaved(saved);
     },
     [
@@ -1672,9 +1786,16 @@ export function ArticleComposer({
       compressingIds.size,
       title,
       summary,
+      scheduledAt,
+      stagedFiles,
+      blocks,
+      status,
+      previews,
       startPublish,
       persistArticle,
+      notify,
       onSaved,
+      onOpenSavedArticle,
       onBack,
     ],
   );
@@ -1942,7 +2063,7 @@ export function ArticleComposer({
                 type="button"
                 className="rdx-btn rdx-btn-raised rdx-btn-sm"
                 disabled={busy}
-                onClick={() => void handleSave("SCHEDULED")}
+                onClick={() => void handleSave("SCHEDULED", true)}
               >
                 Jadwalkan
               </button>
@@ -2123,8 +2244,10 @@ export function ArticleComposer({
           >
             <StudioImage
               src={resolvedCoverPreview}
+              fallbackSrc={savedFallbackPreviews[resolvedCoverPreview]}
               alt={coverCaption || title || "Pratinjau sampul"}
               emptyLabel="Foto sampul belum dimuat"
+              eager
             />
           </div>
         ) : (
@@ -2428,7 +2551,7 @@ export function ArticleComposer({
                   type="button"
                   className="rdx-btn rdx-btn-raised rdx-btn-sm"
                   disabled={busy}
-                  onClick={() => void handleSave("ARCHIVED")}
+                  onClick={() => void handleSave("ARCHIVED", true)}
                 >
                   <IconArchive size={14} />
                   <span>Arsipkan</span>
@@ -2809,6 +2932,7 @@ export function ArticleComposer({
                 canUploadMedia={perms.canUploadMedia}
                 isDeleting={blockToDelete === blk.id}
                 previewUrl={previews[blk.id]}
+                fallbackPreviewUrl={blk.url ? savedFallbackPreviews[blk.url] : undefined}
                 stagedFile={stagedFiles[blk.id]}
                 compressionInfo={compressionInfo[blk.id]}
                 isCompressing={compressingIds.has(blk.id)}
@@ -3087,10 +3211,10 @@ export function ArticleComposer({
                   type="button"
                   className="rdx-btn rdx-btn-raised rdx-btn-sm"
                   disabled={busy}
-                  onClick={() => void handleSave("DRAFT")}
-                  title="Simpan draf (Ctrl+S)"
+                  onClick={() => void handleSave("DRAFT", true)}
+                  title="Simpan draf di latar belakang & kembali ke daftar (Ctrl+S untuk simpan cepat di tempat)"
                 >
-                  {savingInline ? "Menyimpan..." : "Simpan Draf"}
+                  Simpan Draf
                 </button>
                 <button
                   type="button"
@@ -3365,12 +3489,12 @@ export function ArticleComposer({
                 type="button"
                 className="rdx-save-option"
                 disabled={busy}
-                onClick={() => void handleSave("DRAFT")}
+                onClick={() => void handleSave("DRAFT", true)}
               >
                 <IconFileText size={18} />
                 <span className="rdx-save-option-copy">
                   <strong>Simpan Draf</strong>
-                  <span className="rdx-save-option-sub">Simpan tanpa menerbitkan</span>
+                  <span className="rdx-save-option-sub">Simpan di latar belakang &amp; kembali</span>
                 </span>
               </button>
 
@@ -3379,7 +3503,7 @@ export function ArticleComposer({
                   type="button"
                   className="rdx-save-option"
                   disabled={busy}
-                  onClick={() => void handleSave("ARCHIVED")}
+                  onClick={() => void handleSave("ARCHIVED", true)}
                 >
                   <IconArchive size={18} />
                   <span className="rdx-save-option-copy">
@@ -3490,10 +3614,9 @@ export function ArticleComposer({
                 type="button"
                 className="rdx-btn rdx-btn-primary"
                 disabled={busy}
-                onClick={async () => {
+                onClick={() => {
                   setShowUnsavedModal(false);
-                  await handleSave("DRAFT");
-                  onBack();
+                  void handleSave("DRAFT", true);
                 }}
               >
                 Simpan Draf

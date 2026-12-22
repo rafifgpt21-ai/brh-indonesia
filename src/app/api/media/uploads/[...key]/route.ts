@@ -24,7 +24,7 @@ async function handleUploadRequest(
   if (!isValidUploadKey(fullKey)) {
     return new Response(method === "HEAD" ? null : "Not found", {
       status: 404,
-      headers: { "Cache-Control": "public, max-age=60, s-maxage=300" },
+      headers: { "Cache-Control": "no-store" },
     });
   }
 
@@ -47,7 +47,7 @@ async function handleUploadRequest(
     if (!meta) {
       return new Response(null, {
         status: 404,
-        headers: { "Cache-Control": "public, max-age=60, s-maxage=300" },
+        headers: { "Cache-Control": "no-store" },
       });
     }
     const headers: Record<string, string> = {
@@ -70,7 +70,7 @@ async function handleUploadRequest(
   if (!found) {
     return new Response("Not found", {
       status: 404,
-      headers: { "Cache-Control": "public, max-age=60, s-maxage=300" },
+      headers: { "Cache-Control": "no-store" },
     });
   }
 

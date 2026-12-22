@@ -7,6 +7,8 @@ import { getPermissions, hasTokenScope } from "@/lib/permissions";
 import { getPrisma, hasDatabaseConfig } from "@/lib/prisma";
 import { serializeMediaAsset } from "@/lib/serializers";
 
+const MEDIA_URL_SCAN_RE = /\/api\/media\/(?:uploads|placeholders)\/[^\s"'\\),]+/g;
+
 const patchAssetSchema = z.object({
   id: z.string().min(1),
   focalX: z.number().int().min(0).max(100).optional(),
@@ -19,6 +21,15 @@ const patchAssetSchema = z.object({
   folder: z.string().trim().max(60).optional(),
   applyFocalToArticles: z.boolean().optional().default(false),
 });
+
+function scanTextForAssetUrls(text: string | null | undefined, assetUrlSet: Set<string>, out: Set<string>) {
+  if (!text || !text.includes("/api/media/")) return;
+  const matches = text.match(MEDIA_URL_SCAN_RE);
+  if (!matches) return;
+  for (const m of matches) {
+    if (assetUrlSet.has(m)) out.add(m);
+  }
+}
 
 export async function GET(request: NextRequest) {
   const session = await getCurrentSession();
@@ -41,19 +52,35 @@ export async function GET(request: NextRequest) {
     where.folder = folder;
   }
 
-  const [rows, articles] = await Promise.all([
+  // Gather active references across the entire platform (articles, experts, categories, tags,
+  // special series, ads, site settings, live blogs, static pages, team avatars)
+  const [
+    rows,
+    articles,
+    experts,
+    categories,
+    tags,
+    seriesList,
+    ads,
+    siteSettings,
+    accounts,
+    liveEntries,
+    staticPages,
+  ] = await Promise.all([
     prisma.mediaAsset.findMany({
       where,
       include: { uploadedBy: { select: { name: true } } },
       orderBy: { createdAt: "desc" },
-      take: 200,
+      take: 250,
     }),
     prisma.article.findMany({
       where: {
         deletedAt: null,
         OR: [
           { coverImage: { startsWith: "/api/media/" } },
-          { blocksJson: { contains: "/api/media/uploads/" } },
+          { ogImage: { startsWith: "/api/media/" } },
+          { audioUrl: { startsWith: "/api/media/" } },
+          { blocksJson: { contains: "/api/media/" } },
         ],
       },
       select: {
@@ -64,23 +91,76 @@ export async function GET(request: NextRequest) {
         category: true,
         authorId: true,
         coverImage: true,
+        ogImage: true,
+        audioUrl: true,
         blocksJson: true,
       },
       orderBy: { updatedAt: "desc" },
-      take: 400,
+      take: 500,
+    }),
+    prisma.expertColumnist.findMany({
+      where: { avatarUrl: { startsWith: "/api/media/" } },
+      select: { avatarUrl: true },
+    }),
+    prisma.category.findMany({
+      where: { coverImage: { startsWith: "/api/media/" } },
+      select: { coverImage: true },
+    }),
+    prisma.tag.findMany({
+      where: { bannerImage: { startsWith: "/api/media/" } },
+      select: { bannerImage: true },
+    }),
+    prisma.specialSeries.findMany({
+      where: { coverImage: { startsWith: "/api/media/" } },
+      select: { coverImage: true },
+    }),
+    prisma.adCampaign.findMany({
+      where: {
+        OR: [
+          { desktopImageUrl: { startsWith: "/api/media/" } },
+          { mobileImageUrl: { startsWith: "/api/media/" } },
+        ],
+      },
+      select: { desktopImageUrl: true, mobileImageUrl: true },
+    }),
+    prisma.siteSetting.findMany({
+      where: { valueJson: { contains: "/api/media/" } },
+      select: { valueJson: true },
+    }),
+    prisma.editorAccount.findMany({
+      where: { avatarUrl: { startsWith: "/api/media/" } },
+      select: { avatarUrl: true },
+    }),
+    prisma.liveBlogEntry.findMany({
+      where: { blocksJson: { contains: "/api/media/" } },
+      select: { blocksJson: true },
+      take: 200,
+    }),
+    prisma.staticPage.findMany({
+      where: {
+        OR: [
+          { blocksJson: { contains: "/api/media/" } },
+          { contentHtml: { contains: "/api/media/" } },
+        ],
+      },
+      select: { blocksJson: true, contentHtml: true },
     }),
   ]);
 
   const perms = getPermissions(session.account);
   const canViewAllDrafts = perms.canEditAnyArticle || perms.canPublish;
   const assetUrlSet = new Set(rows.map((r) => r.url));
-  const UPLOAD_URL_SCAN_RE = /\/api\/media\/uploads\/[^\s"'\\),]+/g;
 
-  // Compute usage count + clickable linked articles in O(articles) single pass instead of O(articles * assets)
   const usageArticlesMap = new Map<
     string,
     Array<{ id: string; slug: string; title: string; status: string; category: string }>
   >();
+  const extraUsageCountMap = new Map<string, number>();
+
+  const bumpExtra = (url: string | null | undefined) => {
+    if (!url || !assetUrlSet.has(url)) return;
+    extraUsageCountMap.set(url, (extraUsageCountMap.get(url) ?? 0) + 1);
+  };
 
   for (const art of articles) {
     const visibleToActor =
@@ -102,17 +182,10 @@ export async function GET(request: NextRequest) {
         };
 
     const matchedUrls = new Set<string>();
-    if (art.coverImage && assetUrlSet.has(art.coverImage)) {
-      matchedUrls.add(art.coverImage);
-    }
-    if (art.blocksJson && art.blocksJson.includes("/api/media/uploads/")) {
-      const matches = art.blocksJson.match(UPLOAD_URL_SCAN_RE);
-      if (matches) {
-        for (const m of matches) {
-          if (assetUrlSet.has(m)) matchedUrls.add(m);
-        }
-      }
-    }
+    if (art.coverImage && assetUrlSet.has(art.coverImage)) matchedUrls.add(art.coverImage);
+    if (art.ogImage && assetUrlSet.has(art.ogImage)) matchedUrls.add(art.ogImage);
+    if (art.audioUrl && assetUrlSet.has(art.audioUrl)) matchedUrls.add(art.audioUrl);
+    scanTextForAssetUrls(art.blocksJson, assetUrlSet, matchedUrls);
 
     for (const url of matchedUrls) {
       const list = usageArticlesMap.get(url) ?? [];
@@ -121,11 +194,40 @@ export async function GET(request: NextRequest) {
     }
   }
 
+  for (const e of experts) bumpExtra(e.avatarUrl);
+  for (const c of categories) bumpExtra(c.coverImage);
+  for (const t of tags) bumpExtra(t.bannerImage);
+  for (const s of seriesList) bumpExtra(s.coverImage);
+  for (const a of accounts) bumpExtra(a.avatarUrl);
+  for (const ad of ads) {
+    const adUrls = new Set<string>();
+    if (ad.desktopImageUrl) adUrls.add(ad.desktopImageUrl);
+    if (ad.mobileImageUrl) adUrls.add(ad.mobileImageUrl);
+    for (const u of adUrls) bumpExtra(u);
+  }
+  for (const setting of siteSettings) {
+    const matched = new Set<string>();
+    scanTextForAssetUrls(setting.valueJson, assetUrlSet, matched);
+    for (const u of matched) bumpExtra(u);
+  }
+  for (const entry of liveEntries) {
+    const matched = new Set<string>();
+    scanTextForAssetUrls(entry.blocksJson, assetUrlSet, matched);
+    for (const u of matched) bumpExtra(u);
+  }
+  for (const page of staticPages) {
+    const matched = new Set<string>();
+    scanTextForAssetUrls(page.blocksJson, assetUrlSet, matched);
+    scanTextForAssetUrls(page.contentHtml, assetUrlSet, matched);
+    for (const u of matched) bumpExtra(u);
+  }
+
   let assets = rows.map((r) => {
     const linked = usageArticlesMap.get(r.url) ?? [];
+    const extraCount = extraUsageCountMap.get(r.url) ?? 0;
     return {
       ...serializeMediaAsset(r),
-      usageCount: linked.length,
+      usageCount: linked.length + extraCount,
       usedInArticles: linked.filter((item) => Boolean(item.slug)).slice(0, 12),
     };
   });
@@ -213,19 +315,36 @@ export async function DELETE(request: NextRequest) {
   if (!target) return NextResponse.json({ ok: false, error: "Aset media tidak ditemukan." }, { status: 404 });
 
   if (!force) {
-    const usedCount = await prisma.article.count({
-      where: {
-        deletedAt: null,
-        OR: [{ coverImage: target.url }, { blocksJson: { contains: target.url } }],
-      },
-    });
-    if (usedCount > 0) {
+    const [usedArticles, usedExperts, usedCategories, usedSeries, usedAds, usedSettings] =
+      await Promise.all([
+        prisma.article.count({
+          where: {
+            deletedAt: null,
+            OR: [
+              { coverImage: target.url },
+              { ogImage: target.url },
+              { audioUrl: target.url },
+              { blocksJson: { contains: target.url } },
+            ],
+          },
+        }),
+        prisma.expertColumnist.count({ where: { avatarUrl: target.url } }),
+        prisma.category.count({ where: { coverImage: target.url } }),
+        prisma.specialSeries.count({ where: { coverImage: target.url } }),
+        prisma.adCampaign.count({
+          where: { OR: [{ desktopImageUrl: target.url }, { mobileImageUrl: target.url }] },
+        }),
+        prisma.siteSetting.count({ where: { valueJson: { contains: target.url } } }),
+      ]);
+    const totalUsed =
+      usedArticles + usedExperts + usedCategories + usedSeries + usedAds + usedSettings;
+    if (totalUsed > 0) {
       return NextResponse.json(
         {
           ok: false,
           inUse: true,
-          usedCount,
-          error: `Media ini sedang dipakai di ${usedCount} berita aktif. Ganti gambar pada berita tersebut dulu atau konfirmasi hapus paksa.`,
+          usedCount: totalUsed,
+          error: `Media ini sedang dipakai di ${totalUsed} konten aktif. Ganti gambar tersebut dulu atau konfirmasi hapus paksa.`,
         },
         { status: 409 },
       );

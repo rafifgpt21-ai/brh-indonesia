@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import {
   MEDIA_LIBRARY_FILE_ACCEPT,
   compressImage,
@@ -10,10 +10,11 @@ import {
 } from "@/lib/image-compression";
 import { readJsonSafe, uploadMediaFileSafe } from "@/lib/safe-json";
 import type { MediaAssetItem } from "@/lib/news-types";
-import { IconClose, IconSearch, IconTrash, IconUpload } from "@/components/Icons";
+import { IconClose, IconImage, IconSearch, IconTrash, IconUpload } from "@/components/Icons";
 import { TactileDatePicker } from "@/components/TactileDatePicker";
 import { TactileSelect } from "@/components/TactileSelect";
-import { StudioSheet } from "./StudioPrimitives";
+import { StudioImage } from "./StudioImage";
+import { StudioSheet, TactileSwitch } from "./StudioPrimitives";
 import { StudioMediaGridSkeleton } from "./StudioSkeletons";
 import { fetchStudioCached, getStudioCache, invalidateStudioCache } from "./studioDataCache";
 
@@ -37,6 +38,8 @@ export function MediaLibraryView({
   const [selected, setSelected] = useState<MediaAssetItem | null>(null);
   const [search, setSearch] = useState("");
   const [kindFilter, setKindFilter] = useState("");
+  const [hideUnused, setHideUnused] = useState(true);
+  const [recentlyUploadedIds, setRecentlyUploadedIds] = useState<Set<string>>(() => new Set());
   const [uploading, setUploading] = useState(false);
   const [uploadProgressText, setUploadProgressText] = useState("");
   const [draggingFiles, setDraggingFiles] = useState(false);
@@ -116,6 +119,7 @@ export function MediaLibraryView({
     let totalOrigBytes = 0;
     let totalFinalBytes = 0;
     let firstErr: string | null = null;
+    const uploadedAssetIds: string[] = [];
     try {
       await runWithConcurrency(list, 3, async (rawFile) => {
         try {
@@ -155,6 +159,7 @@ export function MediaLibraryView({
             if (!firstErr) firstErr = outcome.error ?? `Gagal mengunggah ${rawFile.name}`;
           } else {
             okCount += 1;
+            if (outcome.data?.assetId) uploadedAssetIds.push(outcome.data.assetId);
             if (kind === "image") {
               totalOrigBytes += outcome.data?.originalSize ?? origSize;
               totalFinalBytes += outcome.data?.size ?? uploadFile.size;
@@ -172,6 +177,13 @@ export function MediaLibraryView({
         }
       });
 
+      if (uploadedAssetIds.length > 0) {
+        setRecentlyUploadedIds((prev) => {
+          const next = new Set(prev);
+          for (const id of uploadedAssetIds) next.add(id);
+          return next;
+        });
+      }
       invalidateStudioCache("media:", true);
       await loadAssets(true);
       const savedPct =
@@ -286,6 +298,16 @@ export function MediaLibraryView({
     setMsg({ type: "ok", text: "Berkas media dihapus." });
   };
 
+  const unusedCount = useMemo(
+    () => assets.filter((a) => (a.usageCount ?? 0) === 0 && !recentlyUploadedIds.has(a.id)).length,
+    [assets, recentlyUploadedIds],
+  );
+
+  const visibleAssets = useMemo(() => {
+    if (!hideUnused) return assets;
+    return assets.filter((a) => (a.usageCount ?? 0) > 0 || recentlyUploadedIds.has(a.id));
+  }, [assets, hideUnused, recentlyUploadedIds]);
+
   return (
     <div
       className="rdx-os-pane rdx-scroll rdx-media-drop-pane"
@@ -296,8 +318,8 @@ export function MediaLibraryView({
       onDrop={onPaneDrop}
     >
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", justifyContent: "space-between" }}>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, flex: 1 }}>
-          <div className="rdx-search" style={{ flex: "1 1 200px", maxWidth: 360 }}>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", flex: 1 }}>
+          <div className="rdx-search" style={{ flex: "1 1 200px", maxWidth: 340 }}>
             <span className="rdx-search-icon"><IconSearch size={14} /></span>
             <input
               type="search"
@@ -321,6 +343,34 @@ export function MediaLibraryView({
               { value: "audio", label: "Audio" },
             ]}
           />
+          <div
+            onClick={() => setHideUnused((v) => !v)}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 8,
+              height: 36,
+              padding: "0 4px 0 12px",
+              borderRadius: "var(--st-r-md)",
+              border: "1px solid var(--st-seam-strong)",
+              background: "var(--st-raised)",
+              fontSize: 12,
+              fontWeight: 500,
+              color: "var(--st-text-secondary)",
+              whiteSpace: "nowrap",
+              cursor: "pointer",
+              userSelect: "none",
+            }}
+            title="Sembunyikan media yang belum atau tidak dipakai di konten aktif"
+          >
+            <span>
+              Sembunyikan 0× dipakai{unusedCount > 0 ? ` (${unusedCount})` : ""}
+            </span>
+            <TactileSwitch
+              checked={hideUnused}
+              onChange={setHideUnused}
+            />
+          </div>
         </div>
 
         <div style={{ display: "flex", gap: 8 }}>
@@ -353,9 +403,45 @@ export function MediaLibraryView({
 
       {loading && assets.length === 0 ? (
         <StudioMediaGridSkeleton count={8} />
+      ) : visibleAssets.length === 0 ? (
+        <div className="rdx-col-surface">
+          <div className="rdx-col-empty">
+            <IconImage size={24} style={{ color: "var(--st-text-disabled)" }} />
+            <div style={{ fontWeight: 600, fontSize: 14 }}>
+              {hideUnused && unusedCount > 0
+                ? "Semua media di filter ini belum dipakai di artikel"
+                : "Belum ada berkas media"}
+            </div>
+            <div className="rdx-hint">
+              {hideUnused && unusedCount > 0
+                ? `${unusedCount} berkas berstatus 0× dipakai sedang disembunyikan.`
+                : "Unggah foto, dokumen PDF, atau audio untuk dipakai di naskah."}
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
+              {hideUnused && unusedCount > 0 ? (
+                <button
+                  type="button"
+                  className="rdx-btn rdx-btn-raised rdx-btn-sm"
+                  onClick={() => setHideUnused(false)}
+                >
+                  Tampilkan 0× dipakai ({unusedCount})
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="rdx-btn rdx-btn-primary rdx-btn-sm"
+                  onClick={() => fileRef.current?.click()}
+                >
+                  <IconUpload size={14} />
+                  <span>Unggah Media</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
       ) : (
       <div className="rdx-media-grid">
-        {assets.map((asset) => {
+        {visibleAssets.map((asset) => {
           const isImg = asset.mimeType.startsWith("image/");
           return (
             <button
@@ -367,12 +453,12 @@ export function MediaLibraryView({
             >
               <div className="rdx-media-thumb">
                 {isImg ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
+                  <StudioImage
                     src={asset.url}
                     alt={asset.altText || asset.originalName}
+                    className="rdx-img"
                     style={{ objectPosition: `${asset.focalX}% ${asset.focalY}%` }}
-                    loading="lazy"
+                    compact
                   />
                 ) : (
                   <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 600, fontSize: 12, color: "var(--st-text-muted)" }}>
@@ -441,8 +527,7 @@ export function MediaLibraryView({
                   Ketuk bagian terpenting foto (mis. wajah narasumber) agar tidak terpotong di HP:
                 </div>
                 <div className="rdx-focal-stage" onClick={handleFocalClick}>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={selected.url} alt={selected.altText} />
+                  <StudioImage src={selected.url} alt={selected.altText} eager />
                   <span className="rdx-focal-dot" style={{ left: `${focalX}%`, top: `${focalY}%` }} />
                 </div>
                 <div style={{ fontSize: 11, color: "var(--st-text-muted)" }} className="tabular">

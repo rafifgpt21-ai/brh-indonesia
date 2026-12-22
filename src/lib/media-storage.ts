@@ -162,6 +162,8 @@ export async function headUploadedMedia(
   }
 }
 
+const SMALL_BUFFER_READ_MAX_BYTES = 2 * 1024 * 1024;
+
 export async function readUploadedMediaStream(
   key: string,
 ): Promise<{
@@ -173,28 +175,40 @@ export async function readUploadedMediaStream(
   if (!isValidUploadKey(key)) return null;
 
   if (hasR2Config()) {
-    try {
-      const { client, bucket } = getR2();
-      const obj = await client.send(
-        new GetObjectCommand({
-          Bucket: bucket,
-          Key: key,
-        }),
-      );
-      if (obj.Body) {
-        const webStream =
-          typeof obj.Body.transformToWebStream === "function"
-            ? (obj.Body.transformToWebStream() as ReadableStream<Uint8Array>)
-            : await obj.Body.transformToByteArray();
-        return {
-          body: webStream,
-          contentType: obj.ContentType || getMimeFromKey(key),
-          contentLength: obj.ContentLength,
-          etag: obj.ETag,
-        };
+    const { client, bucket } = getR2();
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const obj = await client.send(
+          new GetObjectCommand({
+            Bucket: bucket,
+            Key: key,
+          }),
+        );
+        if (obj.Body) {
+          const contentType = obj.ContentType || getMimeFromKey(key);
+          const isSmallOrImage =
+            contentType.startsWith("image/") ||
+            (typeof obj.ContentLength === "number" && obj.ContentLength <= SMALL_BUFFER_READ_MAX_BYTES);
+
+          // Buffer images & small objects cleanly to avoid truncated streams on concurrent image bursts
+          const body =
+            isSmallOrImage || typeof obj.Body.transformToWebStream !== "function"
+              ? await obj.Body.transformToByteArray()
+              : (obj.Body.transformToWebStream() as ReadableStream<Uint8Array>);
+          return {
+            body,
+            contentType,
+            contentLength: body instanceof Uint8Array ? body.byteLength : obj.ContentLength,
+            etag: obj.ETag,
+          };
+        }
+      } catch {
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 220));
+          continue;
+        }
+        // Fall through to local fallback
       }
-    } catch {
-      // Fall through to local fallback
     }
   }
 
